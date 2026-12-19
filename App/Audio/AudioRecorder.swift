@@ -44,7 +44,7 @@ enum RecorderError: LocalizedError {
 /// thread and goes to `TapProcessor`, which never touches the main actor.
 @MainActor
 final class AudioRecorder {
-    static let fileSampleRate: Double = 48_000
+    nonisolated static let fileSampleRate: Double = 48_000
 
     private var engine: AVAudioEngine?
     private var processor: TapProcessor?

@@ -86,6 +86,8 @@ private struct TakeRow: View {
 
             Spacer()
 
+            cleanControl
+
             Menu {
                 actions
             } label: {
@@ -101,10 +103,48 @@ private struct TakeRow: View {
         .contextMenu { actions }
     }
 
+    private var isCleaning: Bool { model.cleaning.contains(take.id) }
+    private var isPlayingCleaned: Bool { model.player.playingID == take.cleanedPlaybackID }
+
+    /// Clean, a spinner while cleaning, then a button that plays the result.
+    @ViewBuilder
+    private var cleanControl: some View {
+        if isCleaning {
+            ProgressView()
+                .controlSize(.small)
+                .help("Cleaning…")
+                .accessibilityLabel("Cleaning \(take.name)")
+        } else if model.isCleaned(take) {
+            Button {
+                model.toggleCleanedPlayback(take)
+            } label: {
+                Label("Cleaned", systemImage: isPlayingCleaned ? "stop.fill" : "play.fill")
+            }
+            .controlSize(.small)
+            .disabled(model.isTakeInProgress)
+            .help(isPlayingCleaned ? "Stop" : "Play the cleaned version")
+            .accessibilityLabel(isPlayingCleaned ? "Stop" : "Play cleaned \(take.name)")
+        } else {
+            Button("Clean", systemImage: "wand.and.sparkles") {
+                Task { await model.clean(take) }
+            }
+            .controlSize(.small)
+            .help("Make a cleaned copy: boom and rumble reduced, level set, ready to send")
+        }
+    }
+
     @ViewBuilder
     private var actions: some View {
         Button("Rename…", systemImage: "pencil") { onRename() }
         Button("Show in Finder", systemImage: "folder") { model.revealInFinder(take) }
+        if model.isCleaned(take) {
+            Button("Show Cleaned File in Finder", systemImage: "wand.and.sparkles") { model.revealCleaned(take) }
+            Button("Clean Again", systemImage: "arrow.clockwise") { Task { await model.clean(take) } }
+                .disabled(isCleaning)
+        } else {
+            Button("Clean", systemImage: "wand.and.sparkles") { Task { await model.clean(take) } }
+                .disabled(isCleaning)
+        }
         Divider()
         Button("Move to Trash", systemImage: "trash", role: .destructive) { model.moveToTrash(take) }
     }

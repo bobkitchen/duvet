@@ -22,7 +22,7 @@ Settle the three open questions on real recordings.
 - Kit: [`tools/listening-test`](../tools/listening-test/README.md). Install, then run one command to render every version and build the blind page.
 
 ### M1 — Recorder
-*Status: scaffolded, untested on a Mac. `VoiceoverCore` tests pass on Linux (Swift 6.2); the app target has not been compiled yet.*
+*Status: done. Built and tested on a Mac (Xcode 27.3, Swift 6); `--self-test` records a take end to end.*
 - SwiftUI app (macOS 26 deployment target), AVAudioEngine input at 48 kHz, 32-bit float WAV, voice processing off.
 - Input picker, level meter with a target zone, and a clipping warning.
 - 3-second room-tone prompt before each take.
@@ -30,6 +30,8 @@ Settle the three open questions on real recordings.
 - Mic-mode check: if macOS Voice Isolation is on, show a hint with a button that opens the system picker.
 
 ### M2 — Natural chain (filters only)
+*Status: built. `NaturalChain` in `VoiceoverCore`, a Clean button per take in the app, and `voiceover-clean` for trying it on any WAV. Starting values are the plan's defaults until M0 sets them for your room.*
+
 Offline render, in order:
 1. High-pass at 80 Hz, steep
 2. De-plosive: dynamic cut below ~150 Hz
@@ -37,10 +39,10 @@ Offline render, in order:
 4. Gentle compression, 2:1–3:1
 5. Split-band de-ess, 5–9 kHz
 6. Optional presence lift near 2.5 kHz
-7. Loudness to −16 LUFS (libebur128), true-peak limit at −1 dBTP
+7. Loudness to −16 LUFS (BS.1770-4, measured in `VoiceoverCore`), true-peak limit at −1 dBTP. If a very quiet or very peaky take would need more than 30 dB of gain or 6 dB of limiting, it stays quieter and the app says so.
 8. Export 48 kHz WAV and AAC/M4A
 
-Tested with fixture files: measured loudness and peak must land on target.
+Tested with fixture signals: measured loudness and peak must land on target. Loudness readings match ffmpeg's EBU R128 meter.
 
 ### M3 — Noise removal
 - DeepFilterNet 3 through Core ML, inserted after the high-pass.
