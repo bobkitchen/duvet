@@ -1,0 +1,14 @@
+# Voiceover: notes for Claude
+
+A free, open-source (MIT) Mac app that records voice messages and cleans them. Plan: `docs/PLAN.md`. Research: `docs/research/`.
+
+## Rules
+
+- **Deployment target is macOS 26 (Tahoe), Apple Silicon.** Do not lower it, even to fix a build error.
+- **Swift 6 language mode, strict concurrency.** Fix concurrency errors properly; don't drop to Swift 5 mode. Audio callbacks must not be main-actor isolated (build tap/listener closures in `nonisolated` code or mark them `@Sendable`).
+- **XcodeGen.** `project.yml` is the source of truth. `Voiceover.xcodeproj` is generated (`xcodegen`) and gitignored; never edit or commit it. Signing team goes in `Config/Signing.local.xcconfig`, never in the repo.
+- **`Packages/VoiceoverCore` stays Foundation-only.** No AVFoundation, AppKit, Accelerate, Core Audio or SwiftUI there, so its Swift Testing suite runs anywhere (`swift test`). Put anything that touches Apple-only frameworks in `App/`.
+- **48 kHz end to end.** Takes are 48 kHz, 32-bit float WAV. No stage may drop to 16 kHz.
+- **Voice processing stays off** when recording. Raw takes are never modified; cleaning writes new files.
+- **Permissive licences only.** MIT, Apache-2.0, BSD or similar for code and model weights. No GPL/LGPL/AGPL code, and no weights with non-commercial or research-only terms. Flag any licence question before adding a dependency.
+- Don't touch `tools/` unless the task is about it.

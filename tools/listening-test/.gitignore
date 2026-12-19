@@ -1,0 +1,8 @@
+# Your recordings and everything rendered from them stay on your Mac.
+recordings/
+adobe/
+out/
+bin/
+.venv-sidon/
+.venv-dfn/
+__pycache__/

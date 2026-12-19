@@ -1,0 +1,14 @@
+// Code signing for Voiceover.
+//
+// Don't put your Team ID here. Create Config/Signing.local.xcconfig (it is
+// gitignored) containing one line:
+//
+//     DEVELOPMENT_TEAM = ABCDE12345
+//
+// Your Team ID is on developer.apple.com ▸ Account ▸ Membership details.
+// Then run `xcodegen` again, or just rebuild: Xcode reads this file each build.
+
+CODE_SIGN_STYLE = Automatic
+DEVELOPMENT_TEAM =
+
+#include? "Signing.local.xcconfig"

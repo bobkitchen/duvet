@@ -1,0 +1,88 @@
+# Build plan
+
+Based on the [research report](research/voiceover-research.md). Goal: one Mac app that records and cleans donor voice messages to Adobe Podcast standard, without changing what you said.
+
+## Principles
+
+1. **Fix boom with filters, not AI.** Boom is a tone problem. EQ fixes it and can't change a word.
+2. **Faithful by default.** Natural and Clean filter the voice. Studio, which rebuilds it, is opt-in.
+3. **48 kHz end to end.** No stage drops to 16 kHz.
+4. **Never lose a take.** The raw recording is always kept and every setting can be undone.
+5. **One click for most messages.** The app remembers the last settings.
+6. **Permissive parts only.** MIT/Apache/BSD code and weights. No GPL, no non-commercial weights.
+
+## Milestones
+
+### M0 — Listening test (before any app code)
+Settle the three open questions on real recordings.
+- Collect about 12 of your own raw donor messages.
+- Render each through: Adobe Podcast, the filter chain alone, filters + DeepFilterNet 3, Sidon, and Apple's `AUSoundIsolation`.
+- Run a blind A/B in a small local web page or script, with loudness matched.
+- Output: which engine becomes the default, plus starting values for the boom EQ in your room.
+- Kit: [`tools/listening-test`](../tools/listening-test/README.md). Install, then run one command to render every version and build the blind page.
+
+### M1 — Recorder
+*Status: scaffolded, untested on a Mac. `VoiceoverCore` tests pass on Linux (Swift 6.2); the app target has not been compiled yet.*
+- SwiftUI app (macOS 26 deployment target), AVAudioEngine input at 48 kHz, 32-bit float WAV, voice processing off.
+- Input picker, level meter with a target zone, and a clipping warning.
+- 3-second room-tone prompt before each take.
+- Takes list: play, rename, delete, reveal in Finder.
+- Mic-mode check: if macOS Voice Isolation is on, show a hint with a button that opens the system picker.
+
+### M2 — Natural chain (filters only)
+Offline render, in order:
+1. High-pass at 80 Hz, steep
+2. De-plosive: dynamic cut below ~150 Hz
+3. De-boom: 2–6 dB cut at ~150–250 Hz plus a dynamic low-mid band
+4. Gentle compression, 2:1–3:1
+5. Split-band de-ess, 5–9 kHz
+6. Optional presence lift near 2.5 kHz
+7. Loudness to −16 LUFS (libebur128), true-peak limit at −1 dBTP
+8. Export 48 kHz WAV and AAC/M4A
+
+Tested with fixture files: measured loudness and peak must land on target.
+
+### M3 — Noise removal
+- DeepFilterNet 3 through Core ML, inserted after the high-pass.
+- Strength = attenuation limit plus a wet/dry blend.
+- Room tone used to check how much noise is left.
+
+### M4 — Controls and comparison
+- Clean button; Before/After toggle at matched loudness.
+- Panel: Style, Strength (Light / Medium / Strong), Reduce boom (Off–High), Reduce noise (Off–High), Tame "s" (on/off), Loudness (Standard −16 / Loud −14).
+- Settings remembered per Mac. Simple waveform view.
+
+### M5 — Studio style and word check
+- Sidon through Core ML, blended against the denoised signal (not the raw take, to avoid a hollow sound).
+- Word check: transcribe before and after on-device with Apple SpeechAnalyzer, then highlight words that differ. On automatically for Studio.
+
+### M6 — Clean style (RE-USE)
+- Convert NVIDIA RE-USE to Core ML/MLX at 48 kHz (the existing Mac port is 16 kHz only).
+- Listening test against Natural. Becomes the default if it wins.
+- Ship the OpenMDW-1.1 licence text with the weights.
+
+### M7 — Release
+- Developer ID signing and notarisation, GitHub Releases, Sparkle updates, Homebrew cask.
+- Third-party licence notices in the app's About box.
+- Weights either bundled or downloaded on first run (decide on app size).
+
+## Decided
+
+| Question | Decision |
+|---|---|
+| App name | Voiceover |
+| Minimum macOS | macOS 26 (Tahoe), Apple Silicon. SpeechAnalyzer is available for the word check. |
+| Apple Developer account | Available. Sign with Developer ID and notarise from the first public build. |
+
+## Still open
+
+| Question | Options | Lean |
+|---|---|---|
+| Model delivery | Bundle (~400 MB with Sidon) vs download on demand | Bundle DeepFilterNet (2 MB); download Studio models on demand |
+| Mac App Store | Possible with MIT | Later, optional |
+
+## Out of scope for now
+
+- Video, multitrack editing, podcast publishing
+- Windows/Linux
+- Cloud processing
