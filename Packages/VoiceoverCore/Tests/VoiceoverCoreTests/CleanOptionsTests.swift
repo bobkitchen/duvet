@@ -50,6 +50,15 @@ import Testing
         #expect(back == o)
     }
 
+    @Test func cleanIsNaturalWithItsOwnLabel() throws {
+        var clean = CleanOptions(); clean.style = .clean
+        #expect(clean.chainSettings == CleanOptions().chainSettings)
+        #expect(clean.chainSettings.restoreMix == 0)
+        #expect(clean.style.fileLabel == "Clean")
+        let back = try JSONDecoder().decode(CleanOptions.self, from: JSONEncoder().encode(clean))
+        #expect(back.style == .clean)
+    }
+
     @Test func oldOrDamagedSavesKeepWhatTheyCan() throws {
         let json = Data(#"{"strength":"strong","reduceNoise":"extreme"}"#.utf8)
         let o = try JSONDecoder().decode(CleanOptions.self, from: json)
