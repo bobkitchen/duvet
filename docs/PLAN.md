@@ -45,7 +45,7 @@ Offline render, in order:
 Tested with fixture signals: measured loudness and peak must land on target. Loudness readings match ffmpeg's EBU R128 meter.
 
 ### M3 — Noise removal
-*Status: built. DeepFilterNet 3 (Core ML, INT8) runs after the high-pass, on the whole take including the room tone. Its STFT, features and filtering are in `VoiceoverCore/DeepFilterNet.swift`, checked against the reference libdf; output matches PyTorch to within −48 dB. Default reduction 24 dB (levels: off, 12, 24, full). The room tone's level before and after is in the render report, not yet shown in the app (M4).*
+*Status: built. DeepFilterNet 3 (Core ML, INT8) runs after the high-pass, on the whole take including the room tone. Its STFT, features and filtering are in `VoiceoverCore/DeepFilterNet.swift`, checked against the reference libdf; output matches PyTorch to within −48 dB. Default reduction 24 dB (levels: off, 12, 24, full). The room tone's level before and after is in the render report and the cleaned copy's `.json` sidecar, but not shown in the app yet.*
 
 - DeepFilterNet 3 through Core ML, inserted after the high-pass.
 - Strength = attenuation limit plus a wet/dry blend.
@@ -55,6 +55,8 @@ Tested with fixture signals: measured loudness and peak must land on target. Lou
 - Clean button; Before/After toggle at matched loudness.
 - Panel: Style, Strength (Light / Medium / Strong), Reduce boom (Off–High), Reduce noise (Off–High), Tame "s" (on/off), Loudness (Standard −16 / Loud −14).
 - Settings remembered per Mac. Simple waveform view.
+
+*Status: built. A Cleaning Settings popover above the takes list holds every control; Style has only Natural until M5. The settings map onto the chain in `VoiceoverCore/CleanOptions.swift`, are saved in UserDefaults, and are written next to each cleaned copy as `<name> (Natural).json`, so a take cleaned with different settings shows a Clean Again button. Compare opens its own window (so it never blocks quitting) with Before and After waveforms, a shared playhead, click to seek, ±5 s skip and B/A keys. Both sides play in sync and the louder one is turned down to match, so the switch compares cleaning rather than level.*
 
 ### M5 — Studio style and word check
 - Sidon through Core ML, blended against the denoised signal (not the raw take, to avoid a hollow sound).

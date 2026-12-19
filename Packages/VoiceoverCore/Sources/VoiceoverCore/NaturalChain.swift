@@ -37,7 +37,7 @@ public enum NaturalChain {
         public init() {}
     }
 
-    public struct Report: Sendable, Equatable {
+    public struct Report: Sendable, Codable, Equatable {
         public var inputLUFS: Double
         public var outputLUFS: Double
         public var outputTruePeakDB: Double
