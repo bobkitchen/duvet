@@ -32,4 +32,4 @@ The app is MIT-licensed. It ships no GPL code and no model weights that bar comm
 
 ## Requirements
 
-macOS on Apple Silicon. The minimum version is still to be decided (see the plan).
+macOS 26 (Tahoe) or later on Apple Silicon.

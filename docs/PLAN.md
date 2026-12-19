@@ -21,7 +21,7 @@ Settle the three open questions on real recordings.
 - Output: which engine becomes the default, plus starting values for the boom EQ in your room.
 
 ### M1 — Recorder
-- SwiftUI app, AVAudioEngine input at 48 kHz, 32-bit float WAV, voice processing off.
+- SwiftUI app (macOS 26 deployment target), AVAudioEngine input at 48 kHz, 32-bit float WAV, voice processing off.
 - Input picker, level meter with a target zone, and a clipping warning.
 - 3-second room-tone prompt before each take.
 - Takes list: play, rename, delete, reveal in Finder.
@@ -64,14 +64,19 @@ Tested with fixture files: measured loudness and peak must land on target.
 - Third-party licence notices in the app's About box.
 - Weights either bundled or downloaded on first run (decide on app size).
 
-## Decisions still open
+## Decided
+
+| Question | Decision |
+|---|---|
+| App name | Voiceover |
+| Minimum macOS | macOS 26 (Tahoe), Apple Silicon. SpeechAnalyzer is available for the word check. |
+| Apple Developer account | Available. Sign with Developer ID and notarise from the first public build. |
+
+## Still open
 
 | Question | Options | Lean |
 |---|---|---|
-| App name | "Voiceover" is a placeholder; the repo name has a typo | Rename the repo once the name is chosen |
-| Minimum macOS | 15 (wider reach) vs 26 (SpeechAnalyzer for the word check) | 26, with the word check hidden on older systems if 15 is chosen |
 | Model delivery | Bundle (~400 MB with Sidon) vs download on demand | Bundle DeepFilterNet (2 MB); download Studio models on demand |
-| Apple Developer account | Needed to notarise for download and Homebrew | Required before M7 |
 | Mac App Store | Possible with MIT | Later, optional |
 
 ## Out of scope for now
