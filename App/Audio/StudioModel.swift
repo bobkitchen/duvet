@@ -75,12 +75,15 @@ final class StudioModel {
 
     var isReady: Bool { state == .ready }
 
+    /// Rechecks the disk, unless a download is running.
     func refresh() {
-        if case .downloading = state { return }
-        if state == .installing { return }
+        guard task == nil else { return }
+        state = Self.isInstalled ? .ready : .notInstalled
+    }
+
+    nonisolated static var isInstalled: Bool {
         let fm = FileManager.default
-        let installed = fm.fileExists(atPath: Self.predictorURL.path) && fm.fileExists(atPath: Self.vocoderURL.path)
-        state = installed ? .ready : .notInstalled
+        return fm.fileExists(atPath: predictorURL.path) && fm.fileExists(atPath: vocoderURL.path)
     }
 
     func install() {

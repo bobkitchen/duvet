@@ -44,9 +44,7 @@ enum CleanRenderer {
         guard samples.count > roomToneFrames else { throw RenderError.empty }
         var restorer: NaturalChain.Restorer?
         if settings.restoreMix > 0 {
-            let fm = FileManager.default
-            guard fm.fileExists(atPath: StudioModel.predictorURL.path), fm.fileExists(atPath: StudioModel.vocoderURL.path)
-            else { throw RenderError.studioModelMissing }
+            guard StudioModel.isInstalled else { throw RenderError.studioModelMissing }
             let model = try Restorer.makeModel(predictorURL: StudioModel.predictorURL, vocoderURL: StudioModel.vocoderURL)
             restorer = { try Sidon.restore($0, model: model) }
         }
