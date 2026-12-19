@@ -38,13 +38,14 @@ struct ContentView: View {
                 action: { model.openPrivacySettings() }
             )
         }
-        if model.voiceIsolationIsOn {
+        if model.showsVoiceIsolationHint {
             Banner(
                 symbol: "waveform.badge.mic",
                 tint: .orange,
                 message: "Voice Isolation is on. It can colour your voice and can't be undone later. Wide Spectrum or Standard records the natural sound; Voiceover cleans it afterwards.",
                 actionTitle: "Change Mic Mode…",
-                action: { model.showMicModePicker() }
+                action: { model.showMicModePicker() },
+                onClose: { model.dismissVoiceIsolationHint() }
             )
         }
         if let message = model.errorMessage {
@@ -129,6 +130,8 @@ struct Banner: View {
     let message: String
     let actionTitle: String
     let action: @MainActor () -> Void
+    /// Shows a close button that hides the banner for good.
+    var onClose: (@MainActor () -> Void)? = nil
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -141,6 +144,14 @@ struct Banner: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button(actionTitle) { action() }
                 .controlSize(.small)
+            if let onClose {
+                Button("Don't Show Again", systemImage: "xmark") { onClose() }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .controlSize(.small)
+                    .foregroundStyle(.secondary)
+                    .help("Don't show this again")
+            }
         }
         .padding(12)
         .background(tint.opacity(0.12), in: .rect(cornerRadius: 10))

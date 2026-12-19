@@ -1,22 +1,39 @@
+import AppKit
 import SwiftUI
 
 @main
 struct VoiceoverApp: App {
-    @State private var model = RecorderModel()
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
         Window("Voiceover", id: "main") {
             ContentView()
-                .environment(model)
+                .environment(appDelegate.model)
         }
         .defaultSize(width: 520, height: 680)
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(replacing: .newItem) {}
             CommandGroup(after: .newItem) {
-                Button("Open Takes Folder") { model.openTakesFolder() }
+                Button("Open Takes Folder") { appDelegate.model.openTakesFolder() }
                     .keyboardShortcut("o", modifiers: [.command, .shift])
             }
         }
+    }
+}
+
+/// Owns the model so launch arguments and quitting can reach it.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let model = RecorderModel()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if CommandLine.arguments.contains(SelfTest.argument) {
+            Task { await SelfTest.run(model: model) }
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        model.finishForQuit()
     }
 }
