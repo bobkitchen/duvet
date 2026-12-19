@@ -1,33 +1,34 @@
 import SwiftUI
 import VoiceoverCore
 
-/// The list of takes, newest first.
+/// The list of takes, newest first, drawn like WhoNext's Meetings list: the
+/// length in a right-aligned time column, the name in bold, a grey status line
+/// with a coloured dot, the waveform at true length, and a grey selected row.
 struct TakesListView: View {
     @Environment(RecorderModel.self) private var model
     @State private var renaming: Take?
     @State private var newName = ""
-    @State private var showsSettings = false
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text("Takes")
-                    .font(.headline)
+                    .font(.flatHeading)
+                if !model.takes.isEmpty {
+                    Text("\(model.takes.count)")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.flatInk2)
+                }
                 Spacer()
-                Button("Cleaning Settings", systemImage: "slider.horizontal.3") { showsSettings.toggle() }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .help("Cleaning settings: noise, boom, strength and loudness")
-                    .popover(isPresented: $showsSettings, arrowEdge: .bottom) {
-                        CleaningSettingsView()
-                    }
                 Button("Show in Finder", systemImage: "folder") { model.openTakesFolder() }
                     .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.flatQuiet)
                     .help("Open the takes folder (~/Music/Voiceover)")
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding(.leading, 22)
+            .padding(.trailing, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 4)
 
             if model.takes.isEmpty {
                 ContentUnavailableView(
@@ -35,12 +36,22 @@ struct TakesListView: View {
                     systemImage: "waveform",
                     description: Text("Your recordings will appear here and in Music ▸ Voiceover.")
                 )
+                .foregroundStyle(Color.flatInk2)
                 .frame(maxHeight: .infinity)
             } else {
-                List(model.takes) { take in
-                    TakeRow(take: take, onRename: { startRenaming(take) })
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(model.takes) { take in
+                            TakeRow(take: take, isSelected: model.selectedTakeID == take.id, onRename: { startRenaming(take) })
+                                .onTapGesture { model.selectedTakeID = take.id }
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 12)
                 }
-                .listStyle(.inset)
+                .focusable()
+                .focusEffectDisabled()
+                .onMoveCommand(perform: moveSelection)
             }
         }
         .alert("Rename Take", isPresented: Binding(
@@ -61,55 +72,172 @@ struct TakesListView: View {
         newName = take.name
         renaming = take
     }
+
+    /// Up and down arrows move the selection, as in a list.
+    private func moveSelection(_ direction: MoveCommandDirection) {
+        let takes = model.takes
+        guard !takes.isEmpty else { return }
+        let index = takes.firstIndex { $0.id == model.selectedTakeID } ?? -1
+        switch direction {
+        case .up: model.selectedTakeID = takes[max(0, index - 1)].id
+        case .down: model.selectedTakeID = takes[min(takes.count - 1, index + 1)].id
+        default: break
+        }
+    }
 }
 
 private struct TakeRow: View {
     @Environment(RecorderModel.self) private var model
+    @Environment(WaveformStore.self) private var waveforms
     @Environment(\.openWindow) private var openWindow
     let take: Take
+    let isSelected: Bool
     let onRename: () -> Void
+    @State private var isHovered = false
 
+    private var url: URL { model.url(for: take) }
+    private var isCleaning: Bool { model.cleaning.contains(take.id) }
     private var isPlaying: Bool { model.player.playingID == take.id }
+    private var isPlayingCleaned: Bool { model.player.playingID == take.cleanedPlaybackID }
 
     var body: some View {
-        HStack(spacing: 12) {
-            Button {
-                model.togglePlayback(take)
-            } label: {
-                Image(systemName: isPlaying ? "stop.circle.fill" : "play.circle.fill")
-                    .font(.title)
-                    .foregroundStyle(isPlaying ? Color.red : Color.accentColor)
-            }
-            .buttonStyle(.plain)
-            .disabled(model.isTakeInProgress)
-            .accessibilityLabel(isPlaying ? "Stop" : "Play \(take.name)")
+        HStack(alignment: .top, spacing: 12) {
+            Text(take.duration.map { RecordPrompt.format($0) } ?? "–")
+                .font(.flatMeta)
+                .monospacedDigit()
+                .foregroundStyle(Color.flatInk2)
+                .frame(width: 40, alignment: .trailing)
+                .padding(.top, 1)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(take.name)
+                    .font(.flatHeading)
+                    .foregroundStyle(Color.flatInk)
                     .lineLimit(1)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
+                statusLine
+                Waveform(bars: waveforms.overview(for: url), isSelected: isSelected)
+                    .padding(.top, 4)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            trailing
+                .padding(.top, 4)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            isSelected ? Color.flatSelection : (isHovered ? Color.flatFill : .clear),
+            in: .rect(cornerRadius: 8)
+        )
+        .contentShape(.rect(cornerRadius: 8))
+        .onHover { isHovered = $0 }
+        .contextMenu { actions }
+        .task(id: url) { await waveforms.load(url) }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+    }
+
+    // MARK: Status
+
+    private var statusLine: some View {
+        HStack(spacing: 6) {
+            if isCleaning {
+                ProgressView().controlSize(.mini)
+            } else {
+                StatusDot(color: statusColor)
+            }
+            Text(statusText)
+                .font(.flatMeta)
+                .foregroundStyle(Color.flatInk2)
+                .lineLimit(1)
+        }
+    }
+
+    private var statusColor: Color {
+        if model.cleanedWithOtherSettings(take) { return .flatWarn }
+        if model.isCleaned(take) { return .flatGood }
+        return .flatInk3.opacity(0.6)
+    }
+
+    private var statusText: String {
+        var parts: [String] = []
+        if isCleaning {
+            parts.append("Cleaning…")
+        } else if model.cleanedWithOtherSettings(take) {
+            parts.append("Settings changed")
+        } else if model.isCleaned(take) {
+            parts.append("Cleaned as \((model.cleanedStyles[take.fileName] ?? .natural).fileLabel)")
+        } else {
+            parts.append("Not cleaned")
+        }
+        parts.append(take.createdAt.formatted(date: .abbreviated, time: .shortened))
+        if take.roomTone?.isUsable == false {
+            parts.append("no room tone")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    // MARK: Buttons
+
+    @ViewBuilder
+    private var trailing: some View {
+        HStack(spacing: 6) {
+            if model.checkingWords.contains(take.id) {
+                ProgressView()
+                    .controlSize(.mini)
+                    .help("Checking the words…")
+                    .accessibilityLabel("Checking the words of \(take.name)")
+            } else if let check = model.wordCheck(for: take), !check.differences.isEmpty {
+                Button { compare() } label: {
+                    Image(systemName: "exclamationmark.bubble")
+                        .foregroundStyle(Color.flatWarn)
+                }
+                    .buttonStyle(.flatQuiet)
+                    .accessibilityLabel("Words differ")
+                    .help(check.differences.count == 1
+                          ? "One place where the cleaned copy's words may differ. Click to compare."
+                          : "\(check.differences.count) places where the cleaned copy's words may differ. Click to compare.")
             }
 
-            Spacer()
-
-            cleanControl
+            if model.isCleaned(take) {
+                playButton(cleaned: true)
+            } else {
+                playButton(cleaned: false)
+                if !isCleaning {
+                    Button("Clean") { Task { await model.clean(take) } }
+                        .help("Clean with this take's settings, shown in the Cleaning panel")
+                }
+            }
 
             Menu {
                 actions
             } label: {
-                Image(systemName: "ellipsis.circle")
+                Image(systemName: "ellipsis")
+                    .frame(width: 24, height: 24)
+                    .contentShape(.rect)
             }
             .menuStyle(.button)
-            .buttonStyle(.borderless)
+            .buttonStyle(.flatQuiet)
             .menuIndicator(.hidden)
             .fixedSize()
             .accessibilityLabel("More actions for \(take.name)")
         }
-        .padding(.vertical, 4)
-        .contextMenu { actions }
+        .buttonStyle(.flat)
+        .controlSize(.small)
+        .disabled(model.isTakeInProgress)
+    }
+
+    private func playButton(cleaned: Bool) -> some View {
+        let playing = cleaned ? isPlayingCleaned : isPlaying
+        return Button {
+            if cleaned { model.toggleCleanedPlayback(take) } else { model.togglePlayback(take) }
+        } label: {
+            Label(playing ? "Stop" : "Play", systemImage: playing ? "stop.fill" : "play.fill")
+                .labelStyle(.titleAndIcon)
+                .imageScale(.small)
+        }
+        .help(playing ? "Stop" : (cleaned ? "Play the cleaned version" : "Play the recording"))
+        .accessibilityLabel(playing ? "Stop" : (cleaned ? "Play cleaned \(take.name)" : "Play \(take.name)"))
     }
 
     private func compare() {
@@ -117,69 +245,12 @@ private struct TakeRow: View {
         openWindow(id: CompareWindow.id)
     }
 
-    private var isCleaning: Bool { model.cleaning.contains(take.id) }
-    private var isPlayingCleaned: Bool { model.player.playingID == take.cleanedPlaybackID }
-
-    /// Clean, a spinner while cleaning, then a button that plays the result.
-    @ViewBuilder
-    private var cleanControl: some View {
-        if isCleaning {
-            ProgressView()
-                .controlSize(.small)
-                .help("Cleaning…")
-                .accessibilityLabel("Cleaning \(take.name)")
-        } else if model.isCleaned(take) {
-            HStack(spacing: 6) {
-                if model.cleanedWithOtherSettings(take) {
-                    Button("Clean Again", systemImage: "arrow.clockwise") {
-                        Task { await model.clean(take) }
-                    }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.orange)
-                    .disabled(model.isTakeInProgress)
-                    .help("Cleaned with other settings. Click to clean again with the current ones.")
-                }
-                if model.checkingWords.contains(take.id) {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .help("Checking the words…")
-                        .accessibilityLabel("Checking the words of \(take.name)")
-                } else if let check = model.wordCheck(for: take), !check.differences.isEmpty {
-                    Button("Words Differ", systemImage: "exclamationmark.bubble") { compare() }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.orange)
-                        .help(check.differences.count == 1
-                              ? "One place where the cleaned copy's words may differ. Click to compare."
-                              : "\(check.differences.count) places where the cleaned copy's words may differ. Click to compare.")
-                }
-                Button("Compare", systemImage: "square.split.2x1") { compare() }
-                .labelStyle(.iconOnly)
-                .controlSize(.small)
-                .disabled(model.isTakeInProgress)
-                .help("Compare before and after, at the same loudness")
-                Button {
-                    model.toggleCleanedPlayback(take)
-                } label: {
-                    Label("Cleaned", systemImage: isPlayingCleaned ? "stop.fill" : "play.fill")
-                }
-                .controlSize(.small)
-                .disabled(model.isTakeInProgress)
-                .help(isPlayingCleaned ? "Stop" : "Play the cleaned version")
-                .accessibilityLabel(isPlayingCleaned ? "Stop" : "Play cleaned \(take.name)")
-            }
-        } else {
-            Button("Clean", systemImage: "wand.and.sparkles") {
-                Task { await model.clean(take) }
-            }
-            .controlSize(.small)
-            .help("Make a cleaned copy: boom and rumble reduced, level set, ready to send")
-        }
-    }
-
     @ViewBuilder
     private var actions: some View {
+        if model.isCleaned(take) {
+            Button(isPlaying ? "Stop" : "Play Recording", systemImage: "play") { model.togglePlayback(take) }
+                .disabled(model.isTakeInProgress)
+        }
         Button("Rename…", systemImage: "pencil") { onRename() }
         Button("Show in Finder", systemImage: "folder") { model.revealInFinder(take) }
         if model.isCleaned(take) {
@@ -197,15 +268,27 @@ private struct TakeRow: View {
         Divider()
         Button("Move to Trash", systemImage: "trash", role: .destructive) { model.moveToTrash(take) }
     }
+}
 
-    private var subtitle: String {
-        var parts = [take.createdAt.formatted(date: .abbreviated, time: .shortened)]
-        if let duration = take.duration {
-            parts.append(Duration.seconds(duration).formatted(.time(pattern: .minuteSecond)))
+/// The take's waveform, one bar per quarter second, so length reads as duration.
+private struct Waveform: View {
+    let bars: [Float]?
+    let isSelected: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            guard let bars, !bars.isEmpty else { return }
+            let step: CGFloat = 3.5
+            let color = isSelected ? Color.flatInk.opacity(0.7) : Color.flatInk3.opacity(0.45)
+            for (index, value) in bars.enumerated() {
+                let x = CGFloat(index) * step
+                guard x + 2 <= size.width else { break }
+                let height = max(2, CGFloat(value) * size.height)
+                let rect = CGRect(x: x, y: (size.height - height) / 2, width: 2, height: height)
+                context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(color))
+            }
         }
-        if take.roomTone?.isUsable == false {
-            parts.append("no room tone")
-        }
-        return parts.joined(separator: " · ")
+        .frame(height: 16)
+        .accessibilityHidden(true)
     }
 }

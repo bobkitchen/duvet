@@ -10,7 +10,7 @@ struct VoiceoverApp: App {
             ContentView()
                 .environment(appDelegate.model)
         }
-        .defaultSize(width: 520, height: 680)
+        .defaultSize(width: 1000, height: 700)
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(replacing: .newItem) {}
@@ -25,6 +25,7 @@ struct VoiceoverApp: App {
         Window("Compare", id: CompareWindow.id) {
             CompareWindow()
                 .environment(appDelegate.model)
+                .tint(.flatInk)
         }
         .windowResizability(.contentSize)
         .restorationBehavior(.disabled)
