@@ -2,7 +2,7 @@
 
 A free, open-source Mac app that records voice messages and cleans them in one place: background noise out, room boom gone, level set, ready to send.
 
-Status: early. The recorder (M1) works, and the first cleaning style, Natural, is in: a Clean button removes background noise (DeepFilterNet 3, on device), tames boom and harsh "s" sounds, and turns a take into a level-matched WAV and an .m4a ready to send. A settings panel sets strength, boom and noise reduction, "s" taming and loudness, and a Compare window switches between the original and the cleaned copy at matched loudness. The Studio style and a word check come next.
+Status: early. The recorder (M1) works, and the first cleaning style, Natural, is in: a Clean button removes background noise (DeepFilterNet 3, on device), tames boom and harsh "s" sounds, and turns a take into a level-matched WAV and an .m4a ready to send. A settings panel sets strength, boom and noise reduction, "s" taming and loudness, and a Compare window switches between the original and the cleaned copy at matched loudness. The Studio style rebuilds the voice with Sidon (a one-time ≈430 MB download from Hugging Face, run on device), and a word check transcribes the take and the cleaned copy on device and points out any words that differ.
 
 ## What it will do
 

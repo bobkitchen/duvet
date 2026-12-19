@@ -1,9 +1,9 @@
 import AVFoundation
 import VoiceoverCore
 
-/// Renders cleaned copies of a take with the Natural chain (noise removal
-/// included): a 48 kHz, 32-bit
-/// float WAV and an AAC .m4a for sending. The take itself is never touched.
+/// Renders cleaned copies of a take with the cleaning chain (noise removal
+/// included, and for Studio the restored voice): a 48 kHz, 32-bit float WAV
+/// and an AAC .m4a for sending. The take itself is never touched.
 ///
 /// Runs off the main actor; everything it takes and returns is Sendable.
 enum CleanRenderer {
@@ -16,11 +16,13 @@ enum CleanRenderer {
     enum RenderError: LocalizedError {
         case unreadable
         case empty
+        case studioModelMissing
 
         var errorDescription: String? {
             switch self {
             case .unreadable: "The take couldn't be read."
             case .empty: "The take has nothing after the room tone to clean."
+            case .studioModelMissing: "The Studio style needs its model. Download it in Cleaning Settings, or choose Natural."
             }
         }
     }
@@ -40,9 +42,17 @@ enum CleanRenderer {
         let settings = options.chainSettings
         let samples = try readMono(source)
         guard samples.count > roomToneFrames else { throw RenderError.empty }
+        var restorer: NaturalChain.Restorer?
+        if settings.restoreMix > 0 {
+            let fm = FileManager.default
+            guard fm.fileExists(atPath: StudioModel.predictorURL.path), fm.fileExists(atPath: StudioModel.vocoderURL.path)
+            else { throw RenderError.studioModelMissing }
+            let model = try Restorer.makeModel(predictorURL: StudioModel.predictorURL, vocoderURL: StudioModel.vocoderURL)
+            restorer = { try Sidon.restore($0, model: model) }
+        }
         let (cleaned, report) = try NaturalChain.render(
             samples, sampleRate: sampleRate, startFrame: roomToneFrames, settings: settings,
-            denoiser: NoiseRemover.makeDenoiser()
+            denoiser: NoiseRemover.makeDenoiser(), restorer: restorer
         )
 
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -153,6 +163,8 @@ enum CleanRenderer {
 struct CleanedInfo: Codable, Sendable, Equatable {
     var options: CleanOptions
     var report: NaturalChain.Report
+    /// The word check, if it has run (automatically for Studio).
+    var wordCheck: WordCheck.Result? = nil
 
     private static let encoder: JSONEncoder = {
         let e = JSONEncoder()

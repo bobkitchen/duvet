@@ -62,6 +62,8 @@ Tested with fixture signals: measured loudness and peak must land on target. Lou
 - Sidon through Core ML, blended against the denoised signal (not the raw take, to avoid a hollow sound).
 - Word check: transcribe before and after on-device with Apple SpeechAnalyzer, then highlight words that differ. On automatically for Studio.
 
+*Status: built. Studio runs Sidon v0.1 (the 8-bit Core ML conversion `aufklarer/Sidon-CoreML`, pinned to one commit) after noise removal and before the filters. `VoiceoverCore/Sidon.swift` reproduces the reference front end (16 kHz resampling and the SeamlessM4T features, checked against `transformers` and `torchaudio`), runs the model in 10-second windows stitched at the quietest point, and blends the result with the denoised voice in the spectrum (Light 50 %, Medium 70 %, Strong 85 % of the restored voice). The vocoder's phase doesn't follow the input, so a plain mix would sound doubled. The model (≈430 MB) is downloaded the first time Studio is chosen, checked against SHA-256 sums, and compiled for the Mac in Application Support. A take keeps one cleaned copy, named after its style. After a Studio clean the app transcribes the take and the cleaned copy with SpeechAnalyzer, saves the differences in the copy's `.json`, flags the take, and lists each difference in Compare with a button to listen there. The check can also be run by hand on any cleaned take.*
+
 ### M6 — Clean style (RE-USE)
 - Convert NVIDIA RE-USE to Core ML/MLX at 48 kHz (the existing Mac port is 16 kHz only).
 - Listening test against Natural. Becomes the default if it wins.
@@ -79,12 +81,12 @@ Tested with fixture signals: measured loudness and peak must land on target. Lou
 | App name | Voiceover |
 | Minimum macOS | macOS 26 (Tahoe), Apple Silicon. SpeechAnalyzer is available for the word check. |
 | Apple Developer account | Available. Sign with Developer ID and notarise from the first public build. |
+| Model delivery | DeepFilterNet (2 MB) is bundled. The Studio model (≈430 MB) is downloaded on first use from a pinned Hugging Face commit and checked by SHA-256. |
 
 ## Still open
 
 | Question | Options | Lean |
 |---|---|---|
-| Model delivery | Bundle (~400 MB with Sidon) vs download on demand | Bundle DeepFilterNet (2 MB); download Studio models on demand |
 | Mac App Store | Possible with MIT | Later, optional |
 
 ## Out of scope for now

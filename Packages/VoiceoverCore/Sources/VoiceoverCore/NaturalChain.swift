@@ -33,8 +33,31 @@ public enum NaturalChain {
         public var noiseReductionDB: Double = NoiseReduction.medium
         /// Most the final limiter may take off the loudest peaks, in dB.
         public var maxLimitingDB: Double = 6
+        /// How much of the restored (Sidon) voice to use, 0–1. 0 turns
+        /// restoration off; it also needs a restorer.
+        public var restoreMix: Double = 0
 
         public init() {}
+
+        public init(from decoder: any Decoder) throws {
+            // Older saved settings have no restoreMix.
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let d = Settings()
+            highPassHz = try c.decodeIfPresent(Double.self, forKey: .highPassHz) ?? d.highPassHz
+            deplosive = try c.decodeIfPresent(Bool.self, forKey: .deplosive) ?? d.deplosive
+            boomCutDB = try c.decodeIfPresent(Double.self, forKey: .boomCutDB) ?? d.boomCutDB
+            boomHz = try c.decodeIfPresent(Double.self, forKey: .boomHz) ?? d.boomHz
+            dynamicBoomMaxDB = try c.decodeIfPresent(Double.self, forKey: .dynamicBoomMaxDB) ?? d.dynamicBoomMaxDB
+            compressionRatio = try c.decodeIfPresent(Double.self, forKey: .compressionRatio) ?? d.compressionRatio
+            deEssMaxDB = try c.decodeIfPresent(Double.self, forKey: .deEssMaxDB) ?? d.deEssMaxDB
+            presenceDB = try c.decodeIfPresent(Double.self, forKey: .presenceDB) ?? d.presenceDB
+            targetLUFS = try c.decodeIfPresent(Double.self, forKey: .targetLUFS) ?? d.targetLUFS
+            truePeakCeilingDB = try c.decodeIfPresent(Double.self, forKey: .truePeakCeilingDB) ?? d.truePeakCeilingDB
+            maxGainDB = try c.decodeIfPresent(Double.self, forKey: .maxGainDB) ?? d.maxGainDB
+            noiseReductionDB = try c.decodeIfPresent(Double.self, forKey: .noiseReductionDB) ?? d.noiseReductionDB
+            maxLimitingDB = try c.decodeIfPresent(Double.self, forKey: .maxLimitingDB) ?? d.maxLimitingDB
+            restoreMix = try c.decodeIfPresent(Double.self, forKey: .restoreMix) ?? d.restoreMix
+        }
     }
 
     public struct Report: Sendable, Codable, Equatable {
@@ -47,6 +70,8 @@ public enum NaturalChain {
         public var limitedDB: Double
         /// True if noise removal ran.
         public var denoised: Bool = false
+        /// True if the voice was restored (Studio).
+        public var restored: Bool = false
         /// The room tone's level in the result's terms (dBFS at the final
         /// gain), before and after noise removal. Nil without noise removal
         /// or without at least a second of room tone.
@@ -83,6 +108,11 @@ public enum NaturalChain {
     /// of reduction. The result must be the same length and time-aligned.
     public typealias Denoiser = @Sendable (_ samples: [Float], _ attenuationLimitDB: Double) throws -> [Float]
 
+    /// Re-creates the voice in 48 kHz audio (Studio). The result must be the
+    /// same length, time-aligned and at the same level; `Sidon.restore` is
+    /// one.
+    public typealias Restorer = @Sendable (_ samples: [Float]) throws -> [Float]
+
     /// Cleans `input` from `startFrame` on (the room tone before it is left
     /// out of the result). The input is not modified.
     ///
@@ -90,12 +120,18 @@ public enum NaturalChain {
     /// 48 kHz and `settings.noiseReductionDB` is above zero. It runs on the
     /// whole take, room tone included, so the room tone shows how much noise
     /// is left.
+    ///
+    /// Restoration runs only when `restorer` is given, the sample rate is
+    /// 48 kHz and `settings.restoreMix` is above zero. It runs on the speech
+    /// after noise removal, and its result is blended with the denoised voice
+    /// (see `Sidon.blend`) before the filters and dynamics.
     public static func render(
         _ input: [Float],
         sampleRate: Double,
         startFrame: Int = 0,
         settings: Settings = Settings(),
-        denoiser: Denoiser? = nil
+        denoiser: Denoiser? = nil,
+        restorer: Restorer? = nil
     ) throws -> (samples: [Float], report: Report) {
         let start = min(max(0, startFrame), input.count)
         var x = input
@@ -123,6 +159,14 @@ public enum NaturalChain {
             denoised = true
         }
         x.removeFirst(start)
+
+        var restored = false
+        if let restorer, settings.restoreMix > 0, sampleRate == Sidon.outputRate, !x.isEmpty {
+            let wet = try restorer(x)
+            precondition(wet.count == x.count, "the restorer must keep the length")
+            x = Sidon.blend(dry: x, wet: wet, mix: settings.restoreMix)
+            restored = true
+        }
 
         let speech = Loudness.measure(x, sampleRate: sampleRate)
 
@@ -220,6 +264,7 @@ public enum NaturalChain {
             gainDB: totalGainDB,
             limitedDB: limitedDB,
             denoised: denoised,
+            restored: restored,
             roomToneBeforeDB: roomToneBeforeDB.map { $0 + stepDB },
             roomToneAfterDB: roomToneAfterDB.map { $0 + stepDB },
             reachedTarget: reachedTarget
@@ -241,5 +286,24 @@ public enum NaturalChain {
             x[i] *= g
             x[x.count - 1 - i] *= g
         }
+    }
+}
+
+extension NaturalChain.Report {
+    public init(from decoder: any Decoder) throws {
+        // Reports saved before a field existed decode with its default.
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            inputLUFS: try c.decode(Double.self, forKey: .inputLUFS),
+            outputLUFS: try c.decode(Double.self, forKey: .outputLUFS),
+            outputTruePeakDB: try c.decode(Double.self, forKey: .outputTruePeakDB),
+            gainDB: try c.decode(Double.self, forKey: .gainDB),
+            limitedDB: try c.decode(Double.self, forKey: .limitedDB),
+            denoised: try c.decodeIfPresent(Bool.self, forKey: .denoised) ?? false,
+            restored: try c.decodeIfPresent(Bool.self, forKey: .restored) ?? false,
+            roomToneBeforeDB: try c.decodeIfPresent(Double.self, forKey: .roomToneBeforeDB),
+            roomToneAfterDB: try c.decodeIfPresent(Double.self, forKey: .roomToneAfterDB),
+            reachedTarget: try c.decode(Bool.self, forKey: .reachedTarget)
+        )
     }
 }
