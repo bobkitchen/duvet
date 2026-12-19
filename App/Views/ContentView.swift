@@ -6,6 +6,7 @@ struct ContentView: View {
     @Environment(RecorderModel.self) private var model
     @AppStorage("showsCleaningPanel") private var showsCleaningPanel = true
     @State private var waveforms = WaveformStore()
+    @State private var dropTargeted = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -21,6 +22,29 @@ struct ContentView: View {
             CleaningPanel()
                 .background(Color.flatWindow)
                 .inspectorColumnWidth(min: 300, ideal: 340, max: 420)
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            let files = urls.filter(RecorderModel.canImport)
+            guard !files.isEmpty, !model.isTakeInProgress else { return false }
+            Task { await model.importFiles(files) }
+            return true
+        } isTargeted: { dropTargeted = $0 }
+        .overlay {
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(Color.flatInk.opacity(0.5), style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                    .background(Color.flatWindow.opacity(0.85), in: .rect(cornerRadius: 12))
+                    .overlay {
+                        VStack(spacing: 6) {
+                            Image(systemName: "square.and.arrow.down.on.square").font(.system(size: 28))
+                            Text("Drop to add as takes").font(.flatHeading)
+                            Text("Audio, or the sound of a video. Your files aren't changed.").font(.flatMeta).foregroundStyle(Color.flatInk2)
+                        }
+                        .foregroundStyle(Color.flatInk)
+                    }
+                    .padding(8)
+                    .allowsHitTesting(false)
+            }
         }
         .sheet(item: Binding(get: { model.exporting }, set: { model.exporting = $0 })) { take in
             ExportSheet(take: take)

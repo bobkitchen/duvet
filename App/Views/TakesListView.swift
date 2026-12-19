@@ -21,6 +21,15 @@ struct TakesListView: View {
                         .foregroundStyle(Color.flatInk2)
                 }
                 Spacer()
+                if model.importingCount > 0 {
+                    ProgressView().controlSize(.mini)
+                    Text(model.importingCount == 1 ? "Importing…" : "Importing \(model.importingCount) files…")
+                        .font(.flatMeta).foregroundStyle(Color.flatInk2)
+                }
+                Button("Import…", systemImage: "square.and.arrow.down.on.square") { model.chooseFilesToImport() }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.flatQuiet)
+                    .help("Add audio or video files as takes (or drop them on the window)")
                 Button("Show in Finder", systemImage: "folder") { model.openTakesFolder() }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.flatQuiet)
@@ -35,7 +44,7 @@ struct TakesListView: View {
                 ContentUnavailableView(
                     "No takes yet",
                     systemImage: "waveform",
-                    description: Text("Your recordings will appear here and in Music ▸ Voiceover.")
+                    description: Text("Your recordings will appear here and in Music ▸ Voiceover. You can also drop in audio or video files.")
                 )
                 .foregroundStyle(Color.flatInk2)
                 .frame(maxHeight: .infinity)
@@ -116,7 +125,10 @@ private struct TakeRow: View {
                     .foregroundStyle(Color.flatInk)
                     .lineLimit(1)
                 statusLine
-                Waveform(bars: waveforms.overview(for: url), isSelected: isSelected)
+                Waveform(
+                    bars: waveforms.overview(for: url), isSelected: isSelected,
+                    kept: take.trim.map { $0.startSeconds...$0.endSeconds }, duration: take.duration
+                )
                     .padding(.top, 4)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -168,16 +180,19 @@ private struct TakeRow: View {
         if isCleaning {
             parts.append("Cleaning…")
         } else if model.cleanedWithOtherSettings(take) {
-            parts.append("Settings changed")
+            parts.append(model.changeLabel(take))
         } else if model.isCleaned(take) {
             parts.append("Cleaned as \((model.cleanedStyles[take.fileName] ?? .natural).fileLabel)")
         } else {
             parts.append("Not cleaned")
         }
         parts.append(take.createdAt.formatted(date: .abbreviated, time: .shortened))
-        if take.roomTone?.isUsable == false {
+        if take.isImported {
+            parts.append("Imported")
+        } else if take.roomTone?.isUsable == false {
             parts.append("no room tone")
         }
+        if take.trim != nil { parts.append("Trimmed") }
         return parts.joined(separator: " · ")
     }
 
@@ -283,6 +298,10 @@ private struct TakeRow: View {
 private struct Waveform: View {
     let bars: [Float]?
     let isSelected: Bool
+    /// The trimmed part in seconds; bars outside it are drawn faint.
+    var kept: ClosedRange<Double>? = nil
+    /// The take's length, for how much time each bar covers.
+    var duration: Double? = nil
 
     var body: some View {
         Canvas { context, size in
@@ -294,7 +313,10 @@ private struct Waveform: View {
                 guard x + 2 <= size.width else { break }
                 let height = max(2, CGFloat(value) * size.height)
                 let rect = CGRect(x: x, y: (size.height - height) / 2, width: 2, height: height)
-                context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(color))
+                let perBar = max(WaveformStore.secondsPerBar, (duration ?? 0) / Double(WaveformStore.maxBars))
+                let middle = (Double(index) + 0.5) * perBar
+                let outside = kept.map { !$0.contains(middle) } ?? false
+                context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(outside ? color.opacity(0.3) : color))
             }
         }
         .frame(height: 16)

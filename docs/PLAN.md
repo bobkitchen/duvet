@@ -112,6 +112,9 @@ Ground rules that hold for all of them:
 - **Room tone and trimming:** the room tone at the start is still used for cleaning even when it's trimmed off the exported file.
 - **Tests:** conversion of each format to the right rate, length and channel; quiet-stretch finder on known files; trimmed exports have exactly the trimmed length; the index stays readable by M6 builds.
 
+
+**Status: built.** Drop files on the window, click Import in the Takes header, or File › Import… (⌘I). MP3, FLAC (to 96 kHz), AIFF, CAF, WAV, M4A and video sound were checked inside the sandboxed app; stereo with one silent side keeps its full level. Trim lives at the top of the cleaning panel (a waveform with two handles, Trim Silence, Whole Take) rather than in the list; the list dims the trimmed-off part and says "Trimmed". A changed trim shows as "Trim changed" until the take is cleaned again, and Undo Changes restores it. An import's quietest stretch is copied in front of the voice as room tone; with none, the panel says so. Hidden `--import-test` imports "Import Test/in", trims, cleans and exports each file.
+
 ### M9 — Voice, echo and noise (Hush Pro parity)
 *Done when the Clean style offers separate Voice, Echo and Noise faders with live preview, and can export the three as stems.*
 - **Split:** for the Clean style, run both DeepFilterNet (removes noise, keeps most echo) and RE-USE (removes noise and echo) on the take. Compare the original, the DeepFilterNet output and the RE-USE output in one shared STFT to get, for every time and frequency, how much is voice, echo and noise:

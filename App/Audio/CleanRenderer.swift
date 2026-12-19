@@ -21,7 +21,7 @@ enum CleanRenderer {
         var errorDescription: String? {
             switch self {
             case .unreadable: "The take couldn't be read."
-            case .empty: "The take has nothing after the room tone to clean."
+            case .empty: "There's nothing left to clean: the take is empty after its room tone or trim."
             case .modelMissing(let style): Self.modelMissingMessage(style)
             }
         }
@@ -33,36 +33,39 @@ enum CleanRenderer {
 
     static let sampleRate = AudioRecorder.fileSampleRate
 
-    /// Cleans the take at `source`, leaving out the first `roomToneFrames`
-    /// frames, and writes `<baseName>.wav` and `<baseName>.m4a` in `folder`,
+    /// Cleans the take at `source` (its trimmed part, after its room tone)
+    /// and writes `<baseName>.wav` and `<baseName>.m4a` in `folder`,
     /// replacing earlier versions.
     static func render(
         source: URL,
-        roomToneFrames: Int,
+        take: Take,
         to folder: URL,
         baseName: String,
         options: CleanOptions
     ) throws -> Output {
-        let (cleaned, report) = try process(source: source, roomToneFrames: roomToneFrames, options: options)
+        let (cleaned, report) = try process(source: source, take: take, options: options)
 
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let wav = folder.appendingPathComponent(baseName + ".wav")
         let m4a = folder.appendingPathComponent(baseName + ".m4a")
-        try write(cleaned, to: wav, settings: [
-            AVFormatIDKey: kAudioFormatLinearPCM,
-            AVSampleRateKey: sampleRate,
-            AVNumberOfChannelsKey: 1,
-            AVLinearPCMBitDepthKey: 32,
-            AVLinearPCMIsFloatKey: true,
-            AVLinearPCMIsBigEndianKey: false,
-            AVLinearPCMIsNonInterleaved: false,
-        ])
+        try write(cleaned, to: wav, settings: wavSettings)
         try write(cleaned, to: m4a, settings: aacSettings)
         // Which settings made these files, for "Clean Again" and comparing.
-        let info = CleanedInfo(options: options, report: report)
+        let info = CleanedInfo(options: options, report: report, trim: take.trim)
         try info.encoded().write(to: folder.appendingPathComponent(baseName + ".json"), options: .atomic)
         return Output(wav: wav, m4a: m4a, report: report)
     }
+
+    /// 48 kHz 32-bit float mono WAV, as takes and cleaned copies are kept.
+    static let wavSettings: [String: any Sendable] = [
+        AVFormatIDKey: kAudioFormatLinearPCM,
+        AVSampleRateKey: sampleRate,
+        AVNumberOfChannelsKey: 1,
+        AVLinearPCMBitDepthKey: 32,
+        AVLinearPCMIsFloatKey: true,
+        AVLinearPCMIsBigEndianKey: false,
+        AVLinearPCMIsNonInterleaved: false,
+    ]
 
     /// AAC at 256 kbps: plays everywhere, and is transparent for a voice.
     static let aacSettings: [String: any Sendable] = [
@@ -72,19 +75,21 @@ enum CleanRenderer {
         AVEncoderBitRateKey: 256_000,
     ]
 
-    /// Cleans the take at `source` in memory, leaving out the first
-    /// `roomToneFrames` frames. With `mastering` off, compression,
+    /// Cleans the take at `source` in memory: its trimmed part, with its
+    /// recorded room tone in front for the stages to learn from (and left
+    /// out of the result). With `mastering` off, compression,
     /// de-essing and the loudness step are skipped (the "unmastered" export).
     static func process(
         source: URL,
-        roomToneFrames: Int,
+        take: Take,
         options: CleanOptions,
         mastering: Bool = true
     ) throws -> (samples: [Float], report: NaturalChain.Report) {
         var settings = options.chainSettings
         settings.mastering = mastering
         let samples = try readMono(source)
-        guard samples.count > roomToneFrames else { throw RenderError.empty }
+        let region = take.region(totalFrames: samples.count)
+        guard region.voiceFrames > 0 else { throw RenderError.empty }
         var restorer: NaturalChain.Restorer?
         if settings.restoreMix > 0 {
             guard StudioModel.isInstalled else { throw RenderError.modelMissing(.studio) }
@@ -99,7 +104,7 @@ enum CleanRenderer {
             denoiser = NoiseRemover.makeDenoiser()
         }
         return try NaturalChain.render(
-            samples, sampleRate: sampleRate, startFrame: roomToneFrames, settings: settings,
+            region.chainInput(samples), sampleRate: sampleRate, startFrame: region.roomToneFrames, settings: settings,
             denoiser: denoiser, restorer: restorer
         )
     }
@@ -203,6 +208,9 @@ struct CleanedInfo: Codable, Sendable, Equatable {
     var report: NaturalChain.Report
     /// The word check, if it has run (automatically for Studio).
     var wordCheck: WordCheck.Result? = nil
+    /// The trim the copy was made with; nil if untrimmed (or made before
+    /// takes could be trimmed).
+    var trim: TakeTrim? = nil
 
     private static let encoder: JSONEncoder = {
         let e = JSONEncoder()
