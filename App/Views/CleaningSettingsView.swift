@@ -14,12 +14,18 @@ struct CleaningSettingsView: View {
                     Text(style.title).tag(style)
                 }
             }
-            .help("Natural cleans with filters and noise removal; your voice isn't re-created.")
+            .help("Natural cleans with filters and noise removal; your voice isn't re-created. Studio also re-creates your voice as if recorded in a studio.")
+
+            if model.cleanOptions.style == .studio {
+                StudioModelRow(studio: model.studioModel)
+            }
 
             Picker("Strength", selection: $model.cleanOptions.strength) {
                 ForEach(CleanOptions.Strength.allCases, id: \.self) { Text($0.title).tag($0) }
             }
-            .help("How much the level is evened out and harsh sounds held back.")
+            .help(model.cleanOptions.style == .studio
+                  ? "How much of the re-created voice is used, and how much the level is evened out."
+                  : "How much the level is evened out and harsh sounds held back.")
 
             Picker("Reduce boom", selection: $model.cleanOptions.reduceBoom) {
                 ForEach(CleanOptions.Amount.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -63,8 +69,58 @@ extension CleanOptions.Style {
     var title: String {
         switch self {
         case .natural: "Natural"
+        case .studio: "Studio"
         }
     }
+}
+
+/// Explains the Studio style and installs its model.
+private struct StudioModelRow: View {
+    let studio: StudioModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Studio re-creates your voice with an AI model, so it can sound richer than the recording. It can occasionally change a word, so listen before sending.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            switch studio.state {
+            case .ready:
+                Label("Studio model installed", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                    .font(.callout)
+            case .notInstalled:
+                HStack {
+                    Text("Needs a one-time \(Self.size) download.")
+                        .font(.callout)
+                    Spacer()
+                    Button("Download") { studio.install() }
+                }
+            case .downloading(let fraction):
+                HStack {
+                    ProgressView(value: fraction)
+                    Text(fraction.formatted(.percent.precision(.fractionLength(0))))
+                        .font(.callout.monospacedDigit())
+                        .frame(width: 40, alignment: .trailing)
+                    Button("Cancel") { studio.cancel() }
+                        .controlSize(.small)
+                }
+            case .installing:
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text("Preparing the model for this Mac…").font(.callout)
+                }
+            case .failed(let message):
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(message).font(.callout).foregroundStyle(.red)
+                    Button("Try Again") { studio.install() }
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    static let size = ByteCountFormatter.string(fromByteCount: StudioModel.totalBytes, countStyle: .file)
 }
 
 extension CleanOptions.Strength {

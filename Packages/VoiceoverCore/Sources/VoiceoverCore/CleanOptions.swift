@@ -6,6 +6,17 @@ public struct CleanOptions: Codable, Sendable, Equatable {
     public enum Style: String, Codable, Sendable, CaseIterable {
         /// Filters and noise removal only: the voice itself isn't re-synthesised.
         case natural
+        /// Natural plus Sidon, which re-creates the voice as if recorded in a
+        /// studio. Needs the Studio model, downloaded on first use.
+        case studio
+
+        /// The name in cleaned copies' file names, as in "Take 1 (Studio).wav".
+        public var fileLabel: String {
+            switch self {
+            case .natural: "Natural"
+            case .studio: "Studio"
+            }
+        }
     }
 
     /// How hard compression and de-essing work.
@@ -57,6 +68,14 @@ public struct CleanOptions: Codable, Sendable, Equatable {
     /// `NaturalChain.Settings()` exactly.
     public var chainSettings: NaturalChain.Settings {
         var s = NaturalChain.Settings()
+        if style == .studio {
+            // Never all the way: some of the real voice stays in.
+            switch strength {
+            case .light: s.restoreMix = 0.5
+            case .medium: s.restoreMix = 0.7
+            case .strong: s.restoreMix = 0.85
+            }
+        }
         switch strength {
         case .light: s.compressionRatio = 1.8
         case .medium: s.compressionRatio = 2.5

@@ -100,6 +100,8 @@ struct CompareView: View {
             }
             .disabled(player.state != .ready)
 
+            wordSection
+
             HStack {
                 Spacer()
                 Button("Done") { dismissWindow(id: CompareWindow.id) }
@@ -199,6 +201,81 @@ struct WaveformView: View {
                 @unknown default: break
                 }
             }
+        }
+    }
+}
+
+// MARK: Word check
+
+extension CompareView {
+    /// The word check: a button to run it, or what it found. Each difference
+    /// jumps to where it happens and plays the cleaned copy from just before.
+    @ViewBuilder
+    var wordSection: some View {
+        if model.checkingWords.contains(take.id) {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Checking the words…").foregroundStyle(.secondary)
+            }
+            .font(.callout)
+        } else if let check = model.wordCheck(for: take) {
+            if check.differences.isEmpty {
+                Label(check.wordCount == 1 ? "The word matches the original." : "All \(check.wordCount) words match the original.",
+                      systemImage: "checkmark.circle")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(check.differences.count == 1 ? "One place where the words may differ:" : "\(check.differences.count) places where the words may differ:",
+                          systemImage: "exclamationmark.bubble")
+                        .font(.callout)
+                        .foregroundStyle(.orange)
+                    ForEach(Array(check.differences.enumerated()), id: \.offset) { _, d in
+                        Button { listen(at: d.start) } label: {
+                            HStack(spacing: 8) {
+                                Text(Self.format(max(d.start, 0)))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                                Text(Self.describe(d))
+                                Spacer()
+                                Image(systemName: "play.circle")
+                            }
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .font(.callout)
+                        .help("Listen from here")
+                    }
+                    Text("Speech recognition can mishear too, so listen before deciding.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } else {
+            HStack {
+                Text("Check that cleaning didn't change any words.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Check Words") { Task { await model.checkWords(take) } }
+                    .controlSize(.small)
+            }
+        }
+    }
+
+    private func listen(at seconds: Double) {
+        guard player.duration > 0 else { return }
+        player.showsBefore = false
+        player.seek(toFraction: max(seconds - 1, 0) / player.duration)
+        if !player.isPlaying { player.togglePlayback() }
+    }
+
+    static func describe(_ d: WordCheck.Difference) -> String {
+        let before = d.original.joined(separator: " "), after = d.cleaned.joined(separator: " ")
+        switch d.kind {
+        case .changed: return "“\(before)” became “\(after)”"
+        case .missing: return "“\(before)” is missing"
+        case .added: return "“\(after)” was added"
         }
     }
 }

@@ -62,6 +62,8 @@ final class RecorderModel {
     }
 
     let player = TakePlayer()
+    /// The Studio style's downloadable model.
+    let studioModel = StudioModel()
     let store: TakeStore
 
     var isTakeInProgress: Bool { phase != .idle }
@@ -292,11 +294,17 @@ final class RecorderModel {
             let inProgress = pending?.url.lastPathComponent
             takes = try store.list().filter { $0.fileName != inProgress }
             var cleaned: [String: CleanedInfo?] = [:]
-            for take in takes where FileManager.default.fileExists(atPath: cleanedURL(for: take).path) {
+            var styles: [String: CleanOptions.Style] = [:]
+            for take in takes {
+                guard let style = CleanOptions.Style.allCases.first(where: { style in
+                    FileManager.default.fileExists(atPath: Self.cleanedURL(forFileName: take.fileName, style: style, in: cleanedFolder, fileExtension: "wav").path)
+                }) else { continue }
+                styles[take.fileName] = style
                 // Copies cleaned before settings were saved have no info.
-                let info = try? Data(contentsOf: cleanedURL(for: take, fileExtension: "json"))
+                let info = try? Data(contentsOf: Self.cleanedURL(forFileName: take.fileName, style: style, in: cleanedFolder, fileExtension: "json"))
                 cleaned[take.fileName] = info.flatMap { try? CleanedInfo.decode($0) }
             }
+            cleanedStyles = styles
             cleanedInfo = cleaned
         } catch {
             fail(error)
@@ -307,6 +315,8 @@ final class RecorderModel {
 
     /// Takes being cleaned right now.
     private(set) var cleaning: Set<UUID> = []
+    /// Takes whose words are being checked.
+    private(set) var checkingWords: Set<UUID> = []
     /// File names of takes that have a cleaned copy.
     /// Takes with a cleaned copy, by file name, with what made it (nil if unknown).
     private(set) var cleanedInfo: [String: CleanedInfo?] = [:]
@@ -343,20 +353,24 @@ final class RecorderModel {
 
     func isCleaned(_ take: Take) -> Bool { cleanedInfo[take.fileName] != nil }
 
-    /// "Cleaned/<take file name> (Natural).wav", or .m4a.
+    /// The style of each take's cleaned copy. A take has at most one.
+    private(set) var cleanedStyles: [String: CleanOptions.Style] = [:]
+
+    /// "Cleaned/<take file name> (Natural).wav" (or Studio), or .m4a.
     func cleanedURL(for take: Take, fileExtension: String = "wav") -> URL {
-        Self.cleanedURL(forFileName: take.fileName, in: cleanedFolder, fileExtension: fileExtension)
+        Self.cleanedURL(forFileName: take.fileName, style: cleanedStyles[take.fileName] ?? .natural, in: cleanedFolder, fileExtension: fileExtension)
     }
 
-    private static func cleanedBaseName(forFileName fileName: String) -> String {
-        (fileName as NSString).deletingPathExtension + " (Natural)"
+    private static func cleanedBaseName(forFileName fileName: String, style: CleanOptions.Style) -> String {
+        (fileName as NSString).deletingPathExtension + " (\(style.fileLabel))"
     }
 
-    private static func cleanedURL(forFileName fileName: String, in folder: URL, fileExtension: String) -> URL {
-        folder.appendingPathComponent(cleanedBaseName(forFileName: fileName) + "." + fileExtension)
+    private static func cleanedURL(forFileName fileName: String, style: CleanOptions.Style, in folder: URL, fileExtension: String) -> URL {
+        folder.appendingPathComponent(cleanedBaseName(forFileName: fileName, style: style) + "." + fileExtension)
     }
 
-    /// Cleans a take with the Natural chain. The take itself is left as it is.
+    /// Cleans a take with the chosen style. The take itself is left as it
+    /// is; a cleaned copy in another style is replaced.
     func clean(_ take: Take) async {
         guard !cleaning.contains(take.id) else { return }
         cleaning.insert(take.id)
@@ -366,17 +380,55 @@ final class RecorderModel {
         let source = store.url(for: take)
         let roomTone = take.roomTone.map { Int($0.endFrame) } ?? 0
         let folder = cleanedFolder
-        let baseName = Self.cleanedBaseName(forFileName: take.fileName)
         let options = cleanOptions
+        let baseName = Self.cleanedBaseName(forFileName: take.fileName, style: options.style)
+        if options.style == .studio && !studioModel.isReady {
+            errorMessage = "The Studio style needs its model. Download it in Cleaning Settings, or choose Natural."
+            return
+        }
+        let previous = cleanedFiles(forFileName: take.fileName).filter { $0.style != options.style }
         do {
             let output = try await Task.detached(priority: .userInitiated) {
                 try CleanRenderer.render(
                     source: source, roomToneFrames: roomTone, to: folder, baseName: baseName, options: options
                 )
             }.value
+            for file in previous { try? FileManager.default.removeItem(at: file.url) }
             if !output.report.reachedTarget, output.report.outputLUFS.isFinite {
                 let level = output.report.outputLUFS.formatted(.number.precision(.fractionLength(0)))
                 errorMessage = "“\(take.name)” was cleaned, but it's quieter than usual (\(level) LUFS): the recording was very quiet or had sharp peaks."
+            }
+        } catch {
+            fail(error)
+            reloadTakes()
+            return
+        }
+        reloadTakes()
+        // A re-created voice can get a word wrong, so Studio always checks.
+        if options.style == .studio { await checkWords(take) }
+    }
+
+    /// The word check of a take's cleaned copy, if it has run.
+    func wordCheck(for take: Take) -> WordCheck.Result? {
+        cleanedInfo[take.fileName]??.wordCheck
+    }
+
+    /// Transcribes the take and its cleaned copy and saves the comparison
+    /// with the cleaned copy's settings.
+    func checkWords(_ take: Take) async {
+        guard isCleaned(take), !checkingWords.contains(take.id) else { return }
+        checkingWords.insert(take.id)
+        defer { checkingWords.remove(take.id) }
+        let original = store.url(for: take)
+        let roomTone = take.roomTone.map { $0.sampleRate > 0 ? Double($0.endFrame) / $0.sampleRate : 0 } ?? 0
+        let cleaned = cleanedURL(for: take)
+        let sidecar = cleanedURL(for: take, fileExtension: "json")
+        do {
+            let result = try await WordChecker.check(original: original, roomToneSeconds: roomTone, cleaned: cleaned)
+            // Copies cleaned before settings were saved have no sidecar to add to.
+            if let data = try? Data(contentsOf: sidecar), var info = try? CleanedInfo.decode(data) {
+                info.wordCheck = result
+                try info.encoded().write(to: sidecar, options: .atomic)
             }
         } catch {
             fail(error)
@@ -414,9 +466,13 @@ final class RecorderModel {
         NSWorkspace.shared.activateFileViewerSelecting([file.resolvingSymlinksInPath()])
     }
 
-    private func cleanedFiles(forFileName fileName: String) -> [URL] {
-        ["wav", "m4a", "json"].map { Self.cleanedURL(forFileName: fileName, in: cleanedFolder, fileExtension: $0) }
-            .filter { FileManager.default.fileExists(atPath: $0.path) }
+    /// Every cleaned file of a take, in any style.
+    private func cleanedFiles(forFileName fileName: String) -> [(url: URL, style: CleanOptions.Style)] {
+        CleanOptions.Style.allCases.flatMap { style in
+            ["wav", "m4a", "json"].map { (Self.cleanedURL(forFileName: fileName, style: style, in: cleanedFolder, fileExtension: $0), style) }
+        }
+        .filter { FileManager.default.fileExists(atPath: $0.0.path) }
+        .map { (url: $0.0, style: $0.1) }
     }
 
     func url(for take: Take) -> URL {
@@ -437,9 +493,9 @@ final class RecorderModel {
             let cleaned = cleanedFiles(forFileName: take.fileName)
             let renamed = try store.rename(take, to: name)
             // Cleaned copies follow the take's new name.
-            for url in cleaned {
-                let target = Self.cleanedURL(forFileName: renamed.fileName, in: cleanedFolder, fileExtension: url.pathExtension)
-                try? FileManager.default.moveItem(at: url, to: target)
+            for file in cleaned {
+                let target = Self.cleanedURL(forFileName: renamed.fileName, style: file.style, in: cleanedFolder, fileExtension: file.url.pathExtension)
+                try? FileManager.default.moveItem(at: file.url, to: target)
             }
         } catch TakeStore.StoreError.invalidName {
             errorMessage = "A take needs a name."
@@ -456,8 +512,8 @@ final class RecorderModel {
             try store.delete(take) { url in
                 try FileManager.default.trashItem(at: url, resultingItemURL: nil)
             }
-            for url in cleaned {
-                try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            for file in cleaned {
+                try? FileManager.default.trashItem(at: file.url, resultingItemURL: nil)
             }
         } catch {
             fail(error)

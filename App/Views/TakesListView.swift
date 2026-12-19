@@ -140,6 +140,20 @@ private struct TakeRow: View {
                     .disabled(model.isTakeInProgress)
                     .help("Cleaned with other settings. Click to clean again with the current ones.")
                 }
+                if model.checkingWords.contains(take.id) {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .help("Checking the words…")
+                        .accessibilityLabel("Checking the words of \(take.name)")
+                } else if let check = model.wordCheck(for: take), !check.differences.isEmpty {
+                    Button("Words Differ", systemImage: "exclamationmark.bubble") { compare() }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.orange)
+                        .help(check.differences.count == 1
+                              ? "One place where the cleaned copy's words may differ. Click to compare."
+                              : "\(check.differences.count) places where the cleaned copy's words may differ. Click to compare.")
+                }
                 Button("Compare", systemImage: "square.split.2x1") { compare() }
                 .labelStyle(.iconOnly)
                 .controlSize(.small)
@@ -171,6 +185,8 @@ private struct TakeRow: View {
         if model.isCleaned(take) {
             Button("Compare Before and After", systemImage: "square.split.2x1") { compare() }
                 .disabled(model.isTakeInProgress)
+            Button("Check Words", systemImage: "text.badge.checkmark") { Task { await model.checkWords(take) } }
+                .disabled(model.checkingWords.contains(take.id))
             Button("Show Cleaned File in Finder", systemImage: "wand.and.sparkles") { model.revealCleaned(take) }
             Button("Clean Again", systemImage: "arrow.clockwise") { Task { await model.clean(take) } }
                 .disabled(isCleaning)
