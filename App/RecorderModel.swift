@@ -291,7 +291,13 @@ final class RecorderModel {
             // Leave out the file of a take still being recorded.
             let inProgress = pending?.url.lastPathComponent
             takes = try store.list().filter { $0.fileName != inProgress }
-            cleanedFileNames = Set(takes.filter { FileManager.default.fileExists(atPath: cleanedURL(for: $0).path) }.map(\.fileName))
+            var cleaned: [String: CleanedInfo?] = [:]
+            for take in takes where FileManager.default.fileExists(atPath: cleanedURL(for: take).path) {
+                // Copies cleaned before settings were saved have no info.
+                let info = try? Data(contentsOf: cleanedURL(for: take, fileExtension: "json"))
+                cleaned[take.fileName] = info.flatMap { try? CleanedInfo.decode($0) }
+            }
+            cleanedInfo = cleaned
         } catch {
             fail(error)
         }
@@ -302,12 +308,40 @@ final class RecorderModel {
     /// Takes being cleaned right now.
     private(set) var cleaning: Set<UUID> = []
     /// File names of takes that have a cleaned copy.
-    private(set) var cleanedFileNames: Set<String> = []
-    @ObservationIgnored private var cleanSettings = NaturalChain.Settings()
+    /// Takes with a cleaned copy, by file name, with what made it (nil if unknown).
+    private(set) var cleanedInfo: [String: CleanedInfo?] = [:]
+
+    /// The cleaning panel's choices, remembered on this Mac.
+    var cleanOptions: CleanOptions = RecorderModel.loadCleanOptions() {
+        didSet {
+            if let data = try? JSONEncoder().encode(cleanOptions) {
+                UserDefaults.standard.set(data, forKey: Self.cleanOptionsKey)
+            }
+        }
+    }
+
+    private static let cleanOptionsKey = "cleanOptions"
+
+    private static func loadCleanOptions() -> CleanOptions {
+        guard let data = UserDefaults.standard.data(forKey: cleanOptionsKey),
+              let options = try? JSONDecoder().decode(CleanOptions.self, from: data)
+        else { return CleanOptions() }
+        return options
+    }
+
+    /// True if the take's cleaned copy was made with other settings than
+    /// the panel's current ones.
+    func cleanedWithOtherSettings(_ take: Take) -> Bool {
+        guard let entry = cleanedInfo[take.fileName], let info = entry else { return false }
+        return info.options != cleanOptions
+    }
+
+    /// The take open in the before/after comparison.
+    var comparing: Take?
 
     var cleanedFolder: URL { store.folder.appendingPathComponent("Cleaned", isDirectory: true) }
 
-    func isCleaned(_ take: Take) -> Bool { cleanedFileNames.contains(take.fileName) }
+    func isCleaned(_ take: Take) -> Bool { cleanedInfo[take.fileName] != nil }
 
     /// "Cleaned/<take file name> (Natural).wav", or .m4a.
     func cleanedURL(for take: Take, fileExtension: String = "wav") -> URL {
@@ -333,11 +367,11 @@ final class RecorderModel {
         let roomTone = take.roomTone.map { Int($0.endFrame) } ?? 0
         let folder = cleanedFolder
         let baseName = Self.cleanedBaseName(forFileName: take.fileName)
-        let settings = cleanSettings
+        let options = cleanOptions
         do {
             let output = try await Task.detached(priority: .userInitiated) {
                 try CleanRenderer.render(
-                    source: source, roomToneFrames: roomTone, to: folder, baseName: baseName, settings: settings
+                    source: source, roomToneFrames: roomTone, to: folder, baseName: baseName, options: options
                 )
             }.value
             if !output.report.reachedTarget, output.report.outputLUFS.isFinite {
@@ -348,6 +382,21 @@ final class RecorderModel {
             fail(error)
         }
         reloadTakes()
+    }
+
+    /// Opens the before/after comparison for a cleaned take.
+    func openComparison(_ take: Take) {
+        player.stop()
+        comparing = take
+    }
+
+    /// Everything the comparison needs to load a take.
+    func comparisonSource(for take: Take) -> ComparePlayer.Source {
+        ComparePlayer.Source(
+            original: store.url(for: take),
+            roomToneFrames: take.roomTone.map { Int($0.endFrame) } ?? 0,
+            cleaned: cleanedURL(for: take)
+        )
     }
 
     func toggleCleanedPlayback(_ take: Take) {
@@ -366,7 +415,7 @@ final class RecorderModel {
     }
 
     private func cleanedFiles(forFileName fileName: String) -> [URL] {
-        ["wav", "m4a"].map { Self.cleanedURL(forFileName: fileName, in: cleanedFolder, fileExtension: $0) }
+        ["wav", "m4a", "json"].map { Self.cleanedURL(forFileName: fileName, in: cleanedFolder, fileExtension: $0) }
             .filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 

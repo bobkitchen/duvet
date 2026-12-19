@@ -19,6 +19,16 @@ struct VoiceoverApp: App {
                     .keyboardShortcut("o", modifiers: [.command, .shift])
             }
         }
+
+        // A window rather than a sheet, so it never blocks quitting and the
+        // main window stays usable beside it.
+        Window("Compare", id: CompareWindow.id) {
+            CompareWindow()
+                .environment(appDelegate.model)
+        }
+        .windowResizability(.contentSize)
+        .restorationBehavior(.disabled)
+        .defaultPosition(.center)
     }
 }
 

@@ -21,6 +21,7 @@ struct ContentView: View {
             TakesListView()
         }
         .frame(minWidth: 460, minHeight: 560)
+
         .onAppear { model.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refresh()

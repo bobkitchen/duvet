@@ -35,8 +35,9 @@ enum CleanRenderer {
         roomToneFrames: Int,
         to folder: URL,
         baseName: String,
-        settings: NaturalChain.Settings
+        options: CleanOptions
     ) throws -> Output {
+        let settings = options.chainSettings
         let samples = try readMono(source)
         guard samples.count > roomToneFrames else { throw RenderError.empty }
         let (cleaned, report) = try NaturalChain.render(
@@ -62,12 +63,15 @@ enum CleanRenderer {
             AVNumberOfChannelsKey: 1,
             AVEncoderBitRateKey: 160_000,
         ])
+        // Which settings made these files, for "Clean Again" and comparing.
+        let info = CleanedInfo(options: options, report: report)
+        try info.encoded().write(to: folder.appendingPathComponent(baseName + ".json"), options: .atomic)
         return Output(wav: wav, m4a: m4a, report: report)
     }
 
     /// Channel 1 of the file at 48 kHz, resampling if it's at another rate
     /// (a file dropped into the takes folder by hand, say).
-    private static func readMono(_ url: URL) throws -> [Float] {
+    static func readMono(_ url: URL) throws -> [Float] {
         let file = try AVAudioFile(forReading: url)
         let format = file.processingFormat
         guard file.length > 0,
@@ -141,5 +145,28 @@ enum CleanRenderer {
         } else {
             try FileManager.default.moveItem(at: temp, to: url)
         }
+    }
+}
+
+/// What's saved beside a cleaned copy: the choices that made it and the
+/// render report.
+struct CleanedInfo: Codable, Sendable, Equatable {
+    var options: CleanOptions
+    var report: NaturalChain.Report
+
+    private static let encoder: JSONEncoder = {
+        let e = JSONEncoder()
+        e.outputFormatting = [.prettyPrinted, .sortedKeys]
+        // Silence measures −∞ LUFS, which plain JSON can't hold.
+        e.nonConformingFloatEncodingStrategy = .convertToString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
+        return e
+    }()
+
+    func encoded() throws -> Data { try Self.encoder.encode(self) }
+
+    static func decode(_ data: Data) throws -> CleanedInfo {
+        let d = JSONDecoder()
+        d.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
+        return try d.decode(CleanedInfo.self, from: data)
     }
 }

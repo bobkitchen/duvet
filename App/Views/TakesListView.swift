@@ -6,6 +6,7 @@ struct TakesListView: View {
     @Environment(RecorderModel.self) private var model
     @State private var renaming: Take?
     @State private var newName = ""
+    @State private var showsSettings = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -13,6 +14,13 @@ struct TakesListView: View {
                 Text("Takes")
                     .font(.headline)
                 Spacer()
+                Button("Cleaning Settings", systemImage: "slider.horizontal.3") { showsSettings.toggle() }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .help("Cleaning settings: noise, boom, strength and loudness")
+                    .popover(isPresented: $showsSettings, arrowEdge: .bottom) {
+                        CleaningSettingsView()
+                    }
                 Button("Show in Finder", systemImage: "folder") { model.openTakesFolder() }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
@@ -57,6 +65,7 @@ struct TakesListView: View {
 
 private struct TakeRow: View {
     @Environment(RecorderModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
     let take: Take
     let onRename: () -> Void
 
@@ -103,6 +112,11 @@ private struct TakeRow: View {
         .contextMenu { actions }
     }
 
+    private func compare() {
+        model.openComparison(take)
+        openWindow(id: CompareWindow.id)
+    }
+
     private var isCleaning: Bool { model.cleaning.contains(take.id) }
     private var isPlayingCleaned: Bool { model.player.playingID == take.cleanedPlaybackID }
 
@@ -115,15 +129,32 @@ private struct TakeRow: View {
                 .help("Cleaning…")
                 .accessibilityLabel("Cleaning \(take.name)")
         } else if model.isCleaned(take) {
-            Button {
-                model.toggleCleanedPlayback(take)
-            } label: {
-                Label("Cleaned", systemImage: isPlayingCleaned ? "stop.fill" : "play.fill")
+            HStack(spacing: 6) {
+                if model.cleanedWithOtherSettings(take) {
+                    Button("Clean Again", systemImage: "arrow.clockwise") {
+                        Task { await model.clean(take) }
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.orange)
+                    .disabled(model.isTakeInProgress)
+                    .help("Cleaned with other settings. Click to clean again with the current ones.")
+                }
+                Button("Compare", systemImage: "square.split.2x1") { compare() }
+                .labelStyle(.iconOnly)
+                .controlSize(.small)
+                .disabled(model.isTakeInProgress)
+                .help("Compare before and after, at the same loudness")
+                Button {
+                    model.toggleCleanedPlayback(take)
+                } label: {
+                    Label("Cleaned", systemImage: isPlayingCleaned ? "stop.fill" : "play.fill")
+                }
+                .controlSize(.small)
+                .disabled(model.isTakeInProgress)
+                .help(isPlayingCleaned ? "Stop" : "Play the cleaned version")
+                .accessibilityLabel(isPlayingCleaned ? "Stop" : "Play cleaned \(take.name)")
             }
-            .controlSize(.small)
-            .disabled(model.isTakeInProgress)
-            .help(isPlayingCleaned ? "Stop" : "Play the cleaned version")
-            .accessibilityLabel(isPlayingCleaned ? "Stop" : "Play cleaned \(take.name)")
         } else {
             Button("Clean", systemImage: "wand.and.sparkles") {
                 Task { await model.clean(take) }
@@ -138,6 +169,8 @@ private struct TakeRow: View {
         Button("Rename…", systemImage: "pencil") { onRename() }
         Button("Show in Finder", systemImage: "folder") { model.revealInFinder(take) }
         if model.isCleaned(take) {
+            Button("Compare Before and After", systemImage: "square.split.2x1") { compare() }
+                .disabled(model.isTakeInProgress)
             Button("Show Cleaned File in Finder", systemImage: "wand.and.sparkles") { model.revealCleaned(take) }
             Button("Clean Again", systemImage: "arrow.clockwise") { Task { await model.clean(take) } }
                 .disabled(isCleaning)
