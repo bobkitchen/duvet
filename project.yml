@@ -35,6 +35,9 @@ targets:
     platform: macOS
     sources:
       - path: App
+      - path: Models/DeepFilterNet3.mlmodelc
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: VoiceoverCore
     configFiles:

@@ -34,8 +34,8 @@ struct NaturalChainTests {
     let take = fixtureTake()
     var start: Int { Int(3 * rate) }
 
-    @Test func landsOnLoudnessAndPeakTargets() {
-        let (out, report) = NaturalChain.render(take, sampleRate: rate, startFrame: start)
+    @Test func landsOnLoudnessAndPeakTargets() throws {
+        let (out, report) = try NaturalChain.render(take, sampleRate: rate, startFrame: start)
         let lufs = Loudness.integratedLUFS(out, sampleRate: rate)
         #expect(abs(lufs - -16) < 0.5)
         #expect(Loudness.truePeakDB(out) <= -1 + 0.05)
@@ -43,22 +43,22 @@ struct NaturalChainTests {
         #expect(abs(report.outputLUFS - lufs) < 0.001)
     }
 
-    @Test func otherTargetsWork() {
+    @Test func otherTargetsWork() throws {
         var settings = NaturalChain.Settings()
         settings.targetLUFS = -14
-        let (out, _) = NaturalChain.render(take, sampleRate: rate, startFrame: start, settings: settings)
+        let (out, _) = try NaturalChain.render(take, sampleRate: rate, startFrame: start, settings: settings)
         #expect(abs(Loudness.integratedLUFS(out, sampleRate: rate) - -14) < 0.5)
         #expect(Loudness.truePeakDB(out) <= -1 + 0.05)
     }
 
-    @Test func leavesOutTheRoomToneAndKeepsTheRest() {
-        let (out, _) = NaturalChain.render(take, sampleRate: rate, startFrame: start)
+    @Test func leavesOutTheRoomToneAndKeepsTheRest() throws {
+        let (out, _) = try NaturalChain.render(take, sampleRate: rate, startFrame: start)
         #expect(out.count == take.count - start)
     }
 
-    @Test func removesRumbleAndTamesBoom() {
+    @Test func removesRumbleAndTamesBoom() throws {
         let speech = Array(take[start...])
-        let (out, _) = NaturalChain.render(take, sampleRate: rate, startFrame: start)
+        let (out, _) = try NaturalChain.render(take, sampleRate: rate, startFrame: start)
         // Compare each band with the voice at 1.2 kHz, before and after.
         // Narrow filters, so the 120 Hz voice doesn't leak into the 40 Hz reading.
         func relative(_ x: [Float], _ f: Double) -> Double { bandDB(x, at: f, q: 20) - bandDB(x, at: 1_200, q: 20) }
@@ -66,25 +66,54 @@ struct NaturalChainTests {
         #expect(relative(out, 220) - relative(speech, 220) < -2)
     }
 
-    @Test func aVeryPeakyTakeIsNotSquashed() {
-        let (out, report) = NaturalChain.render(fixtureTake(peaky: true), sampleRate: rate, startFrame: start)
+    @Test func aVeryPeakyTakeIsNotSquashed() throws {
+        let (out, report) = try NaturalChain.render(fixtureTake(peaky: true), sampleRate: rate, startFrame: start)
         #expect(!report.reachedTarget)
         #expect(report.limitedDB <= 6 + 0.01)
         #expect(report.outputLUFS < -16)
         #expect(Loudness.truePeakDB(out) <= -1 + 0.05)
     }
 
-    @Test func aNearSilentTakeIsNotBlownUp() {
+    @Test func aNearSilentTakeIsNotBlownUp() throws {
         let whisper = fixtureTake(level: 0.0002)
-        let (out, report) = NaturalChain.render(whisper, sampleRate: rate, startFrame: start)
+        let (out, report) = try NaturalChain.render(whisper, sampleRate: rate, startFrame: start)
         #expect(!report.reachedTarget)
         #expect(report.gainDB <= 30 + 1e-9)
         #expect(Loudness.truePeakDB(out) <= -1 + 0.05)
     }
 
-    @Test func silenceComesBackUnchanged() {
+    @Test func noiseRemovalRunsOnTheWholeTakeAndIsMeasuredOnTheRoomTone() throws {
+        let take = fixtureTake()
+        let calls = Calls()
+        // A stand-in that turns the room tone down by 20 dB.
+        let (out, report) = try NaturalChain.render(take, sampleRate: rate, startFrame: start) { samples, limit in
+            calls.record(samples.count, limit)
+            var y = samples
+            for i in 0..<start { y[i] *= 0.1 }
+            return y
+        }
+        #expect(calls.values == [Calls.Value(count: take.count, limit: NaturalChain.NoiseReduction.medium)])
+        #expect(report.denoised)
+        #expect(out.count == take.count - start)
+        let before = try #require(report.roomToneBeforeDB), after = try #require(report.roomToneAfterDB)
+        #expect(abs((before - after) - 20) < 0.01)
+        #expect(after < report.outputLUFS - 20)
+    }
+
+    @Test func noiseRemovalCanBeTurnedOff() throws {
+        var settings = NaturalChain.Settings()
+        settings.noiseReductionDB = NaturalChain.NoiseReduction.off
+        let (_, report) = try NaturalChain.render(fixtureTake(), sampleRate: rate, startFrame: start, settings: settings) { _, _ in
+            Issue.record("the denoiser should not run")
+            return []
+        }
+        #expect(!report.denoised)
+        #expect(report.roomToneBeforeDB == nil)
+    }
+
+    @Test func silenceComesBackUnchanged() throws {
         let silence = [Float](repeating: 0, count: 48_000)
-        let (out, report) = NaturalChain.render(silence, sampleRate: rate)
+        let (out, report) = try NaturalChain.render(silence, sampleRate: rate)
         #expect(out == silence)
         #expect(report.gainDB == 0)
         #expect(!report.reachedTarget)
@@ -121,4 +150,13 @@ struct WAVFileTests {
     @Test func rejectsOtherFiles() {
         #expect(throws: WAVFile.WAVError.notWAV) { try WAVFile.decode(Data("hello".utf8)) }
     }
+}
+
+/// Records a denoiser's calls from inside a `@Sendable` closure.
+final class Calls: @unchecked Sendable {
+    struct Value: Equatable { var count: Int; var limit: Double }
+    private let lock = NSLock()
+    private var stored: [Value] = []
+    var values: [Value] { lock.withLock { stored } }
+    func record(_ count: Int, _ limit: Double) { lock.withLock { stored.append(Value(count: count, limit: limit)) } }
 }

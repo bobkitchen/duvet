@@ -1,7 +1,8 @@
 import AVFoundation
 import VoiceoverCore
 
-/// Renders cleaned copies of a take with the Natural chain: a 48 kHz, 32-bit
+/// Renders cleaned copies of a take with the Natural chain (noise removal
+/// included): a 48 kHz, 32-bit
 /// float WAV and an AAC .m4a for sending. The take itself is never touched.
 ///
 /// Runs off the main actor; everything it takes and returns is Sendable.
@@ -38,8 +39,9 @@ enum CleanRenderer {
     ) throws -> Output {
         let samples = try readMono(source)
         guard samples.count > roomToneFrames else { throw RenderError.empty }
-        let (cleaned, report) = NaturalChain.render(
-            samples, sampleRate: sampleRate, startFrame: roomToneFrames, settings: settings
+        let (cleaned, report) = try NaturalChain.render(
+            samples, sampleRate: sampleRate, startFrame: roomToneFrames, settings: settings,
+            denoiser: NoiseRemover.makeDenoiser()
         )
 
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

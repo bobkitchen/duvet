@@ -45,6 +45,8 @@ Offline render, in order:
 Tested with fixture signals: measured loudness and peak must land on target. Loudness readings match ffmpeg's EBU R128 meter.
 
 ### M3 — Noise removal
+*Status: built. DeepFilterNet 3 (Core ML, INT8) runs after the high-pass, on the whole take including the room tone. Its STFT, features and filtering are in `VoiceoverCore/DeepFilterNet.swift`, checked against the reference libdf; output matches PyTorch to within −48 dB. Default reduction 24 dB (levels: off, 12, 24, full). The room tone's level before and after is in the render report, not yet shown in the app (M4).*
+
 - DeepFilterNet 3 through Core ML, inserted after the high-pass.
 - Strength = attenuation limit plus a wet/dry blend.
 - Room tone used to check how much noise is left.

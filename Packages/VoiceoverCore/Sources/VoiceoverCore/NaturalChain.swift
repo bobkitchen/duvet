@@ -28,6 +28,9 @@ public enum NaturalChain {
         /// Never raise the take by more than this, so a near-silent take
         /// doesn't turn into loud hiss.
         public var maxGainDB: Double = 30
+        /// Most noise removal may take away, in dB (0 turns it off). See
+        /// `NoiseReduction` for the usual values.
+        public var noiseReductionDB: Double = NoiseReduction.medium
         /// Most the final limiter may take off the loudest peaks, in dB.
         public var maxLimitingDB: Double = 6
 
@@ -42,28 +45,65 @@ public enum NaturalChain {
         public var gainDB: Double
         /// Most the final limiter took off a peak, in dB.
         public var limitedDB: Double
+        /// True if noise removal ran.
+        public var denoised: Bool = false
+        /// The room tone's level in the result's terms (dBFS at the final
+        /// gain), before and after noise removal. Nil without noise removal
+        /// or without at least a second of room tone.
+        public var roomToneBeforeDB: Double?
+        public var roomToneAfterDB: Double?
         /// False if the target couldn't be reached within `maxGainDB` and
         /// `maxLimitingDB` (a very quiet or very peaky take).
         public var reachedTarget: Bool
     }
 
+    /// Attenuation limits for noise removal, in dB.
+    public enum NoiseReduction {
+        public static let off = 0.0
+        public static let low = 12.0
+        public static let medium = 24.0
+        /// As much as the network removes.
+        public static let high = 100.0
+    }
+
+    /// RMS level of the room tone in `x[0..<end]`, leaving out its first and
+    /// last quarter second (the recording starting, the speaker drawing breath).
+    static func roomToneLevel(_ x: [Float], end: Int, sampleRate: Double) -> Double? {
+        let margin = Int(0.25 * sampleRate)
+        guard end - 2 * margin >= Int(0.5 * sampleRate) else { return nil }
+        var sum = 0.0
+        for i in margin..<(end - margin) { sum += Double(x[i]) * Double(x[i]) }
+        return 10 * log10(max(sum / Double(end - 2 * margin), 1e-20))
+    }
+
     /// Working level for the dynamics stages.
     static let workingLUFS = -23.0
 
+    /// Removes noise from 48 kHz audio, keeping at most `attenuationLimitDB`
+    /// of reduction. The result must be the same length and time-aligned.
+    public typealias Denoiser = @Sendable (_ samples: [Float], _ attenuationLimitDB: Double) throws -> [Float]
+
     /// Cleans `input` from `startFrame` on (the room tone before it is left
     /// out of the result). The input is not modified.
+    ///
+    /// Noise removal runs only when `denoiser` is given, the sample rate is
+    /// 48 kHz and `settings.noiseReductionDB` is above zero. It runs on the
+    /// whole take, room tone included, so the room tone shows how much noise
+    /// is left.
     public static func render(
         _ input: [Float],
         sampleRate: Double,
         startFrame: Int = 0,
-        settings: Settings = Settings()
-    ) -> (samples: [Float], report: Report) {
+        settings: Settings = Settings(),
+        denoiser: Denoiser? = nil
+    ) throws -> (samples: [Float], report: Report) {
         let start = min(max(0, startFrame), input.count)
-        var x = Array(input[start...])
-        let inputLUFS = Loudness.integratedLUFS(x, sampleRate: sampleRate)
+        var x = input
+        let inputLUFS = Loudness.integratedLUFS(Array(input[start...]), sampleRate: sampleRate)
         guard inputLUFS.isFinite else {
-            let report = Report(inputLUFS: inputLUFS, outputLUFS: inputLUFS, outputTruePeakDB: Loudness.truePeakDB(x), gainDB: 0, limitedDB: 0, reachedTarget: false)
-            return (x, report)
+            let rest = Array(input[start...])
+            let report = Report(inputLUFS: inputLUFS, outputLUFS: inputLUFS, outputTruePeakDB: Loudness.truePeakDB(rest), gainDB: 0, limitedDB: 0, reachedTarget: false)
+            return (rest, report)
         }
 
         var totalGainDB = min(workingLUFS - inputLUFS, settings.maxGainDB)
@@ -71,6 +111,18 @@ public enum NaturalChain {
 
         var highPass = FilterCascade.butterworthHighPass4(frequency: settings.highPassHz, sampleRate: sampleRate)
         highPass.process(&x)
+
+        var roomToneBeforeDB: Double?
+        var roomToneAfterDB: Double?
+        var denoised = false
+        if let denoiser, settings.noiseReductionDB > 0, sampleRate == DeepFilterNet.sampleRate {
+            roomToneBeforeDB = roomToneLevel(x, end: start, sampleRate: sampleRate)
+            x = try denoiser(x, settings.noiseReductionDB)
+            precondition(x.count == input.count, "the denoiser must keep the length")
+            roomToneAfterDB = roomToneLevel(x, end: start, sampleRate: sampleRate)
+            denoised = true
+        }
+        x.removeFirst(start)
 
         let speech = Loudness.measure(x, sampleRate: sampleRate)
 
@@ -167,6 +219,9 @@ public enum NaturalChain {
             outputTruePeakDB: Loudness.truePeakDB(x),
             gainDB: totalGainDB,
             limitedDB: limitedDB,
+            denoised: denoised,
+            roomToneBeforeDB: roomToneBeforeDB.map { $0 + stepDB },
+            roomToneAfterDB: roomToneAfterDB.map { $0 + stepDB },
             reachedTarget: reachedTarget
         )
         return (x, report)
