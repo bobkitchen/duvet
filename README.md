@@ -50,7 +50,14 @@ Before the first run, set your signing team: Xcode needs it to sign the sandboxe
 DEVELOPMENT_TEAM = ABCDE12345
 ```
 
-Also change the placeholder bundle id `com.example.voiceover` in `project.yml` to your own. Then pick the Voiceover scheme and press Run. Takes are saved in `~/Music/Voiceover`.
+If you build your own copy under a different team, change the bundle id `com.bobkitchen.voiceover` in `project.yml` to your own. Then pick the Voiceover scheme and press Run. Takes are saved in `~/Music/Voiceover`.
 
 The pure logic lives in `Packages/VoiceoverCore` and has its own tests: press ⌘U in Xcode, or run `swift test` in that folder.
+
+To check a build end to end, run the hidden self-test. It records 5 seconds from the default input (room tone included), saves the take, prints its path and quits. Launch it with `open` so macOS asks for the microphone on Voiceover's behalf rather than your terminal's:
+
+```sh
+open -W --stdout /tmp/voiceover-self-test.txt Voiceover.app --args --self-test
+cat /tmp/voiceover-self-test.txt   # SELF-TEST OK <path to the take>
+```
 

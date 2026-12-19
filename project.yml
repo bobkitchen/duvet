@@ -8,7 +8,7 @@
 name: Voiceover
 
 options:
-  bundleIdPrefix: com.example   # CHANGE ME: your reverse-DNS prefix
+  bundleIdPrefix: com.bobkitchen
   deploymentTarget:
     macOS: "26.0"               # macOS 26 Tahoe is the minimum. Do not lower.
   createIntermediateGroups: true
@@ -43,7 +43,7 @@ targets:
     settings:
       base:
         PRODUCT_NAME: Voiceover
-        PRODUCT_BUNDLE_IDENTIFIER: com.example.voiceover   # CHANGE ME before signing/distributing
+        PRODUCT_BUNDLE_IDENTIFIER: com.bobkitchen.voiceover
         INFOPLIST_FILE: App/Support/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_ENTITLEMENTS: App/Support/Voiceover.entitlements

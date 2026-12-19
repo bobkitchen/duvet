@@ -28,7 +28,11 @@ final class RecorderModel {
     private(set) var devices: [AudioInputDevice] = []
     private(set) var takes: [Take] = []
     private(set) var voiceIsolationIsOn = false
+    /// The person closed the Voice Isolation hint; it stays closed.
+    private(set) var voiceIsolationHintDismissed = UserDefaults.standard.bool(forKey: RecorderModel.voiceIsolationHintKey)
     var errorMessage: String?
+
+    var showsVoiceIsolationHint: Bool { voiceIsolationIsOn && !voiceIsolationHintDismissed }
 
     /// Keep the input open between takes so the meter shows the level.
     var isCheckingLevel = false {
@@ -65,7 +69,11 @@ final class RecorderModel {
     // MARK: Private
 
     private static let deviceDefaultsKey = "selectedInputDeviceUID"
+    private static let voiceIsolationHintKey = "voiceIsolationHintDismissed"
     private let recorder = AudioRecorder()
+    /// Set during `--self-test` so it records from the system default input
+    /// without changing the saved choice.
+    @ObservationIgnored private var usesSystemDefaultInput = false
     @ObservationIgnored private var levelTask: Task<Void, Never>?
     @ObservationIgnored private var countdownTask: Task<Void, Never>?
     @ObservationIgnored private var pending: (name: String, url: URL, createdAt: Date)?
@@ -106,6 +114,11 @@ final class RecorderModel {
 
     func showMicModePicker() {
         AVCaptureDevice.showSystemUserInterface(.microphoneModes)
+    }
+
+    func dismissVoiceIsolationHint() {
+        voiceIsolationHintDismissed = true
+        UserDefaults.standard.set(true, forKey: Self.voiceIsolationHintKey)
     }
 
     // MARK: Permission
@@ -232,7 +245,8 @@ final class RecorderModel {
     // MARK: Engine
 
     private func startEngine() throws {
-        let deviceID = selectedDeviceUID.flatMap { uid in devices.first { $0.uid == uid }?.id }
+        let uid = usesSystemDefaultInput ? nil : selectedDeviceUID
+        let deviceID = uid.flatMap { uid in devices.first { $0.uid == uid }?.id }
         let stream = try recorder.start(deviceID: deviceID)
         meter.reset()
         levelTask?.cancel()
@@ -325,6 +339,43 @@ final class RecorderModel {
     func openTakesFolder() {
         try? store.ensureFolderExists()
         NSWorkspace.shared.open(store.folder.resolvingSymlinksInPath())
+    }
+
+    // MARK: Quitting and self-test
+
+    /// Saves a take still in progress and closes the input. Call on quit.
+    func finishForQuit() {
+        if isTakeInProgress { stopTake() }
+        player.stop()
+        recorder.stop()
+        levelTask?.cancel()
+    }
+
+    struct SelfTestError: LocalizedError {
+        let errorDescription: String?
+    }
+
+    /// Records one take of `seconds` in all (room tone included) from the
+    /// system default input, saves it like any other take and returns its
+    /// file. Used by `--self-test`.
+    func recordSelfTestTake(seconds: Double) async throws -> URL {
+        usesSystemDefaultInput = true
+        defer { usesSystemDefaultInput = false }
+        refreshDevices()
+
+        await startTake()
+        guard let url = pending?.url else {
+            let reason = permission == .granted ? errorMessage : "Microphone access was not granted."
+            throw SelfTestError(errorDescription: reason ?? "The take did not start.")
+        }
+        try? await Task.sleep(for: .seconds(seconds))
+        stopTake()
+
+        if let errorMessage { throw SelfTestError(errorDescription: errorMessage) }
+        guard takes.contains(where: { $0.fileName == url.lastPathComponent }) else {
+            throw SelfTestError(errorDescription: "The take was not saved.")
+        }
+        return url.resolvingSymlinksInPath()
     }
 
     private func fail(_ error: Error) {
