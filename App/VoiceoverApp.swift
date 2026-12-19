@@ -19,6 +19,9 @@ struct VoiceoverApp: App {
                     .keyboardShortcut("o", modifiers: [.command, .shift])
             }
             CommandGroup(replacing: .importExport) {
+                Button("Import…") { appDelegate.model.chooseFilesToImport() }
+                    .keyboardShortcut("i")
+                    .disabled(appDelegate.model.isTakeInProgress)
                 Button("Export…") { appDelegate.model.exporting = appDelegate.model.selectedTake }
                     .keyboardShortcut("e")
                     .disabled(appDelegate.model.selectedTake == nil || appDelegate.model.isTakeInProgress)
@@ -44,7 +47,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = RecorderModel()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if CommandLine.arguments.contains(SelfTest.exportArgument) {
+        if CommandLine.arguments.contains(SelfTest.importArgument) {
+            Task { await SelfTest.runImport(model: model) }
+        } else if CommandLine.arguments.contains(SelfTest.exportArgument) {
             Task { await SelfTest.runExport(model: model) }
         } else if CommandLine.arguments.contains(SelfTest.argument) {
             Task { await SelfTest.run(model: model) }

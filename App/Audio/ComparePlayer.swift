@@ -10,9 +10,9 @@ import VoiceoverCore
 final class ComparePlayer {
     struct Source: Sendable, Equatable {
         var original: URL
-        /// Frames of room tone at the start of the original, which the
-        /// cleaned copy leaves out.
-        var roomToneFrames: Int
+        /// The take as its cleaned copy was made (with that copy's trim),
+        /// for the part of the original the copy covers.
+        var take: Take
         var cleaned: URL
     }
 
@@ -78,7 +78,7 @@ final class ComparePlayer {
 
     nonisolated static func prepare(_ source: Source) throws -> Loaded {
         let original = try CleanRenderer.readMono(source.original)
-        let before = Array(original.dropFirst(min(source.roomToneFrames, original.count)))
+        let before = source.take.region(totalFrames: original.count).voice(original)
         let after = try CleanRenderer.readMono(source.cleaned)
         let rate = CleanRenderer.sampleRate
         // Turn down whichever side is louder, so nothing is boosted into clipping.

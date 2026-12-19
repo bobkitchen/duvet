@@ -37,7 +37,14 @@ public struct Take: Identifiable, Codable, Sendable, Equatable {
     public var createdAt: Date
     /// Length in seconds, if known.
     public var duration: Double?
+    /// For a recorded take, the silence at its start. For an imported file,
+    /// the quietest stretch found in it (anywhere), if there was one.
     public var roomTone: RoomTone?
+    /// The name of the file this take was imported from; nil if recorded.
+    public var importedFrom: String?
+    /// The part of the take that's kept, if trimmed. The recording itself
+    /// is never cut: the trim is applied to the cleaned copy and exports.
+    public var trim: TakeTrim?
 
     public init(
         id: UUID = UUID(),
@@ -45,7 +52,9 @@ public struct Take: Identifiable, Codable, Sendable, Equatable {
         fileName: String,
         createdAt: Date,
         duration: Double? = nil,
-        roomTone: RoomTone? = nil
+        roomTone: RoomTone? = nil,
+        importedFrom: String? = nil,
+        trim: TakeTrim? = nil
     ) {
         self.id = id
         self.name = name
@@ -53,11 +62,104 @@ public struct Take: Identifiable, Codable, Sendable, Equatable {
         self.createdAt = createdAt
         self.duration = duration
         self.roomTone = roomTone
+        self.importedFrom = importedFrom
+        self.trim = trim
+    }
+
+    public var isImported: Bool { importedFrom != nil }
+
+    /// Where the voice can start: after the recorded room tone, or the very
+    /// start of an imported file.
+    public var contentStartFrame: Int {
+        isImported ? 0 : Int(roomTone?.endFrame ?? 0)
+    }
+
+    /// The frames to clean in a file of `totalFrames`: room tone in front
+    /// for the cleaning stages to learn from (the recorded silence at the
+    /// start, or an import's quietest stretch, copied from wherever it is),
+    /// then the voice: the trimmed part, or everything after the room tone.
+    public func region(totalFrames: Int) -> TakeRegion {
+        let contentStart = min(contentStartFrame, totalFrames)
+        var start = contentStart
+        var end = totalFrames
+        if let trim {
+            start = min(max(start, Int(trim.startFrame)), totalFrames)
+            end = max(start, min(end, Int(trim.endFrame)))
+        }
+        if isImported, let quiet = roomTone {
+            let toneStart = min(max(0, Int(quiet.startFrame)), totalFrames)
+            let toneEnd = min(toneStart + max(0, Int(quiet.frameCount)), totalFrames)
+            return TakeRegion(roomToneStart: toneStart, roomToneFrames: toneEnd - toneStart, start: start, end: end)
+        }
+        return TakeRegion(roomToneFrames: contentStart, start: start, end: end)
+    }
+}
+
+/// The kept part of a take, in frames of its file.
+public struct TakeTrim: Codable, Sendable, Equatable {
+    public var startFrame: Int64
+    public var endFrame: Int64
+    public var sampleRate: Double
+
+    public init(startFrame: Int64, endFrame: Int64, sampleRate: Double) {
+        self.startFrame = max(0, startFrame)
+        self.endFrame = max(self.startFrame, endFrame)
+        self.sampleRate = sampleRate
+    }
+
+    public var startSeconds: Double { sampleRate > 0 ? Double(startFrame) / sampleRate : 0 }
+    public var endSeconds: Double { sampleRate > 0 ? Double(endFrame) / sampleRate : 0 }
+}
+
+/// What to clean from one file: the room tone at its start (kept as
+/// context, left out of the result) and the stretch of voice to keep.
+public struct TakeRegion: Sendable, Equatable {
+    /// Where the room tone is in the file: the start for a recording, the
+    /// quietest stretch for an import.
+    public var roomToneStart: Int
+    /// Frames of room tone; 0 if there is none.
+    public var roomToneFrames: Int
+    /// The voice: frames `start..<end` of the file.
+    public var start: Int
+    public var end: Int
+
+    public init(roomToneStart: Int = 0, roomToneFrames: Int, start: Int, end: Int) {
+        self.roomToneStart = roomToneStart
+        self.roomToneFrames = roomToneFrames
+        self.start = start
+        self.end = end
+    }
+
+    /// The whole file after `roomToneFrames`, untrimmed.
+    public static func untrimmed(roomToneFrames: Int, totalFrames: Int) -> TakeRegion {
+        TakeRegion(roomToneFrames: roomToneFrames, start: roomToneFrames, end: totalFrames)
+    }
+
+    public var voiceFrames: Int { max(0, end - start) }
+
+    /// The chain's input: the room tone, then the voice. The chain leaves
+    /// out the first `roomToneFrames` frames of its output.
+    public func chainInput(_ samples: [Float]) -> [Float] {
+        let toneStart = min(roomToneStart, samples.count)
+        let toneEnd = min(toneStart + roomToneFrames, samples.count)
+        return Array(samples[toneStart..<toneEnd]) + voice(samples)
+    }
+
+    /// The voice alone, as in the file.
+    public func voice(_ samples: [Float]) -> [Float] {
+        let lower = min(start, samples.count)
+        return Array(samples[lower..<min(max(end, lower), samples.count)])
     }
 }
 
 /// Names and file names for takes.
 public enum TakeNaming {
+    /// A take's name from an imported file's name: "Margaret thank you.m4a"
+    /// gives "Margaret thank you".
+    public static func importedName(fileName: String) -> String {
+        sanitize((fileName as NSString).deletingPathExtension) ?? "Imported"
+    }
+
     public static let fileExtension = "wav"
     static let prefix = "Take "
 

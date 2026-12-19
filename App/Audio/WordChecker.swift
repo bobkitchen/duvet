@@ -13,13 +13,13 @@ enum WordChecker {
         }
     }
 
-    /// Compares the original (from the end of its room tone) with the
-    /// cleaned copy. May download the speech model for this Mac's language
-    /// the first time.
-    static func check(original: URL, roomToneSeconds: Double, cleaned: URL) async throws -> WordCheck.Result {
+    /// Compares the part of the original the cleaned copy covers (from
+    /// `startSeconds`, for `lengthSeconds`) with the cleaned copy. May
+    /// download the speech model for this Mac's language the first time.
+    static func check(original: URL, startSeconds: Double, lengthSeconds: Double, cleaned: URL) async throws -> WordCheck.Result {
         let before = try await transcribe(original).compactMap { word -> WordCheck.Word? in
-            let w = WordCheck.Word(text: word.text, start: word.start - roomToneSeconds, end: word.end - roomToneSeconds)
-            return w.end > 0 ? w : nil
+            let w = WordCheck.Word(text: word.text, start: word.start - startSeconds, end: word.end - startSeconds)
+            return w.end > 0 && w.start < lengthSeconds ? w : nil
         }
         let after = try await transcribe(cleaned)
         return WordCheck.compare(original: before, cleaned: after)

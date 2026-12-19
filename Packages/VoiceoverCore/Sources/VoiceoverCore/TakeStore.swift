@@ -80,6 +80,13 @@ public struct TakeStore: Sendable {
         return (name, folder.appendingPathComponent(fileName, isDirectory: false))
     }
 
+    /// An unused file URL for a file imported as a take called `name`.
+    public func prepareImport(name: String, at date: Date = Date()) throws -> URL {
+        try ensureFolderExists()
+        let fileName = uniqueFileName(TakeNaming.fileName(name: name, createdAt: date, timeZone: timeZone))
+        return folder.appendingPathComponent(fileName, isDirectory: false)
+    }
+
     /// Records a finished take whose audio is already at `url` in the folder.
     @discardableResult
     public func add(
@@ -87,7 +94,8 @@ public struct TakeStore: Sendable {
         url: URL,
         createdAt: Date,
         duration: Double?,
-        roomTone: RoomTone?
+        roomTone: RoomTone?,
+        importedFrom: String? = nil
     ) throws -> Take {
         var index = try loadIndex()
         let take = Take(
@@ -95,11 +103,25 @@ public struct TakeStore: Sendable {
             fileName: url.lastPathComponent,
             createdAt: createdAt,
             duration: duration,
-            roomTone: roomTone
+            roomTone: roomTone,
+            importedFrom: importedFrom
         )
         index[take.fileName] = take
         try saveIndex(index)
         return take
+    }
+
+    // MARK: Trimming
+
+    /// Sets or clears (nil) a take's trim. The file is untouched.
+    @discardableResult
+    public func setTrim(_ take: Take, to trim: TakeTrim?) throws -> Take {
+        var index = try loadIndex()
+        guard var current = index[take.fileName] else { throw StoreError.takeNotFound }
+        current.trim = trim
+        index[current.fileName] = current
+        try saveIndex(index)
+        return current
     }
 
     // MARK: Renaming and deleting

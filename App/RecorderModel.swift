@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import Observation
+import UniformTypeIdentifiers
 import VoiceoverCore
 
 /// State and actions for the one Voiceover window.
@@ -422,15 +423,127 @@ final class RecorderModel {
         pendingOptions[take.fileName] = options == appliedOptions(for: take) ? nil : options
     }
 
-    /// Drops changes not yet applied to the take.
+    /// Drops changes not yet applied to the take: its settings, and its
+    /// trim if it was cleaned with another.
     func revertOptions(for take: Take) {
         pendingOptions[take.fileName] = nil
+        if trimChangedSinceCleaning(take) { setTrim((cleanedInfo[take.fileName] ?? nil)?.trim, for: take) }
     }
 
-    /// True if the take has a cleaned copy and its settings have changed
-    /// since, so cleaning again would give a different result.
+    /// True if the take has a cleaned copy and its settings or trim have
+    /// changed since, so cleaning again would give a different result.
     func cleanedWithOtherSettings(_ take: Take) -> Bool {
-        isCleaned(take) && pendingOptions[take.fileName] != nil
+        isCleaned(take) && (pendingOptions[take.fileName] != nil || trimChangedSinceCleaning(take))
+    }
+
+    /// What changed since cleaning: "Trim changed", "Settings changed", or
+    /// both.
+    func changeLabel(_ take: Take) -> String {
+        let settings = pendingOptions[take.fileName] != nil
+        switch (settings, trimChangedSinceCleaning(take)) {
+        case (true, true): return "Settings and trim changed"
+        case (false, true): return "Trim changed"
+        default: return "Settings changed"
+        }
+    }
+
+    // MARK: Trimming
+
+    /// True if the take has been trimmed differently since it was cleaned.
+    func trimChangedSinceCleaning(_ take: Take) -> Bool {
+        guard let info = cleanedInfo[take.fileName] else { return false }
+        return info?.trim != take.trim
+    }
+
+    /// Takes being searched for where the voice starts and ends.
+    private(set) var trimming: Set<UUID> = []
+
+    /// Sets or clears (nil) a take's trim. The recording is untouched.
+    func setTrim(_ trim: TakeTrim?, for take: Take) {
+        do {
+            try store.setTrim(take, to: trim)
+        } catch {
+            fail(error)
+        }
+        reloadTakes()
+    }
+
+    /// Trims the take to just before its first sound and just after its
+    /// last, with a little to spare.
+    func trimSilence(_ take: Take) async {
+        guard !trimming.contains(take.id) else { return }
+        trimming.insert(take.id)
+        defer { trimming.remove(take.id) }
+        let url = store.url(for: take)
+        let from = take.contentStartFrame
+        let bounds = try? await Task.detached(priority: .userInitiated) {
+            let samples = try CleanRenderer.readMono(url)
+            return Silence.voicedBounds(samples, sampleRate: CleanRenderer.sampleRate, from: from)
+        }.value
+        guard let bounds = bounds ?? nil else {
+            errorMessage = "Couldn't tell where the voice starts and ends in “\(take.name)”: it may be too noisy or have no pauses."
+            return
+        }
+        setTrim(bounds, for: take)
+    }
+
+    // MARK: Importing
+
+    /// Asks for audio or video files and imports them.
+    func chooseFilesToImport() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = Importer.contentTypes
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.prompt = "Import"
+        panel.message = "Choose audio or video files to add as takes. The files themselves aren't changed."
+        guard panel.runModal() == .OK else { return }
+        let urls = panel.urls
+        Task { await importFiles(urls) }
+    }
+
+    /// True for files `importFiles` can take: audio, or video for its sound.
+    static func canImport(_ url: URL) -> Bool {
+        guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
+        return Importer.contentTypes.contains { type.conforms(to: $0) }
+    }
+
+    /// Files being imported, shown while they convert.
+    private(set) var importingCount = 0
+
+    /// Turns audio or video files into takes: 48 kHz mono WAVs in the takes
+    /// folder. The files themselves are left where they are, unchanged.
+    func importFiles(_ urls: [URL]) async {
+        guard !urls.isEmpty else { return }
+        importingCount += urls.count
+        defer { importingCount -= urls.count }
+        var failures: [String] = []
+        for url in urls {
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let samples = try await Importer.read(url)
+                let name = TakeNaming.importedName(fileName: url.lastPathComponent)
+                let date = Date()
+                let destination = try store.prepareImport(name: name, at: date)
+                let rate = CleanRenderer.sampleRate
+                try await Task.detached(priority: .userInitiated) {
+                    try CleanRenderer.write(samples, to: destination, settings: CleanRenderer.wavSettings)
+                }.value
+                let quiet = Silence.quietestStretch(samples, sampleRate: rate)
+                try store.add(
+                    name: name, url: destination, createdAt: date,
+                    duration: Double(samples.count) / rate, roomTone: quiet,
+                    importedFrom: url.lastPathComponent
+                )
+                reloadTakes()
+            } catch {
+                failures.append("“\(url.lastPathComponent)”: \(error.localizedDescription)")
+            }
+        }
+        if !failures.isEmpty {
+            errorMessage = "Couldn't import " + failures.joined(separator: "; ")
+        }
     }
 
     /// The take open in the before/after comparison.
@@ -483,7 +596,7 @@ final class RecorderModel {
             takeName: take.name,
             createdAt: take.createdAt,
             original: store.url(for: take).resolvingSymlinksInPath(),
-            roomToneFrames: take.roomTone.map { Int($0.endFrame) } ?? 0,
+            take: take,
             cleaned: cleaned,
             style: cleanedStyles[take.fileName] ?? options.style,
             options: options,
@@ -527,8 +640,9 @@ final class RecorderModel {
         defer { cleaning.remove(take.id) }
         if player.playingID == take.cleanedPlaybackID { player.stop() }
 
+        // The latest copy, so a trim made since the list was drawn is used.
+        let take = takes.first { $0.id == take.id } ?? take
         let source = store.url(for: take)
-        let roomTone = take.roomTone.map { Int($0.endFrame) } ?? 0
         let folder = cleanedFolder
         let options = options(for: take)
         let baseName = Self.cleanedBaseName(forFileName: take.fileName, style: options.style)
@@ -540,7 +654,7 @@ final class RecorderModel {
         do {
             let output = try await Task.detached(priority: .userInitiated) {
                 try CleanRenderer.render(
-                    source: source, roomToneFrames: roomTone, to: folder, baseName: baseName, options: options
+                    source: source, take: take, to: folder, baseName: baseName, options: options
                 )
             }.value
             for file in previous { try? FileManager.default.removeItem(at: file.url) }
@@ -581,11 +695,16 @@ final class RecorderModel {
         checkingWords.insert(take.id)
         defer { checkingWords.remove(take.id) }
         let original = store.url(for: take)
-        let roomTone = take.roomTone.map { $0.sampleRate > 0 ? Double($0.endFrame) / $0.sampleRate : 0 } ?? 0
         let cleaned = cleanedURL(for: take)
         let sidecar = cleanedURL(for: take, fileExtension: "json")
         do {
-            let result = try await WordChecker.check(original: original, roomToneSeconds: roomTone, cleaned: cleaned)
+            let total = try AVAudioFile(forReading: original).length
+            let region = asCleaned(take).region(totalFrames: Int(total))
+            let rate = CleanRenderer.sampleRate
+            let result = try await WordChecker.check(
+                original: original, startSeconds: Double(region.start) / rate,
+                lengthSeconds: Double(region.voiceFrames) / rate, cleaned: cleaned
+            )
             // Copies cleaned before settings were saved have no sidecar to add to.
             if let data = try? Data(contentsOf: sidecar), var info = try? CleanedInfo.decode(data) {
                 info.wordCheck = result
@@ -607,9 +726,16 @@ final class RecorderModel {
     func comparisonSource(for take: Take) -> ComparePlayer.Source {
         ComparePlayer.Source(
             original: store.url(for: take),
-            roomToneFrames: take.roomTone.map { Int($0.endFrame) } ?? 0,
+            take: asCleaned(take),
             cleaned: cleanedURL(for: take)
         )
+    }
+
+    /// The take with the trim its cleaned copy was made with.
+    private func asCleaned(_ take: Take) -> Take {
+        var cleaned = take
+        cleaned.trim = (cleanedInfo[take.fileName] ?? nil)?.trim
+        return cleaned
     }
 
     func toggleCleanedPlayback(_ take: Take) {

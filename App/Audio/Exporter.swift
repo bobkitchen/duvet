@@ -10,7 +10,8 @@ enum Exporter {
         var createdAt: Date
         /// The take as recorded, room tone included.
         var original: URL
-        var roomToneFrames: Int
+        /// For an unmastered clean: where the voice is, and its trim.
+        var take: Take
         /// The cleaned copy's WAV and its settings, if the take is cleaned.
         var cleaned: (wav: URL, info: CleanedInfo?)?
         /// The style the cleaned copy was made in, or the one an unmastered
@@ -73,10 +74,10 @@ enum Exporter {
                 samples = try CleanRenderer.readMono(job.original)
             case .unmastered:
                 let result = try CleanRenderer.process(
-                    source: job.original, roomToneFrames: job.roomToneFrames, options: job.options, mastering: false
+                    source: job.original, take: job.take, options: job.options, mastering: false
                 )
                 samples = result.samples
-                info = CleanedInfo(options: job.options, report: result.report)
+                info = CleanedInfo(options: job.options, report: result.report, trim: job.take.trim)
             }
 
             let url = target(part, ext: format.fileExtension)

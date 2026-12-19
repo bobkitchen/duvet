@@ -38,6 +38,15 @@ private struct TakeCleaningPanel: View {
                 VStack(alignment: .leading, spacing: 0) {
                     header
 
+                    SectionHeader("Trim") {
+                        Button("Whole Take") { model.setTrim(nil, for: take) }
+                            .buttonStyle(.flatQuiet)
+                            .font(.system(size: 12, weight: .medium))
+                            .disabled(take.trim == nil)
+                            .help("Keep all of the take again")
+                    }
+                    TrimSection(take: take)
+
                     SectionHeader("Style")
                     VStack(spacing: 2) {
                         ForEach(CleanOptions.Style.allCases, id: \.self) { choice in
@@ -90,6 +99,10 @@ private struct TakeCleaningPanel: View {
     private var meta: String {
         var parts = [take.createdAt.formatted(date: .abbreviated, time: .shortened)]
         if let duration = take.duration { parts.append(RecordPrompt.format(duration)) }
+        if let source = take.importedFrom {
+            parts.append("Imported from “\(source)”")
+            if take.roomTone == nil { parts.append("no quiet moment found, so noise is judged from the voice") }
+        }
         parts.append("Settings for this take only")
         return parts.joined(separator: " · ")
     }
@@ -294,7 +307,7 @@ private struct ActionArea: View {
         let style = model.cleanedStyles[take.fileName] ?? .natural
         if model.cleanedWithOtherSettings(take) {
             status(
-                Text("\(Text("Settings changed").fontWeight(.semibold).foregroundStyle(Color.flatInk)) since it was cleaned as \(style.fileLabel)"),
+                Text("\(Text(model.changeLabel(take)).fontWeight(.semibold).foregroundStyle(Color.flatInk)) since it was cleaned as \(style.fileLabel)"),
                 dot: .flatWarn
             )
             cleanButton("Clean Again")
