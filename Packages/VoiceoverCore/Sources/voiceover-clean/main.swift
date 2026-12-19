@@ -24,21 +24,20 @@ if let v = option("--de-ess") { settings.deEssMaxDB = v }
 if let v = option("--presence") { settings.presenceDB = v }
 if let v = option("--target") { settings.targetLUFS = v }
 guard args.count == 2 else {
-    FileHandle.standardError.write(Data("usage: voiceover-clean in.wav out.wav [--start-seconds s] [options]\n".utf8))
+    FileHandle.standardError.write(Data("usage: voiceover-clean in.wav out.wav [--start-seconds s] [options]\n(noise removal needs Core ML and runs only in the app)\n".utf8))
     exit(2)
 }
 
 do {
     let input = try WAVFile.read(URL(fileURLWithPath: args[0]))
     let clock = ContinuousClock()
-    var result: (samples: [Float], report: NaturalChain.Report)!
-    let elapsed = clock.measure {
-        result = NaturalChain.render(
-            input.samples, sampleRate: input.sampleRate,
-            startFrame: Int(startSeconds * input.sampleRate),
-            settings: settings
-        )
-    }
+    let began = clock.now
+    let result = try NaturalChain.render(
+        input.samples, sampleRate: input.sampleRate,
+        startFrame: Int(startSeconds * input.sampleRate),
+        settings: settings
+    )
+    let elapsed = clock.now - began
     try WAVFile.write(result.samples, sampleRate: input.sampleRate, to: URL(fileURLWithPath: args[1]))
     let r = result.report
     print(String(format: "input %.2f LUFS → output %.2f LUFS, true peak %.2f dBTP, gain %+.1f dB, limiting %.1f dB%@",

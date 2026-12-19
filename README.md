@@ -2,7 +2,7 @@
 
 A free, open-source Mac app that records voice messages and cleans them in one place: background noise out, room boom gone, level set, ready to send.
 
-Status: early. The recorder (M1) works, and the first cleaning style, Natural (M2), is in: a Clean button turns a take into a level-matched WAV and an .m4a ready to send. Noise removal comes next.
+Status: early. The recorder (M1) works, and the first cleaning style, Natural, is in: a Clean button removes background noise (DeepFilterNet 3, on device), tames boom and harsh "s" sounds, and turns a take into a level-matched WAV and an .m4a ready to send. Controls and a before/after comparison come next.
 
 ## What it will do
 
@@ -16,8 +16,8 @@ Status: early. The recorder (M1) works, and the first cleaning style, Natural (M
 
 | Part | Used for | Licence |
 |---|---|---|
-| Apple AVFoundation / AudioToolbox | Recording, EQ, compression, limiting, export | System |
-| [DeepFilterNet 3](https://github.com/Rikorose/DeepFilterNet) | Noise removal (48 kHz) | MIT / Apache-2.0 (code and weights) |
+| Apple AVFoundation / Core ML | Recording, export, running the noise-removal model | System |
+| [DeepFilterNet 3](https://github.com/Rikorose/DeepFilterNet), [Core ML conversion](https://huggingface.co/aufklarer/DeepFilterNet3-CoreML) | Noise removal (48 kHz), bundled in `Models/` | MIT / Apache-2.0 (weights); Apache-2.0 (conversion) |
 | [Sidon](https://github.com/sarulab-speech/Sidon) | Optional "Studio" restoration | MIT (code and weights) |
 | [NVIDIA NemotronLabs RE-USE](https://huggingface.co/nvidia/NVIDIA-NemotronLabs-RE-USE) | Planned "Clean" style | OpenMDW-1.1 weights |
 | [AudioKit](https://github.com/AudioKit/AudioKit), [Airwindows](https://github.com/airwindows/airwindows) | Effects building blocks | MIT |
