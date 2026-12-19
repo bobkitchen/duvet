@@ -11,6 +11,9 @@
 	<!-- Takes are saved in ~/Music/Voiceover -->
 	<key>com.apple.security.assets.music.read-write</key>
 	<true/>
+	<!-- Export… writes into a folder the person chooses -->
+	<key>com.apple.security.files.user-selected.read-write</key>
+	<true/>
 	<!-- Downloads the Studio model from Hugging Face on first use -->
 	<key>com.apple.security.network.client</key>
 	<true/>

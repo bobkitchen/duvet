@@ -18,6 +18,11 @@ struct VoiceoverApp: App {
                 Button("Open Takes Folder") { appDelegate.model.openTakesFolder() }
                     .keyboardShortcut("o", modifiers: [.command, .shift])
             }
+            CommandGroup(replacing: .importExport) {
+                Button("Export…") { appDelegate.model.exporting = appDelegate.model.selectedTake }
+                    .keyboardShortcut("e")
+                    .disabled(appDelegate.model.selectedTake == nil || appDelegate.model.isTakeInProgress)
+            }
         }
 
         // A window rather than a sheet, so it never blocks quitting and the
@@ -39,7 +44,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = RecorderModel()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if CommandLine.arguments.contains(SelfTest.argument) {
+        if CommandLine.arguments.contains(SelfTest.exportArgument) {
+            Task { await SelfTest.runExport(model: model) }
+        } else if CommandLine.arguments.contains(SelfTest.argument) {
             Task { await SelfTest.run(model: model) }
         }
     }

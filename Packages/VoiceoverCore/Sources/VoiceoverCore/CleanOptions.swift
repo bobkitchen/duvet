@@ -33,6 +33,9 @@ public struct CleanOptions: Codable, Sendable, Equatable {
     }
 
     public enum Loudness: String, Codable, Sendable, CaseIterable {
+        /// −23 LUFS: broadcast (EBU R128), and for editors who mix the
+        /// voice with music and set the final level themselves.
+        case broadcast
         /// −16 LUFS: podcasts and voice messages.
         case standard
         /// −14 LUFS: louder, for phones in noisy places.
@@ -40,6 +43,7 @@ public struct CleanOptions: Codable, Sendable, Equatable {
 
         public var lufs: Double {
             switch self {
+            case .broadcast: -23
             case .standard: -16
             case .loud: -14
             }
@@ -66,6 +70,16 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         reduceNoise = (try? c.decode(Amount.self, forKey: .reduceNoise)) ?? d.reduceNoise
         tameEsses = (try? c.decode(Bool.self, forKey: .tameEsses)) ?? d.tameEsses
         loudness = (try? c.decode(Loudness.self, forKey: .loudness)) ?? d.loudness
+    }
+
+    /// One plain-ASCII line describing these choices, for file metadata
+    /// such as a Broadcast WAV's coding history.
+    public var summary: String {
+        var parts = ["\(style.fileLabel) style", "\(strength.rawValue) strength",
+                     "boom \(reduceBoom.rawValue)", "noise \(reduceNoise.rawValue)"]
+        parts.append(tameEsses ? "s sounds tamed" : "s sounds left")
+        parts.append("\(Int(loudness.lufs)) LUFS")
+        return parts.joined(separator: ", ")
     }
 
     /// The chain settings these choices stand for. The defaults give

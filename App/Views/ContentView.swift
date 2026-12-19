@@ -22,6 +22,9 @@ struct ContentView: View {
                 .background(Color.flatWindow)
                 .inspectorColumnWidth(min: 300, ideal: 340, max: 420)
         }
+        .sheet(item: Binding(get: { model.exporting }, set: { model.exporting = $0 })) { take in
+            ExportSheet(take: take)
+        }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 MicrophoneMenu()
