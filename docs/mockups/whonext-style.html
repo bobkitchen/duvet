@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Voiceover in WhoNext's style</title>
+<style>
+/* Tokens copied from WhoNext docs/mockups/flat-chrome.html (build 127, "without the glass"). */
+:root {
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+  --rec: #d93a3a; --rec-ink: #fff; --ok: #2f9e5b; --warn: #c27a12;
+}
+.light {
+  --page: #ecebe8; --page-ink: #1d1c1b; --page-ink-2: #686560;
+  --win: #fbfbfa; --side: #f2f1ee; --panel: #fff;
+  --ink: #1d1c1b; --ink-2: #6b6864; --ink-3: #75726d;
+  --line: rgba(0,0,0,.09); --fill: rgba(0,0,0,.055); --fill-hover: rgba(0,0,0,.085); --fill-press: rgba(0,0,0,.12);
+  --sel: rgba(0,0,0,.075); --field: rgba(0,0,0,.045); --field-line: rgba(0,0,0,.07);
+  --thumb: #fff; --thumb-shadow: 0 1px 2px rgba(0,0,0,.14), 0 0 0 .5px rgba(0,0,0,.08);
+  --primary: #262523; --primary-ink: #fff;
+  --shadow: 0 28px 80px rgba(45,52,64,.2), 0 6px 20px rgba(45,52,64,.14);
+}
+.dark {
+  --page: #121212; --page-ink: #ecebe9; --page-ink-2: #9b9893;
+  --win: #1f1f1f; --side: #262625; --panel: #2a2a2a;
+  --ink: #ecebe9; --ink-2: #a09d98; --ink-3: #94908a;
+  --line: rgba(255,255,255,.08); --fill: rgba(255,255,255,.075); --fill-hover: rgba(255,255,255,.11); --fill-press: rgba(255,255,255,.15);
+  --sel: rgba(255,255,255,.08); --field: rgba(255,255,255,.06); --field-line: rgba(255,255,255,.07);
+  --thumb: #4a4a4c; --thumb-shadow: 0 1px 2px rgba(0,0,0,.4), 0 0 0 .5px rgba(255,255,255,.06);
+  --primary: #e9e8e6; --primary-ink: #1a1a1a;
+  --shadow: 0 28px 80px rgba(0,0,0,.48), 0 8px 24px rgba(0,0,0,.32);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; }
+body { font: 13px/1.4 var(--font); background: var(--page); color: var(--page-ink); padding: 28px 40px 48px; -webkit-font-smoothing: antialiased; transition: background .2s; }
+h1 { font-size: 20px; font-weight: 650; margin: 0 0 4px; letter-spacing: -.01em; }
+.lede { color: var(--page-ink-2); max-width: 760px; margin: 0 0 16px; }
+.controls { display: flex; gap: 22px; align-items: center; margin-bottom: 22px; color: var(--page-ink-2); }
+.controls label { margin-right: 8px; }
+
+/* Shared controls */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 12px; font: 500 13px var(--font); border: 0; border-radius: 7px; background: var(--fill); color: var(--ink); white-space: nowrap; cursor: default; }
+.btn:hover { background: var(--fill-hover); } .btn:active { background: var(--fill-press); }
+.btn.sm { height: 24px; padding: 0 10px; font-size: 12px; border-radius: 6px; }
+.btn.lg { height: 32px; padding: 0 16px; font-size: 14px; border-radius: 8px; }
+.btn.primary { background: var(--primary); color: var(--primary-ink); } .btn.primary:hover { filter: brightness(1.12); }
+.btn.quiet { background: transparent; color: var(--ink-2); width: 28px; padding: 0; } .btn.quiet:hover { background: var(--fill); color: var(--ink); }
+.btn.rec-on { background: var(--rec); color: var(--rec-ink); font-variant-numeric: tabular-nums; }
+.btn .kbd { opacity: .55; font-size: 12px; }
+.seg { display: inline-flex; padding: 2px; gap: 2px; background: var(--fill); border-radius: 8px; }
+.seg b { font: 500 12px var(--font); padding: 3px 12px; border-radius: 6px; color: var(--ink-2); white-space: nowrap; cursor: default; transition: background .15s, color .15s; }
+.seg b.on { background: var(--thumb); color: var(--ink); box-shadow: var(--thumb-shadow); }
+.page-seg { background: rgba(127,127,127,.14); } .page-seg b { color: var(--page-ink-2); } .page-seg b.on { color: var(--ink); }
+svg.i { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Window */
+.win { width: 1000px; height: 680px; border-radius: 12px; overflow: hidden; background: var(--win); color: var(--ink); box-shadow: var(--shadow), 0 0 0 .5px var(--line); display: grid; grid-template-rows: 48px 1fr; }
+.bar { display: flex; align-items: center; gap: 10px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--line); }
+.traffic { display: flex; gap: 8px; margin-right: 10px; } .traffic span { width: 12px; height: 12px; border-radius: 50%; }
+.traffic span:nth-child(1) { background: #ff5f57; } .traffic span:nth-child(2) { background: #febc2e; } .traffic span:nth-child(3) { background: #28c840; }
+.bar .ttl { font-weight: 600; font-size: 13px; }
+.field { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px; border-radius: 8px; background: var(--field); box-shadow: inset 0 0 0 1px var(--field-line); color: var(--ink-2); font-size: 12.5px; }
+.field b { color: var(--ink); font-weight: 500; }
+.spacer { flex: 1; }
+.rdot { width: 9px; height: 9px; border-radius: 50%; background: var(--rec); display: inline-block; }
+.rec-on .rdot { background: #fff; }
+
+.body { display: grid; grid-template-columns: 1fr 340px; min-height: 0; }
+.main { display: grid; grid-template-rows: auto 1fr; min-height: 0; }
+
+/* Recorder */
+.recorder { padding: 22px 28px 22px; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 1fr auto; gap: 8px 28px; align-items: center; }
+.clock { font-size: 34px; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; line-height: 1; }
+.state { font-weight: 600; margin-top: 8px; }
+.hint { color: var(--ink-2); margin-top: 2px; }
+.recbtn { width: 64px; height: 64px; border-radius: 50%; border: 0; background: var(--fill); display: grid; place-items: center; cursor: default; grid-row: span 2; transition: background .15s; }
+.recbtn:hover { background: var(--fill-hover); }
+.recbtn i { width: 26px; height: 26px; border-radius: 50%; background: var(--rec); transition: border-radius .18s, width .18s, height .18s; }
+.recording .recbtn i { width: 20px; height: 20px; border-radius: 4px; }
+.meter { grid-column: 1 / -1; margin-top: 14px; }
+.meter .track { position: relative; height: 6px; border-radius: 3px; background: var(--fill); overflow: hidden; }
+.meter .zone { position: absolute; top: 0; bottom: 0; left: 70%; width: 20%; background: rgba(47,158,91,.18); }
+.meter .lvl { position: absolute; top: 0; bottom: 0; left: 0; width: 8%; background: var(--ink); border-radius: 3px; transition: width .08s linear; }
+.meter .scale { display: flex; justify-content: space-between; margin-top: 6px; font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.meter .scale .good { color: var(--ok); font-weight: 500; }
+
+/* Takes list: WhoNext's Meetings rows */
+.takes { padding: 6px 12px 12px; overflow: auto; }
+.dh { font-weight: 600; padding: 12px 10px 4px; display: flex; } .dh span { font-weight: 400; margin-left: 6px; color: var(--ink-2); }
+.row { display: grid; grid-template-columns: 44px 1fr auto; gap: 12px; align-items: center; padding: 8px 10px; border-radius: 8px; cursor: default; }
+.row:hover { background: var(--fill); } .row.sel { background: var(--sel); }
+.row .t { text-align: right; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; align-self: start; padding-top: 1px; }
+.row b { display: block; font-weight: 600; }
+.row small { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2); }
+.dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; background: var(--ink-3); opacity: .6; }
+.dot.ok { background: var(--ok); opacity: 1; } .dot.warn { background: var(--warn); opacity: 1; }
+.wave { display: flex; align-items: center; gap: 1.5px; height: 16px; margin-top: 5px; }
+.wave i { width: 2px; border-radius: 1px; background: var(--ink-3); opacity: .45; }
+.row.sel .wave i { background: var(--ink); opacity: .7; }
+
+/* Inspector: WhoNext's detail column */
+.insp { border-left: 1px solid var(--line); display: grid; grid-template-rows: 1fr auto; min-height: 0; }
+.insp .scroll { overflow: auto; padding: 18px 20px 8px; }
+.insp h2 { margin: 0 0 3px; font-size: 16.5px; font-weight: 650; letter-spacing: -.01em; }
+.insp .meta { font-size: 12px; color: var(--ink-2); margin-bottom: 14px; }
+.sh { display: flex; align-items: baseline; font-weight: 600; margin: 18px 0 6px; }
+.sh a { margin-left: auto; font-weight: 500; font-size: 12px; color: var(--ink-2); text-decoration: none; }
+.style { display: grid; grid-template-columns: 16px 1fr; gap: 2px 10px; padding: 8px 10px; margin: 0 -10px; border-radius: 8px; cursor: default; }
+.style:hover { background: var(--fill); } .style.on { background: var(--sel); }
+.style .r { width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--ink-3); margin-top: 2px; }
+.style.on .r { box-shadow: inset 0 0 0 4.5px var(--ink); }
+.style b { font-weight: 600; } .style p { grid-column: 2; margin: 0; font-size: 12px; color: var(--ink-2); }
+.set { padding: 8px 0; }
+.set + .set { border-top: 1px solid var(--line); }
+.set .lab { font-weight: 500; } .set .help { font-size: 12px; color: var(--ink-2); margin: 1px 0 7px; }
+.toggle { display: flex; align-items: center; justify-content: space-between; }
+.sw { width: 30px; height: 18px; border-radius: 9px; background: var(--fill-press); position: relative; }
+.sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--thumb); box-shadow: var(--thumb-shadow); transition: left .15s; }
+.sw.on { background: var(--primary); } .sw.on::after { left: 14px; background: var(--primary-ink); }
+
+.act { border-top: 1px solid var(--line); padding: 14px 20px 16px; }
+.status { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--ink-2); margin-bottom: 10px; }
+.status b { color: var(--ink); font-weight: 600; }
+.act .btns { display: flex; gap: 8px; } .act .btns .btn { flex: 1; }
+.act .undo { display: block; text-align: center; margin-top: 8px; font-size: 12px; color: var(--ink-2); }
+
+.notes { max-width: 1000px; margin-top: 22px; color: var(--page-ink-2); font-size: 12.5px; columns: 2; column-gap: 36px; }
+.notes p { margin: 0 0 8px; break-inside: avoid; } .notes b { color: var(--page-ink); font-weight: 600; }
+</style>
+</head>
+<body class="light">
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-panel" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M10 3v10"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 16 16"><rect x="6" y="2" width="4" height="7.5" rx="2"/><path d="M3.8 7.8a4.2 4.2 0 0 0 8.4 0M8 12v2"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 16 16"><path d="m5 6.5 3 3 3-3"/></symbol>
+  <symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-ab" viewBox="0 0 16 16"><path d="M3 5h10M10 2.5 13 5l-3 2.5M13 11H3M6 8.5 3 11l3 2.5"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.5" fill="currentColor" stroke="none"/></symbol>
+</svg>
+
+<h1>Voiceover in WhoNext's style</h1>
+<p class="lede">The same window and controls as now, drawn with WhoNext's flat look: warm off-white or charcoal surfaces, hairline dividers, neutral filled buttons, segmented switches with a white thumb, grey selection, ink instead of blue, and red only for recording.</p>
+<div class="controls">
+  <div><label>Appearance</label><span class="seg page-seg" id="appearance"><b class="on" data-v="light">Light</b><b data-v="dark">Dark</b></span></div>
+  <div><label>State</label><span class="seg page-seg" id="state"><b class="on" data-v="cleaned">Cleaned take</b><b data-v="changed">Settings changed</b><b data-v="new">Not cleaned yet</b><b data-v="recording">Recording</b></span></div>
+</div>
+
+<div class="win" id="win">
+  <div class="bar">
+    <div class="traffic"><span></span><span></span><span></span></div>
+    <span class="ttl">Voiceover</span>
+    <span class="spacer"></span>
+    <span class="field"><svg class="i"><use href="#i-mic"/></svg><b>MacBook Pro Microphone</b><svg class="i"><use href="#i-chev"/></svg></span>
+    <span class="btn rec-on sm" id="barRec" hidden><span class="rdot"></span><span id="barClock">0:07</span> · Stop</span>
+    <span class="btn quiet" title="Hide Cleaning Panel"><svg class="i"><use href="#i-panel"/></svg></span>
+  </div>
+  <div class="body">
+    <div class="main">
+      <div class="recorder" id="recorder">
+        <div>
+          <div class="clock" id="clock">0:00</div>
+          <div class="state" id="stateLine">Ready</div>
+          <div class="hint" id="hint">Press Record. You'll get 3 seconds of quiet first.</div>
+        </div>
+        <button class="recbtn" id="recbtn" title="Record (Space)"><i></i></button>
+        <div class="meter">
+          <div class="track"><div class="zone"></div><div class="lvl" id="lvl"></div></div>
+          <div class="scale"><span>−60</span><span>−40</span><span>−30</span><span class="good">Good level</span><span>0 dB</span></div>
+        </div>
+      </div>
+      <div class="takes">
+        <div class="dh">Takes<span>3</span></div>
+        <div class="row" data-take="3"><span class="t">0:41</span><div><b>Take 3</b><small><span class="dot"></span>Not cleaned · Dec 19, 6:52 PM</small><div class="wave" data-n="64"></div></div><span class="btn sm">Clean</span></div>
+        <div class="row sel" data-take="2"><span class="t">0:22</span><div><b>Take 2</b><small id="t2status"><span class="dot ok"></span>Cleaned as Clean · Dec 19, 6:47 PM</small><div class="wave" data-n="36"></div></div><span class="btn sm"><svg class="i"><use href="#i-play"/></svg>Play</span></div>
+        <div class="row" data-take="1"><span class="t">0:09</span><div><b>Take 1</b><small><span class="dot ok"></span>Cleaned as Natural · Dec 19, 6:43 PM</small><div class="wave" data-n="16"></div></div><span class="btn sm"><svg class="i"><use href="#i-play"/></svg>Play</span></div>
+      </div>
+    </div>
+
+    <div class="insp">
+      <div class="scroll">
+        <h2 id="takeName">Take 2</h2>
+        <div class="meta" id="takeMeta">Dec 19 at 6:47 PM · 0:22 · Settings for this take only</div>
+
+        <div class="sh">Style</div>
+        <div class="style" data-s="natural"><span class="r"></span><b>Natural</b><p>Removes noise and boom with filters. Quick, and your voice stays as recorded.</p></div>
+        <div class="style on" data-s="clean"><span class="r"></span><b>Clean</b><p>A stronger AI noise and echo remover. Your voice stays as recorded; slower.</p></div>
+        <div class="style" data-s="studio"><span class="r"></span><b>Studio</b><p>Rebuilds your voice to sound studio-recorded, then checks the words. Slowest.</p></div>
+
+        <div class="sh">Adjust<a href="#">Defaults</a></div>
+        <div class="set"><div class="lab">Strength</div><div class="help">How hard the cleaning works.</div><span class="seg" id="strength"><b>Light</b><b class="on">Balanced</b><b>Strong</b></span></div>
+        <div class="set"><div class="lab">Background noise</div><div class="help">Hum, hiss, traffic and echo.</div><span class="seg"><b>Off</b><b>Low</b><b class="on">Medium</b><b>High</b></span></div>
+        <div class="set"><div class="lab">Room boom</div><div class="help">A hollow sound from a small room.</div><span class="seg"><b>Off</b><b>Low</b><b class="on">Medium</b><b>High</b></span></div>
+        <div class="set toggle"><div><div class="lab">Soften “s” sounds</div><div class="help" style="margin-bottom:0">Takes the edge off sharp “s” and “sh”.</div></div><span class="sw on"></span></div>
+        <div class="set"><div class="lab">Loudness</div><div class="help">Standard suits most players; Loud for phones.</div><span class="seg"><b class="on">Standard</b><b>Loud</b></span></div>
+      </div>
+      <div class="act" id="act"></div>
+    </div>
+  </div>
+</div>
+
+<div class="notes">
+  <p><b>Taken from WhoNext.</b> Its colour tokens, flat buttons, segmented switches, field style, hairlines and 7–8 pt corners, copied from <code>flat-chrome.html</code> and <code>FlatControls.swift</code>. Its type scale too: 18/15/13/12/11 pt system font, with nothing smaller than 11.</p>
+  <p><b>Takes list.</b> Built like WhoNext's Meetings list: the length sits in a right-aligned time column, the name is bold, the status is a small grey line with a coloured dot, and the selected row gets a grey fill.</p>
+  <p><b>Cleaning panel.</b> Built like WhoNext's detail column: a title, a grey meta line, then sections. Styles are selectable rows, not a radio list in a grey form. The main action is the ink button at the bottom.</p>
+  <p><b>Colour.</b> Red only for recording (the Record button and the Stop pill). Green dot for cleaned, amber dot when settings have changed. Everything else is ink and grey, in light and dark.</p>
+</div>
+
+<script>
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+// Waveforms: deterministic bars, length proportional to the take's duration.
+$$('.wave').forEach((w, k) => { const n = +w.dataset.n; let h = '';
+  for (let i = 0; i < n; i++) { const v = 3 + Math.abs(Math.sin(i * 1.7 + k) * 9 + Math.sin(i * .45 + k * 2) * 4); h += `<i style="height:${Math.min(16, v).toFixed(1)}px"></i>`; }
+  w.innerHTML = h; });
+function seg(el, fn) { el.addEventListener('click', e => { const b = e.target.closest('b'); if (!b) return;
+  el.querySelectorAll('b').forEach(x => x.classList.toggle('on', x === b)); fn && fn(b.dataset.v); }); }
+$$('.insp .seg').forEach(s => seg(s, () => setState('changed')));
+$$('.style').forEach(s => s.addEventListener('click', () => { $$('.style').forEach(x => x.classList.toggle('on', x === s)); setState('changed'); }));
+$('.sw').addEventListener('click', e => { e.target.classList.toggle('on'); setState('changed'); });
+seg($('#appearance'), v => document.body.className = v);
+seg($('#state'), v => setState(v, true));
+$$('.row').forEach(r => r.addEventListener('click', () => { $$('.row').forEach(x => x.classList.toggle('sel', x === r)); }));
+
+const acts = {
+  cleaned: `<div class="status"><span class="dot ok"></span><b>Cleaned as Clean</b> · Words match the original</div>
+    <div class="btns"><span class="btn primary lg"><svg class="i"><use href="#i-play"/></svg>Play Cleaned</span><span class="btn lg"><svg class="i"><use href="#i-ab"/></svg>Compare</span></div>`,
+  changed: `<div class="status"><span class="dot warn"></span><b>Settings changed</b> since it was cleaned as Clean</div>
+    <div class="btns"><span class="btn primary lg">Clean Again <span class="kbd">⌘↩</span></span></div><a class="undo">Undo changes</a>`,
+  new: `<div class="status"><span class="dot"></span><b>Not cleaned yet</b></div>
+    <div class="btns"><span class="btn primary lg">Clean Take <span class="kbd">⌘↩</span></span></div>`,
+  recording: `<div class="status"><span class="dot"></span>Cleaning waits until you stop recording.</div>
+    <div class="btns"><span class="btn primary lg" style="opacity:.45">Clean Take <span class="kbd">⌘↩</span></span></div>`,
+};
+let timer = null, t0 = 0;
+function setState(v, fromPicker) {
+  if (!fromPicker) $$('#state b').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  $('#act').innerHTML = acts[v];
+  const st = $('#t2status');
+  st.innerHTML = v === 'changed' ? '<span class="dot warn"></span>Settings changed · Dec 19, 6:47 PM'
+              : v === 'new' ? '<span class="dot"></span>Not cleaned · Dec 19, 6:47 PM'
+              : '<span class="dot ok"></span>Cleaned as Clean · Dec 19, 6:47 PM';
+  const rec = v === 'recording';
+  $('#win').classList.toggle('recording', rec);
+  $('#barRec').hidden = !rec;
+  $('#stateLine').textContent = rec ? 'Recording' : 'Ready';
+  $('#hint').textContent = rec ? 'Speak when you’re ready. Press Stop or Space to finish.' : 'Press Record. You\'ll get 3 seconds of quiet first.';
+  clearInterval(timer);
+  if (rec) { t0 = Date.now() - 7000; timer = setInterval(() => {
+      const s = Math.floor((Date.now() - t0) / 1000), txt = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+      $('#clock').textContent = txt; $('#barClock').textContent = txt;
+      $('#lvl').style.width = (62 + Math.random() * 22) + '%'; }, 90);
+  } else { $('#clock').textContent = '0:00'; $('#lvl').style.width = '8%'; }
+}
+$('#recbtn').addEventListener('click', () => setState($('#win').classList.contains('recording') ? 'cleaned' : 'recording'));
+$('#barRec').addEventListener('click', () => setState('cleaned'));
+setState('cleaned');
+</script>
+</body>
+</html>

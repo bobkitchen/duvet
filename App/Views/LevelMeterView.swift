@@ -1,28 +1,25 @@
 import SwiftUI
 import VoiceoverCore
 
-/// Horizontal level meter from −60 to 0 dBFS with the target zone marked.
+/// A flat level meter from −60 to 0 dBFS with the good range shaded green.
 ///
-/// - Solid bar: smoothed RMS (how loud it sounds).
+/// - Solid bar: smoothed RMS (how loud it sounds), ink while the level is fine,
+///   amber when hot, red when clipping.
 /// - Lighter bar: peak (the loudest moments).
 /// - Thin line: held peak.
-/// - Light at the right: clip warning, held for a few seconds.
 struct LevelMeterView: View {
     let meter: MeterBallistics
     let isActive: Bool
 
     static let minDB: Float = -60
-    static let ticks: [Float] = [-60, -40, -30, LevelZone.goodFromDB, LevelZone.hotFromDB, 0]
+    static let ticks: [Float] = [-60, -40, -30]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                bar
-                clipLight
-            }
+        VStack(alignment: .leading, spacing: 6) {
+            bar
             scale
         }
-        .opacity(isActive ? 1 : 0.45)
+        .opacity(isActive ? 1 : 0.5)
         .accessibilityElement()
         .accessibilityLabel("Input level")
         .accessibilityValue(isActive ? "\(Int(meter.heldPeakDB.rounded())) dB peak, \(meter.zone.advice)" : "Off")
@@ -32,63 +29,65 @@ struct LevelMeterView: View {
         GeometryReader { geometry in
             let width = geometry.size.width
             ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(.quaternary)
+                Rectangle().fill(Color.flatFill)
 
-                // Target zone.
                 Rectangle()
-                    .fill(.green.opacity(0.18))
+                    .fill(Color.flatGood.opacity(0.2))
                     .frame(width: x(LevelZone.hotFromDB, width) - x(LevelZone.goodFromDB, width))
                     .offset(x: x(LevelZone.goodFromDB, width))
 
-                Rectangle()
-                    .fill(barColor.opacity(0.45))
-                    .frame(width: x(meter.peakDB, width))
+                if isActive {
+                    Rectangle()
+                        .fill(barColor.opacity(0.3))
+                        .frame(width: x(meter.peakDB, width))
 
-                Rectangle()
-                    .fill(barColor)
-                    .frame(width: x(meter.rmsDB, width))
+                    Rectangle()
+                        .fill(barColor)
+                        .frame(width: x(meter.rmsDB, width))
 
-                Rectangle()
-                    .fill(Color.primary.opacity(0.7))
-                    .frame(width: 2)
-                    .offset(x: max(0, x(meter.heldPeakDB, width) - 2))
-                    .opacity(meter.heldPeakDB > Self.minDB ? 1 : 0)
+                    Rectangle()
+                        .fill(barColor.opacity(0.8))
+                        .frame(width: 2)
+                        .offset(x: max(0, x(meter.heldPeakDB, width) - 2))
+                        .opacity(meter.heldPeakDB > Self.minDB ? 1 : 0)
+                }
             }
-            .clipShape(.rect(cornerRadius: 4))
+            .clipShape(.rect(cornerRadius: 3))
             .animation(.linear(duration: 0.08), value: meter)
         }
-        .frame(height: 14)
-    }
-
-    private var clipLight: some View {
-        Circle()
-            .fill(meter.isClipping ? Color.red : Color.secondary.opacity(0.25))
-            .frame(width: 12, height: 12)
-            .help("Lights when the input gets too close to full scale")
+        .frame(height: 6)
     }
 
     private var scale: some View {
         GeometryReader { geometry in
-            ForEach(Self.ticks, id: \.self) { tick in
-                Text(tick == 0 ? "0" : "\(Int(tick))")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                    .fixedSize()
-                    .position(x: x(tick, geometry.size.width), y: 6)
+            let width = geometry.size.width
+            ZStack(alignment: .topLeading) {
+                ForEach(Self.ticks, id: \.self) { tick in
+                    label("\(Int(tick))", color: .flatInk3)
+                        .position(x: max(10, x(tick, width)), y: 7)
+                }
+                label(meter.isClipping ? "Too loud" : "Good level", color: meter.isClipping ? .flatRecord : .flatGood)
+                    .position(x: (x(LevelZone.goodFromDB, width) + x(LevelZone.hotFromDB, width)) / 2, y: 7)
+                label("0 dB", color: .flatInk3)
+                    .position(x: width - 14, y: 7)
             }
         }
-        .frame(height: 12)
-        .padding(.trailing, 20)
+        .frame(height: 14)
+    }
+
+    private func label(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.flatCaption)
+            .foregroundStyle(color)
+            .monospacedDigit()
+            .fixedSize()
     }
 
     private var barColor: Color {
         switch meter.zone {
-        case .silent, .tooQuiet: .blue
-        case .good: .green
-        case .hot: .orange
-        case .clipping: .red
+        case .silent, .tooQuiet, .good: .flatInk
+        case .hot: .flatWarn
+        case .clipping: .flatRecord
         }
     }
 

@@ -2,7 +2,7 @@ import SwiftUI
 import VoiceoverCore
 
 /// The cleaning panel beside the takes: how the selected take is cleaned,
-/// and the button that cleans it.
+/// and the button that cleans it. Drawn like WhoNext's detail column.
 struct CleaningPanel: View {
     @Environment(RecorderModel.self) private var model
 
@@ -16,6 +16,7 @@ struct CleaningPanel: View {
                 systemImage: "wand.and.sparkles",
                 description: Text("Record a take, then choose here how it's cleaned.")
             )
+            .foregroundStyle(Color.flatInk2)
         }
     }
 }
@@ -33,96 +34,115 @@ private struct TakeCleaningPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Form {
-                Section {
-                    LabeledContent {
-                        EmptyView()
-                    } label: {
-                        Text(take.name)
-                            .font(.headline)
-                            .lineLimit(1)
-                        Text("Settings for this take only")
-                    }
-                }
-                Section {
-                    ForEach(CleanOptions.Style.allCases, id: \.self) { choice in
-                        StyleChoice(style: choice, isSelected: style == choice) {
-                            options.wrappedValue.style = choice
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    header
+
+                    SectionHeader("Style")
+                    VStack(spacing: 2) {
+                        ForEach(CleanOptions.Style.allCases, id: \.self) { choice in
+                            StyleChoice(style: choice, isSelected: style == choice) {
+                                options.wrappedValue.style = choice
+                            }
                         }
                     }
+                    .padding(.horizontal, -10)
                     if let downloaded = model.model(for: style), !downloaded.isReady {
                         ModelRow(style: style, model: downloaded)
+                            .padding(.top, 8)
                     }
-                } header: {
-                    Text("Style")
-                }
 
-                Section {
-                    adjustments
-                } header: {
-                    HStack {
-                        Text("Adjust")
-                        Spacer()
+                    SectionHeader("Adjust") {
                         Button("Defaults") { options.wrappedValue = CleanOptions(style: style) }
-                            .buttonStyle(.link)
-                            .font(.callout)
+                            .buttonStyle(.flatQuiet)
+                            .font(.system(size: 12, weight: .medium))
                             .disabled(options.wrappedValue == CleanOptions(style: style))
                             .help("Put Strength, Background noise, Room boom, “s” sounds and Loudness back to how they start")
                     }
+                    adjustments
                 }
+                .padding(.horizontal, 20)
+                .padding(.top, 18)
+                .padding(.bottom, 12)
+                .disabled(model.cleaning.contains(take.id))
             }
-            .formStyle(.grouped)
-            .disabled(model.cleaning.contains(take.id))
 
-            Divider()
+            Hairline()
             ActionArea(take: take, compare: compare)
-                .padding(16)
+                .padding(.horizontal, 20)
+                .padding(.top, 14)
+                .padding(.bottom, 16)
         }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(take.name)
+                .font(.flatTitle)
+                .foregroundStyle(Color.flatInk)
+                .lineLimit(1)
+            Text(meta)
+                .font(.flatMeta)
+                .foregroundStyle(Color.flatInk2)
+        }
+    }
+
+    private var meta: String {
+        var parts = [take.createdAt.formatted(date: .abbreviated, time: .shortened)]
+        if let duration = take.duration { parts.append(RecordPrompt.format(duration)) }
+        parts.append("Settings for this take only")
+        return parts.joined(separator: " · ")
     }
 
     @ViewBuilder
     private var adjustments: some View {
-        Setting(
-            "Strength",
-            detail: style == .studio ? "How much of the rebuilt voice you hear" : "How strongly the level is evened out",
-            help: style == .studio
-                ? "Light, Medium and Strong blend in 50 %, 70 % and 85 % of the rebuilt voice, and even out the level more."
-                : "Sets the compression and how hard harsh sounds are held back."
-        ) {
-            Picker("Strength", selection: options.strength) {
-                ForEach(CleanOptions.Strength.allCases, id: \.self) { Text($0.title).tag($0) }
+        VStack(alignment: .leading, spacing: 0) {
+            Setting(
+                "Strength",
+                detail: style == .studio ? "How much of the rebuilt voice you hear" : "How strongly the level is evened out",
+                help: style == .studio
+                    ? "Light, Medium and Strong blend in 50 %, 70 % and 85 % of the rebuilt voice, and even out the level more."
+                    : "Sets the compression and how hard harsh sounds are held back."
+            ) {
+                FlatSegmentedPicker(label: "Strength", selection: options.strength, options: CleanOptions.Strength.allCases) { $0.title }
             }
-        }
-        Setting(
-            "Background noise",
-            detail: style == .clean ? "Hum, hiss, traffic and echo" : "Hum, hiss, fans and traffic",
-            help: "How far background sound is pulled down: Low by 12 dB, Medium by 24 dB, High removes all it can but can sound processed. Off leaves it."
-        ) {
-            Picker("Background noise", selection: options.reduceNoise) {
-                ForEach(CleanOptions.Amount.allCases, id: \.self) { Text($0.title).tag($0) }
+            Hairline()
+            Setting(
+                "Background noise",
+                detail: style == .clean ? "Hum, hiss, traffic and echo" : "Hum, hiss, fans and traffic",
+                help: "How far background sound is pulled down: Low by 12 dB, Medium by 24 dB, High removes all it can but can sound processed. Off leaves it."
+            ) {
+                FlatSegmentedPicker(label: "Background noise", selection: options.reduceNoise, options: CleanOptions.Amount.allCases) { $0.title }
             }
-        }
-        Setting(
-            "Room boom",
-            detail: "A hollow, muddy sound from a small room or a close mic",
-            help: "Cuts the low-mid frequencies (about 150–250 Hz) that make a voice sound boomy."
-        ) {
-            Picker("Room boom", selection: options.reduceBoom) {
-                ForEach(CleanOptions.Amount.allCases, id: \.self) { Text($0.title).tag($0) }
+            Hairline()
+            Setting(
+                "Room boom",
+                detail: "A hollow, muddy sound from a small room or a close mic",
+                help: "Cuts the low-mid frequencies (about 150–250 Hz) that make a voice sound boomy."
+            ) {
+                FlatSegmentedPicker(label: "Room boom", selection: options.reduceBoom, options: CleanOptions.Amount.allCases) { $0.title }
             }
-        }
-        Toggle(isOn: options.tameEsses) {
-            Text("Soften “s” sounds")
-            Text("Sharp “s” and “sh” sounds")
-        }
-        .help("A de-esser: turns down 5–9 kHz only while an “s” sounds.")
-        Setting(
-            "Loudness",
-            detail: "Loud suits phones in noisy places",
-            help: "Standard is −16 LUFS, Loud −14 LUFS. Peaks stay below −1 dBTP either way."
-        ) {
-            Picker("Loudness", selection: options.loudness) {
-                ForEach(CleanOptions.Loudness.allCases, id: \.self) { Text($0.title).tag($0) }
+            Hairline()
+            Toggle(isOn: options.tameEsses) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Soften “s” sounds")
+                        .font(.flatLabel)
+                        .foregroundStyle(Color.flatInk)
+                    Text("Sharp “s” and “sh” sounds")
+                        .font(.flatMeta)
+                        .foregroundStyle(Color.flatInk2)
+                }
+            }
+            .toggleStyle(.flatSwitch)
+            .padding(.vertical, 10)
+            .help("A de-esser: turns down 5–9 kHz only while an “s” sounds.")
+            Hairline()
+            Setting(
+                "Loudness",
+                detail: "Loud suits phones in noisy places",
+                help: "Standard is −16 LUFS, Loud −14 LUFS. Peaks stay below −1 dBTP either way."
+            ) {
+                FlatSegmentedPicker(label: "Loudness", selection: options.loudness, options: CleanOptions.Loudness.allCases) { $0.title }
             }
         }
     }
@@ -133,31 +153,66 @@ private struct TakeCleaningPanel: View {
     }
 }
 
-/// One style: a radio choice with a line saying what it does.
+/// A section title, with an optional control at its right.
+private struct SectionHeader<Accessory: View>: View {
+    let title: String
+    @ViewBuilder let accessory: Accessory
+
+    init(_ title: String, @ViewBuilder accessory: () -> Accessory = { EmptyView() }) {
+        self.title = title
+        self.accessory = accessory()
+    }
+
+    var body: some View {
+        HStack(alignment: .center) {
+            Text(title)
+                .font(.flatHeading)
+                .foregroundStyle(Color.flatInk)
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            accessory
+        }
+        .frame(minHeight: 26)
+        .padding(.top, 16)
+        .padding(.bottom, 4)
+    }
+}
+
+/// One style: a selectable row with a line saying what it does.
 private struct StyleChoice: View {
     let style: CleanOptions.Style
     let isSelected: Bool
     let select: () -> Void
+    @State private var isHovered = false
 
     var body: some View {
         Button(action: select) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
-                    .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                    .imageScale(.medium)
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Circle()
+                    .strokeBorder(isSelected ? Color.flatInk : Color.flatInk3, lineWidth: isSelected ? 4.5 : 1.5)
+                    .frame(width: 14, height: 14)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(style.title)
-                        .fontWeight(isSelected ? .semibold : .regular)
+                        .font(.flatHeading)
+                        .foregroundStyle(Color.flatInk)
                     Text(style.summary)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .font(.flatMeta)
+                        .foregroundStyle(Color.flatInk2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
             }
-            .contentShape(.rect)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                isSelected ? Color.flatSelection : (isHovered ? Color.flatFill : .clear),
+                in: .rect(cornerRadius: 8)
+            )
+            .contentShape(.rect(cornerRadius: 8))
         }
         .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
         .accessibilityHint(style.summary)
@@ -180,19 +235,20 @@ private struct Setting<Control: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 7) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
+                    .font(.flatLabel)
+                    .foregroundStyle(Color.flatInk)
                 Text(detail)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .font(.flatMeta)
+                    .foregroundStyle(Color.flatInk2)
                     .fixedSize(horizontal: false, vertical: true)
             }
             control
-                .pickerStyle(.segmented)
-                .labelsHidden()
         }
-        .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 10)
         .help(help)
     }
 }
@@ -215,19 +271,20 @@ private struct ActionArea: View {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text(options.style == .natural ? "Cleaning…" : "Cleaning… this takes a few seconds")
-                        .foregroundStyle(.secondary)
+                        .font(.flatMeta)
+                        .foregroundStyle(Color.flatInk2)
                 }
-                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
             } else if model.isCleaned(take) {
                 cleanedState
             } else {
-                status("Not cleaned yet", systemImage: "circle.dashed", tint: .secondary)
+                status(Text("Not cleaned yet").fontWeight(.semibold).foregroundStyle(Color.flatInk), dot: .flatInk3.opacity(0.6))
                 cleanButton("Clean Take")
             }
             if modelMissing, !model.cleaning.contains(take.id) {
                 Text("Download the \(options.style.fileLabel) model above to clean with this style.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .font(.flatMeta)
+                    .foregroundStyle(Color.flatInk2)
             }
         }
     }
@@ -236,27 +293,33 @@ private struct ActionArea: View {
     private var cleanedState: some View {
         let style = model.cleanedStyles[take.fileName] ?? .natural
         if model.cleanedWithOtherSettings(take) {
-            status("Settings changed since it was cleaned as \(style.fileLabel)", systemImage: "arrow.triangle.2.circlepath", tint: .orange)
+            status(
+                Text("\(Text("Settings changed").fontWeight(.semibold).foregroundStyle(Color.flatInk)) since it was cleaned as \(style.fileLabel)"),
+                dot: .flatWarn
+            )
             cleanButton("Clean Again")
             Button("Undo Changes") { model.revertOptions(for: take) }
-                .buttonStyle(.link)
-                .font(.callout)
+                .buttonStyle(.flatQuiet)
+                .font(.system(size: 12, weight: .medium))
+                .frame(maxWidth: .infinity)
         } else {
-            status("Cleaned as \(style.fileLabel)", systemImage: "checkmark.circle.fill", tint: .green)
-            wordCheckStatus
-            HStack {
+            status(Text("\(Text("Cleaned as \(style.fileLabel)").fontWeight(.semibold).foregroundStyle(Color.flatInk))\(wordCheckText)"), dot: .flatGood)
+            wordCheckAction
+            HStack(spacing: 8) {
                 Button {
                     model.toggleCleanedPlayback(take)
                 } label: {
                     Label(isPlayingCleaned ? "Stop" : "Play Cleaned", systemImage: isPlayingCleaned ? "stop.fill" : "play.fill")
                         .frame(maxWidth: .infinity)
                 }
+                .buttonStyle(.flatProminent)
                 Button {
                     compare()
                 } label: {
-                    Label("Compare", systemImage: "square.split.2x1")
+                    Label("Compare", systemImage: "arrow.left.arrow.right")
                         .frame(maxWidth: .infinity)
                 }
+                .buttonStyle(.flat)
                 .help("Switch between before and after, at the same loudness")
             }
             .controlSize(.large)
@@ -264,48 +327,50 @@ private struct ActionArea: View {
         }
     }
 
+    /// " · Words match the recording", or nothing while unknown.
+    private var wordCheckText: Text {
+        if model.checkingWords.contains(take.id) { return Text(" · Checking the words…") }
+        if let check = model.wordCheck(for: take), check.differences.isEmpty { return Text(" · Words match the recording") }
+        return Text("")
+    }
+
     @ViewBuilder
-    private var wordCheckStatus: some View {
-        if model.checkingWords.contains(take.id) {
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.mini)
-                Text("Checking the words…").font(.callout).foregroundStyle(.secondary)
+    private var wordCheckAction: some View {
+        if !model.checkingWords.contains(take.id), let check = model.wordCheck(for: take), !check.differences.isEmpty {
+            Button(action: compare) {
+                Label(check.differences.count == 1
+                      ? "1 word may differ. Compare to listen."
+                      : "\(check.differences.count) words may differ. Compare to listen.",
+                      systemImage: "exclamationmark.bubble")
+                    .foregroundStyle(Color.flatWarn)
             }
-        } else if let check = model.wordCheck(for: take) {
-            if check.differences.isEmpty {
-                Label("Words match the recording", systemImage: "text.badge.checkmark")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            } else {
-                Button(action: compare) {
-                    Label(check.differences.count == 1
-                          ? "1 word may differ. Compare to listen."
-                          : "\(check.differences.count) words may differ. Compare to listen.",
-                          systemImage: "exclamationmark.bubble")
-                }
-                .buttonStyle(.link)
-                .font(.callout)
-                .foregroundStyle(.orange)
-            }
+            .buttonStyle(.plain)
+            .font(.flatMeta)
         }
     }
 
-    private func status(_ text: String, systemImage: String, tint: Color) -> some View {
-        Label {
-            Text(text).foregroundStyle(.primary)
-        } icon: {
-            Image(systemName: systemImage).foregroundStyle(tint)
+    private func status(_ text: Text, dot: Color) -> some View {
+        HStack(spacing: 7) {
+            StatusDot(color: dot)
+            text
+                .font(.flatMeta)
+                .foregroundStyle(Color.flatInk2)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .font(.callout)
+        .accessibilityElement(children: .combine)
     }
 
     private func cleanButton(_ title: String) -> some View {
         Button {
             Task { await model.clean(take) }
         } label: {
-            Text(title).frame(maxWidth: .infinity)
+            HStack(spacing: 6) {
+                Text(title)
+                Text("⌘↩").opacity(0.55)
+            }
+            .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.flatProminent)
         .controlSize(.large)
         .keyboardShortcut(.return, modifiers: .command)
         .disabled(model.isTakeInProgress || modelMissing)
@@ -322,49 +387,63 @@ private struct ModelRow: View {
     private var size: String { ByteCountFormatter.string(fromByteCount: model.spec.totalBytes, countStyle: .file) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             switch model.state {
             case .ready:
                 EmptyView()
             case .notInstalled:
-                HStack {
+                HStack(spacing: 10) {
                     Text("\(style.fileLabel) needs a one-time \(size) download.")
-                        .font(.callout)
+                        .font(.flatMeta)
+                        .foregroundStyle(Color.flatInk)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     Button("Download") { model.install() }
+                        .buttonStyle(.flat)
+                        .controlSize(.small)
                 }
                 licenseLink
             case .downloading(let fraction):
-                HStack {
+                HStack(spacing: 10) {
                     ProgressView(value: fraction)
                     Text(fraction.formatted(.percent.precision(.fractionLength(0))))
-                        .font(.callout.monospacedDigit())
-                        .frame(width: 40, alignment: .trailing)
+                        .font(.flatMeta.monospacedDigit())
+                        .foregroundStyle(Color.flatInk2)
+                        .frame(width: 36, alignment: .trailing)
                     Button("Cancel") { model.cancel() }
+                        .buttonStyle(.flat)
                         .controlSize(.small)
                 }
             case .installing:
-                HStack {
+                HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("Preparing the model for this Mac…").font(.callout)
+                    Text("Preparing the model for this Mac…")
+                        .font(.flatMeta)
+                        .foregroundStyle(Color.flatInk2)
                 }
             case .failed(let message):
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(message).font(.callout).foregroundStyle(.red)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(message)
+                        .font(.flatMeta)
+                        .foregroundStyle(Color.flatRecord)
                     Button("Try Again") { model.install() }
+                        .buttonStyle(.flat)
+                        .controlSize(.small)
                 }
             }
         }
-        .padding(.vertical, 2)
+        .padding(12)
+        .background(Color.flatFill, in: .rect(cornerRadius: 8))
     }
 
     /// The RE-USE weights' licence (OpenMDW-1.1), shipped with the app.
     @ViewBuilder var licenseLink: some View {
         if style == .clean, let url = CleanModel.licenseURL {
             Button("NVIDIA RE-USE licence (OpenMDW 1.1)") { openURL(url) }
-                .buttonStyle(.link)
-                .font(.callout)
+                .buttonStyle(.plain)
+                .font(.flatMeta)
+                .foregroundStyle(Color.flatInk2)
+                .underline()
         }
     }
 }

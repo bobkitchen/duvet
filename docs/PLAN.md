@@ -74,6 +74,8 @@ Tested with fixture signals: measured loudness and peak must land on target. Lou
 ### Cleaning panel (between M6 and M7)
 *Status: built. The cleaning settings left the popover for a panel beside the takes (a macOS inspector, hidden and shown from the toolbar). It always shows the selected take; the newest take is selected after recording. Each style and control says in plain words what it does, with the audio detail in its tooltip, and every option stays visible. Settings are per take: a cleaned take shows what made it, changes wait until Clean Again (or Undo Changes), and a take not yet cleaned starts from the last settings used. One button at the bottom of the panel does the next thing: Clean Take, Clean Again, or Play Cleaned and Compare. Product context for design work is in `PRODUCT.md`.*
 
+*Look: the window shares WhoNext's flat style (its build 127, "without the glass"): warm off-white or charcoal surfaces, hairlines, neutral filled buttons, segmented switches with a white thumb, grey selection, ink instead of blue, and red only for recording. Takes are listed like WhoNext's Meetings rows, with each take's waveform drawn to its real length; the Cleaning panel is laid out like WhoNext's detail column. Tokens and controls are in `App/Views/Flat.swift`; the approved mock-up is `docs/mockups/whonext-style.html`.*
+
 ### M7 — Release
 - Developer ID signing and notarisation, GitHub Releases, Sparkle updates, Homebrew cask.
 - Third-party licence notices in the app's About box.
