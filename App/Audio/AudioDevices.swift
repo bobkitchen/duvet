@@ -10,7 +10,15 @@ struct AudioInputDevice: Identifiable, Hashable, Sendable {
     let inputChannels: Int
 }
 
-/// Reads the list of input devices from the Core Audio HAL.
+/// An audio output device (speakers, headphones, an interface) as Core Audio reports it.
+struct AudioOutputDevice: Identifiable, Hashable, Sendable {
+    let id: AudioDeviceID
+    /// Persistent across reboots and replugging; what we save in settings.
+    let uid: String
+    let name: String
+}
+
+/// Reads the lists of input and output devices from the Core Audio HAL.
 ///
 /// AVAudioEngine on macOS follows the system default input unless its input
 /// unit is pointed at a specific device, so the app lists devices here and
@@ -18,7 +26,7 @@ struct AudioInputDevice: Identifiable, Hashable, Sendable {
 enum AudioDevices {
     static func inputDevices() -> [AudioInputDevice] {
         allDeviceIDs().compactMap { id in
-            let channels = inputChannelCount(of: id)
+            let channels = channelCount(of: id, scope: kAudioDevicePropertyScopeInput)
             guard channels > 0,
                   let uid = stringProperty(kAudioDevicePropertyDeviceUID, of: id),
                   let name = stringProperty(kAudioObjectPropertyName, of: id)
@@ -28,9 +36,29 @@ enum AudioDevices {
         .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
+    /// Devices that can play sound, sorted by name.
+    static func outputDevices() -> [AudioOutputDevice] {
+        allDeviceIDs().compactMap { id in
+            guard channelCount(of: id, scope: kAudioDevicePropertyScopeOutput) > 0,
+                  let uid = stringProperty(kAudioDevicePropertyDeviceUID, of: id),
+                  let name = stringProperty(kAudioObjectPropertyName, of: id)
+            else { return nil }
+            return AudioOutputDevice(id: id, uid: uid, name: name)
+        }
+        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
     static func defaultInputDeviceID() -> AudioDeviceID? {
+        defaultDeviceID(kAudioHardwarePropertyDefaultInputDevice)
+    }
+
+    static func defaultOutputDeviceID() -> AudioDeviceID? {
+        defaultDeviceID(kAudioHardwarePropertyDefaultOutputDevice)
+    }
+
+    private static func defaultDeviceID(_ selector: AudioObjectPropertySelector) -> AudioDeviceID? {
         var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mSelector: selector,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain
         )
@@ -43,9 +71,9 @@ enum AudioDevices {
     }
 
     /// Calls `handler` on the main queue whenever devices are added or removed,
-    /// or the default input changes. The listeners live as long as the app.
+    /// or the default input or output changes. The listeners live as long as the app.
     static func observeChanges(_ handler: @escaping @Sendable () -> Void) {
-        for selector in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice] {
+        for selector in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice] {
             var address = AudioObjectPropertyAddress(
                 mSelector: selector,
                 mScope: kAudioObjectPropertyScopeGlobal,
@@ -77,10 +105,10 @@ enum AudioDevices {
         return ids
     }
 
-    private static func inputChannelCount(of id: AudioDeviceID) -> Int {
+    private static func channelCount(of id: AudioDeviceID, scope: AudioObjectPropertyScope) -> Int {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyStreamConfiguration,
-            mScope: kAudioDevicePropertyScopeInput,
+            mScope: scope,
             mElement: kAudioObjectPropertyElementMain
         )
         var size: UInt32 = 0

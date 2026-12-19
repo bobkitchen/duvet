@@ -110,7 +110,11 @@ struct CompareView: View {
         }
         .padding(20)
         .frame(width: 480)
-        .task { await player.load(model.comparisonSource(for: take)) }
+        .task {
+            player.outputDeviceID = model.activeOutputDevice?.id
+            await player.load(model.comparisonSource(for: take))
+        }
+        .onChange(of: model.activeOutputDevice?.id) { _, id in player.outputDeviceID = id }
         .onDisappear { player.close() }
     }
 

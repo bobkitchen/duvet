@@ -8,6 +8,12 @@ final class TakePlayer: NSObject, AVAudioPlayerDelegate {
     private(set) var playingID: UUID?
     @ObservationIgnored private var player: AVAudioPlayer?
 
+    /// The output device's UID, or nil for the system default. A change
+    /// moves whatever is playing to the new device.
+    var outputDeviceUID: String? {
+        didSet { player?.currentDevice = outputDeviceUID }
+    }
+
     func toggle(id: UUID, url: URL) throws {
         if playingID == id {
             stop()
@@ -16,6 +22,7 @@ final class TakePlayer: NSObject, AVAudioPlayerDelegate {
         stop()
         let player = try AVAudioPlayer(contentsOf: url)
         player.delegate = self
+        player.currentDevice = outputDeviceUID
         player.prepareToPlay()
         player.play()
         self.player = player

@@ -76,6 +76,8 @@ Tested with fixture signals: measured loudness and peak must land on target. Lou
 
 *Look: the window shares WhoNext's flat style (its build 127, "without the glass"): warm off-white or charcoal surfaces, hairlines, neutral filled buttons, segmented switches with a white thumb, grey selection, ink instead of blue, and red only for recording. Takes are listed like WhoNext's Meetings rows, with each take's waveform drawn to its real length; the Cleaning panel is laid out like WhoNext's detail column. Tokens and controls are in `App/Views/Flat.swift`; the approved mock-up is `docs/mockups/whonext-style.html`.*
 
+*Output device: a second toolbar menu, beside the microphone, chooses where takes and the Compare window play (speakers, headphones, AirPods), so a pro mic can record while you listen elsewhere. The choice is saved; while it's disconnected, playback uses the system default and the menu shows the saved name greyed. There is no live monitoring while recording.*
+
 ### M7 — Release
 - Developer ID signing and notarisation, GitHub Releases, Sparkle updates, Homebrew cask.
 - Third-party licence notices in the app's About box.
