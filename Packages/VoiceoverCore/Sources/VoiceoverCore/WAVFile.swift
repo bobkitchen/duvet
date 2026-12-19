@@ -2,8 +2,9 @@ import Foundation
 
 /// Minimal WAV reading and writing, Foundation only. Reads 16-, 24- and
 /// 32-bit integer PCM and 32-bit float (plain or extensible format), and
-/// writes mono 32-bit float. Used by tests and the `voiceover-clean` tool;
-/// the app itself uses AVAudioFile.
+/// writes mono 16- or 24-bit PCM or 32-bit float, optionally as a Broadcast
+/// WAV. Used by tests, the `voiceover-clean` tool and the app's WAV export;
+/// the app otherwise uses AVAudioFile.
 public enum WAVFile {
     public enum WAVError: Error, Equatable {
         case notWAV
@@ -16,6 +17,8 @@ public enum WAVFile {
         public var samples: [Float]
         public var sampleRate: Double
         public var channelCount: Int
+        /// The `bext` chunk, if the file is a Broadcast WAV.
+        public var broadcast: BroadcastInfo? = nil
     }
 
     public static func read(_ url: URL) throws -> Audio {
@@ -28,6 +31,7 @@ public enum WAVFile {
 
         var tag: UInt16 = 0, channels = 0, rate = 0.0, bits: UInt16 = 0
         var dataRange: Range<Int>?
+        var broadcast: BroadcastInfo?
         var offset = 12
         while offset + 8 <= bytes.count {
             let id = ascii(bytes, offset)
@@ -43,6 +47,8 @@ public enum WAVFile {
                 if tag == 0xFFFE, size >= 26 { tag = le16(bytes, body + 24) }   // sub-format GUID
             case "data":
                 dataRange = body..<end
+            case "bext":
+                broadcast = BroadcastInfo.decode(Data(bytes[body..<end]))
             default:
                 break
             }
@@ -68,26 +74,69 @@ public enum WAVFile {
             default: throw WAVError.unsupportedFormat(tag: tag, bits: bits)
             }
         }
-        return Audio(samples: samples, sampleRate: rate, channelCount: channels)
+        return Audio(samples: samples, sampleRate: rate, channelCount: channels, broadcast: broadcast)
     }
 
     /// Mono 32-bit float WAV.
     public static func encode(_ samples: [Float], sampleRate: Double) -> Data {
-        let dataSize = samples.count * 4
-        var out = Data(capacity: 58 + dataSize)
-        out.append(contentsOf: Array("RIFF".utf8)); out.appendLE32(UInt32(50 + dataSize))
+        encode(samples, sampleRate: sampleRate, encoding: .float32)
+    }
+
+    /// Mono WAV in `encoding`, with a `bext` chunk if `broadcast` is given.
+    /// Integer samples are clipped to full scale; 16-bit gets triangular
+    /// dither (from a fixed seed, so the same input gives the same file).
+    public static func encode(_ samples: [Float], sampleRate: Double, encoding: PCMEncoding, broadcast: BroadcastInfo? = nil) -> Data {
+        let width = encoding.bytesPerSample
+        let dataSize = samples.count * width
+        let rate = UInt32(sampleRate)
+        var chunks = Data()
+
+        // fmt: 16 bytes for integer PCM; 18 (with an empty extension) and a
+        // fact chunk for float, as the format requires.
+        chunks.append(contentsOf: Array("fmt ".utf8)); chunks.appendLE32(encoding.isFloat ? 18 : 16)
+        chunks.appendLE16(encoding.isFloat ? 3 : 1)          // IEEE float or PCM
+        chunks.appendLE16(1)                                  // mono
+        chunks.appendLE32(rate)
+        chunks.appendLE32(rate * UInt32(width))               // bytes per second
+        chunks.appendLE16(UInt16(width))                      // block align
+        chunks.appendLE16(UInt16(encoding.bits))
+        if encoding.isFloat { chunks.appendLE16(0) }
+
+        if let broadcast {
+            var body = broadcast.encoded()
+            let size = body.count
+            if size & 1 == 1 { body.append(0) }
+            chunks.append(contentsOf: Array("bext".utf8)); chunks.appendLE32(UInt32(size))
+            chunks.append(body)
+        }
+        if encoding.isFloat {
+            chunks.append(contentsOf: Array("fact".utf8)); chunks.appendLE32(4); chunks.appendLE32(UInt32(samples.count))
+        }
+
+        var out = Data(capacity: 12 + chunks.count + 8 + dataSize)
+        out.append(contentsOf: Array("RIFF".utf8)); out.appendLE32(UInt32(4 + chunks.count + 8 + dataSize))
         out.append(contentsOf: Array("WAVE".utf8))
-        out.append(contentsOf: Array("fmt ".utf8)); out.appendLE32(18)
-        out.appendLE16(3)                                  // IEEE float
-        out.appendLE16(1)                                  // mono
-        out.appendLE32(UInt32(sampleRate))
-        out.appendLE32(UInt32(sampleRate) * 4)             // bytes per second
-        out.appendLE16(4)                                  // block align
-        out.appendLE16(32)                                 // bits
-        out.appendLE16(0)                                  // extension size
-        out.append(contentsOf: Array("fact".utf8)); out.appendLE32(4); out.appendLE32(UInt32(samples.count))
+        out.append(chunks)
         out.append(contentsOf: Array("data".utf8)); out.appendLE32(UInt32(dataSize))
-        for s in samples { out.appendLE32(s.bitPattern) }
+
+        switch encoding {
+        case .float32:
+            for s in samples { out.appendLE32(s.bitPattern) }
+        case .int24:
+            var bytes = [UInt8](repeating: 0, count: dataSize)
+            for (i, v) in PCMQuantizer.int24(samples).enumerated() {
+                let u = UInt32(bitPattern: v)
+                bytes[i * 3] = UInt8(u & 0xFF); bytes[i * 3 + 1] = UInt8(u >> 8 & 0xFF); bytes[i * 3 + 2] = UInt8(u >> 16 & 0xFF)
+            }
+            out.append(contentsOf: bytes)
+        case .int16:
+            var bytes = [UInt8](repeating: 0, count: dataSize)
+            for (i, v) in PCMQuantizer.int16(samples).enumerated() {
+                let u = UInt16(bitPattern: v)
+                bytes[i * 2] = UInt8(u & 0xFF); bytes[i * 2 + 1] = UInt8(u >> 8)
+            }
+            out.append(contentsOf: bytes)
+        }
         return out
     }
 
@@ -108,12 +157,5 @@ public enum WAVFile {
     private static func le32(_ b: [UInt8], _ i: Int) -> UInt32 {
         guard i + 4 <= b.count else { return 0 }
         return UInt32(b[i]) | UInt32(b[i + 1]) << 8 | UInt32(b[i + 2]) << 16 | UInt32(b[i + 3]) << 24
-    }
-}
-
-private extension Data {
-    mutating func appendLE16(_ v: UInt16) { append(contentsOf: [UInt8(v & 0xFF), UInt8(v >> 8)]) }
-    mutating func appendLE32(_ v: UInt32) {
-        append(contentsOf: [UInt8(v & 0xFF), UInt8(v >> 8 & 0xFF), UInt8(v >> 16 & 0xFF), UInt8(v >> 24)])
     }
 }

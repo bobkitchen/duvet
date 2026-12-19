@@ -22,9 +22,17 @@ struct ContentView: View {
                 .background(Color.flatWindow)
                 .inspectorColumnWidth(min: 300, ideal: 340, max: 420)
         }
+        .sheet(item: Binding(get: { model.exporting }, set: { model.exporting = $0 })) { take in
+            ExportSheet(take: take)
+        }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 MicrophoneMenu()
+            }
+            .sharedBackgroundVisibility(.hidden)
+
+            ToolbarItem(placement: .primaryAction) {
+                OutputMenu()
             }
             .sharedBackgroundVisibility(.hidden)
 
@@ -137,7 +145,7 @@ private struct MicrophoneMenu: View {
 
     var body: some View {
         @Bindable var model = model
-        Menu {
+        DeviceMenu(systemImage: "mic", title: current, accessibilityName: "Microphone") {
             Picker("Microphone", selection: $model.selectedDeviceUID) {
                 Text("System Default").tag(String?.none)
                 if !model.devices.isEmpty { Divider() }
@@ -147,13 +155,67 @@ private struct MicrophoneMenu: View {
             }
             .pickerStyle(.inline)
             .labelsHidden()
+        }
+        .disabled(model.isTakeInProgress)
+        .help("The microphone to record from")
+    }
+}
+
+/// Where takes play: speakers, headphones or AirPods, as a field-style menu.
+private struct OutputMenu: View {
+    @Environment(RecorderModel.self) private var model
+
+    /// The saved choice is set but not connected right now.
+    private var isMissing: Bool { model.selectedOutputUID != nil && model.activeOutputDevice == nil }
+
+    private var current: String {
+        if let device = model.activeOutputDevice { return device.name }
+        if isMissing, let name = model.selectedOutputName { return name }
+        return "System Default"
+    }
+
+    var body: some View {
+        @Bindable var model = model
+        DeviceMenu(systemImage: "headphones", title: current, accessibilityName: "Playback", dimmed: isMissing) {
+            Picker("Play Through", selection: $model.selectedOutputUID) {
+                Text("System Default").tag(String?.none)
+                Divider()
+                ForEach(model.outputDevices) { device in
+                    Text(device.name).tag(Optional(device.uid))
+                }
+                if isMissing, let uid = model.selectedOutputUID {
+                    Text("\(model.selectedOutputName ?? "Saved device") (not connected)").tag(Optional(uid))
+                }
+            }
+            .pickerStyle(.inline)
+        }
+        .help(isMissing
+              ? "Playback goes to the system default until \(current) is connected again"
+              : "Where takes play: speakers, headphones or AirPods. Recording still uses the microphone on the left.")
+    }
+}
+
+/// A device choice drawn as a WhoNext-style field: icon, name, chevron.
+private struct DeviceMenu<Content: View>: View {
+    let systemImage: String
+    let title: String
+    let accessibilityName: String
+    var dimmed = false
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        Menu {
+            content
         } label: {
             HStack(spacing: 7) {
-                Image(systemName: "mic")
+                Image(systemName: systemImage)
                     .foregroundStyle(Color.flatInk2)
-                Text(current)
-                    .foregroundStyle(Color.flatInk)
+                Text(title)
+                    .foregroundStyle(dimmed ? Color.flatInk2 : Color.flatInk)
                     .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: 170, alignment: .leading)
+                    .fixedSize(horizontal: true, vertical: false)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(Color.flatInk2)
@@ -169,9 +231,7 @@ private struct MicrophoneMenu: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .disabled(model.isTakeInProgress)
-        .help("The microphone to record from")
-        .accessibilityLabel("Microphone: \(current)")
+        .accessibilityLabel("\(accessibilityName): \(title)")
     }
 }
 

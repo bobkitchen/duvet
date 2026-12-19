@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import VoiceoverCore
 
@@ -132,6 +133,9 @@ private struct TakeRow: View {
         .contentShape(.rect(cornerRadius: 8))
         .onHover { isHovered = $0 }
         .contextMenu { actions }
+        // Drag into Mail, Finder or an editor: the cleaned M4A (or the
+        // recording if not cleaned), or the cleaned WAV with Option held.
+        .draggable(model.dragURL(for: take, wav: NSEvent.modifierFlags.contains(.option)))
         .task(id: url) { await waveforms.load(url) }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
@@ -265,6 +269,11 @@ private struct TakeRow: View {
             Button("Clean", systemImage: "wand.and.sparkles") { Task { await model.clean(take) } }
                 .disabled(isCleaning)
         }
+        Divider()
+        ShareLink(item: model.shareURL(for: take)) {
+            Label(model.isCleaned(take) ? "Share Cleaned…" : "Share Recording…", systemImage: "square.and.arrow.up")
+        }
+        Button("Export…", systemImage: "square.and.arrow.down") { model.exporting = take }
         Divider()
         Button("Move to Trash", systemImage: "trash", role: .destructive) { model.moveToTrash(take) }
     }

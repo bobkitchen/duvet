@@ -61,6 +61,29 @@ final class RecorderModel {
         }
     }
 
+    /// Speakers and headphones the takes can play through.
+    private(set) var outputDevices: [AudioOutputDevice] = []
+
+    /// The chosen output's UID, or nil for the system default. Kept while the
+    /// device is away (AirPods in their case), so playback returns to it when
+    /// it comes back; until then it plays through the system default.
+    var selectedOutputUID: String? = nil {
+        didSet {
+            guard selectedOutputUID != oldValue else { return }
+            UserDefaults.standard.set(selectedOutputUID, forKey: Self.outputDefaultsKey)
+            applyOutputDevice()
+        }
+    }
+
+    /// The chosen output's name, remembered so the menu can show it while
+    /// it's disconnected.
+    private(set) var selectedOutputName: String? = UserDefaults.standard.string(forKey: RecorderModel.outputNameDefaultsKey)
+
+    /// The chosen output if it's connected now; nil means the system default.
+    var activeOutputDevice: AudioOutputDevice? {
+        selectedOutputUID.flatMap { uid in outputDevices.first { $0.uid == uid } }
+    }
+
     let player = TakePlayer()
     /// The Studio style's downloadable model.
     let studioModel = DownloadedModel(StudioModel.spec)
@@ -72,6 +95,8 @@ final class RecorderModel {
     // MARK: Private
 
     private static let deviceDefaultsKey = "selectedInputDeviceUID"
+    private static let outputDefaultsKey = "selectedOutputDeviceUID"
+    private static let outputNameDefaultsKey = "selectedOutputDeviceName"
     private static let voiceIsolationHintKey = "voiceIsolationHintDismissed"
     private let recorder = AudioRecorder()
     /// Set during `--self-test` so it records from the system default input
@@ -86,6 +111,7 @@ final class RecorderModel {
         let music = FileManager.default.urls(for: .musicDirectory, in: .userDomainMask)[0]
         store = TakeStore(folder: music.appendingPathComponent("Voiceover", isDirectory: true))
         selectedDeviceUID = UserDefaults.standard.string(forKey: Self.deviceDefaultsKey)
+        selectedOutputUID = UserDefaults.standard.string(forKey: Self.outputDefaultsKey)
 
         recorder.onConfigurationChange = { [weak self] in
             self?.inputChangedUnderneath()
@@ -107,6 +133,22 @@ final class RecorderModel {
 
     func refreshDevices() {
         devices = AudioDevices.inputDevices()
+        outputDevices = AudioDevices.outputDevices()
+        applyOutputDevice()
+    }
+
+    /// Sends take playback to the chosen output, or the system default while
+    /// it's missing.
+    private func applyOutputDevice() {
+        let device = activeOutputDevice
+        player.outputDeviceUID = device?.uid
+        if let device, device.name != selectedOutputName {
+            selectedOutputName = device.name
+            UserDefaults.standard.set(device.name, forKey: Self.outputNameDefaultsKey)
+        } else if selectedOutputUID == nil, selectedOutputName != nil {
+            selectedOutputName = nil
+            UserDefaults.standard.removeObject(forKey: Self.outputNameDefaultsKey)
+        }
     }
 
     func refreshMicMode() {
@@ -397,6 +439,69 @@ final class RecorderModel {
     var cleanedFolder: URL { store.folder.appendingPathComponent("Cleaned", isDirectory: true) }
 
     func isCleaned(_ take: Take) -> Bool { cleanedInfo[take.fileName] != nil }
+
+    // MARK: Sharing and export
+
+    /// The take the Export sheet is open for.
+    var exporting: Take?
+
+    /// The Export sheet's last choices, remembered on this Mac.
+    var exportSettings: ExportSettings = RecorderModel.load(ExportSettings.self, key: RecorderModel.exportSettingsKey) ?? ExportSettings() {
+        didSet { Self.save(exportSettings, key: Self.exportSettingsKey) }
+    }
+
+    private static let exportSettingsKey = "exportSettings"
+
+    /// The file to send: the cleaned M4A, or the take itself if it isn't
+    /// cleaned.
+    func shareURL(for take: Take) -> URL {
+        let m4a = cleanedURL(for: take, fileExtension: "m4a")
+        if isCleaned(take), FileManager.default.fileExists(atPath: m4a.path) { return m4a.resolvingSymlinksInPath() }
+        return store.url(for: take).resolvingSymlinksInPath()
+    }
+
+    /// The file dragged out of the list: as `shareURL`, or the cleaned WAV
+    /// when `wav` is set (Option held).
+    func dragURL(for take: Take, wav: Bool) -> URL {
+        if wav, isCleaned(take) { return cleanedURL(for: take).resolvingSymlinksInPath() }
+        return shareURL(for: take)
+    }
+
+    /// The settings an export uses for an unmastered clean, and whose style
+    /// names the files: what made the cleaned copy, or for a take not yet
+    /// cleaned, what the panel shows.
+    func exportOptions(for take: Take) -> CleanOptions {
+        isCleaned(take) ? appliedOptions(for: take) : options(for: take)
+    }
+
+    func exportJob(for take: Take, to folder: URL) -> Exporter.Job {
+        let options = exportOptions(for: take)
+        let cleaned: (wav: URL, info: CleanedInfo?)? = isCleaned(take)
+            ? (cleanedURL(for: take).resolvingSymlinksInPath(), cleanedInfo[take.fileName] ?? nil)
+            : nil
+        return Exporter.Job(
+            takeName: take.name,
+            createdAt: take.createdAt,
+            original: store.url(for: take).resolvingSymlinksInPath(),
+            roomToneFrames: take.roomTone.map { Int($0.endFrame) } ?? 0,
+            cleaned: cleaned,
+            style: cleanedStyles[take.fileName] ?? options.style,
+            options: options,
+            settings: exportSettings,
+            folder: folder
+        )
+    }
+
+    /// Writes the take's export files into `folder` and returns them.
+    func export(_ take: Take, to folder: URL) async throws -> [URL] {
+        let job = exportJob(for: take, to: folder)
+        if job.settings.resolvedParts.contains(.unmastered), let needed = model(for: job.options.style), !needed.isReady {
+            throw CleanRenderer.RenderError.modelMissing(job.options.style)
+        }
+        return try await Task.detached(priority: .userInitiated) {
+            try Exporter.run(job)
+        }.value
+    }
 
     /// The style of each take's cleaned copy. A take has at most one.
     private(set) var cleanedStyles: [String: CleanOptions.Style] = [:]

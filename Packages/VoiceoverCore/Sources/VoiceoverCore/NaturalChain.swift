@@ -36,6 +36,12 @@ public enum NaturalChain {
         /// How much of the restored (Sidon) voice to use, 0–1. 0 turns
         /// restoration off; it also needs a restorer.
         public var restoreMix: Double = 0
+        /// Compression, de-essing and the loudness step. Off gives an
+        /// "unmastered" clean for an editor: noise, boom and plosives are
+        /// still removed, but dynamics and level are left to them. The take
+        /// stays near the working level (−23 LUFS), lowered only if its
+        /// peaks would pass the true-peak ceiling.
+        public var mastering = true
 
         public init() {}
 
@@ -57,6 +63,7 @@ public enum NaturalChain {
             noiseReductionDB = try c.decodeIfPresent(Double.self, forKey: .noiseReductionDB) ?? d.noiseReductionDB
             maxLimitingDB = try c.decodeIfPresent(Double.self, forKey: .maxLimitingDB) ?? d.maxLimitingDB
             restoreMix = try c.decodeIfPresent(Double.self, forKey: .restoreMix) ?? d.restoreMix
+            mastering = try c.decodeIfPresent(Bool.self, forKey: .mastering) ?? d.mastering
         }
     }
 
@@ -200,13 +207,13 @@ public enum NaturalChain {
             stage.process(&x, sampleRate: sampleRate)
         }
 
-        if settings.compressionRatio > 1 {
+        if settings.mastering, settings.compressionRatio > 1 {
             let level = Loudness.levelDB(x, blockStarts: speech.activeBlockStarts, blockLength: speech.blockLength)
             Compressor(thresholdDB: level + 2, ratio: settings.compressionRatio)
                 .process(&x, sampleRate: sampleRate)
         }
 
-        if settings.deEssMaxDB > 0 {
+        if settings.mastering, settings.deEssMaxDB > 0 {
             let sibilance = Biquad.bandPass(frequency: 6_800, q: 0.9, sampleRate: sampleRate)
             var stage = DynamicBand(
                 band: sibilance, thresholdDB: relativeThreshold(sibilance, offsetDB: 5),
@@ -232,7 +239,14 @@ public enum NaturalChain {
         var limitedDB = 0.0
         var stepDB = 0.0
         let unlimitedLUFS = Loudness.integratedLUFS(unlimited, sampleRate: sampleRate)
-        if unlimitedLUFS.isFinite {
+        if !settings.mastering {
+            // No loudness target: only keep the peaks under the ceiling.
+            let peak = Loudness.truePeakDB(x)
+            if peak.isFinite, peak > settings.truePeakCeilingDB {
+                stepDB = settings.truePeakCeilingDB - peak
+                scale(&x, byDB: stepDB)
+            }
+        } else if unlimitedLUFS.isFinite {
             stepDB = settings.targetLUFS - unlimitedLUFS
             if stepDB > available { stepDB = available; reachedTarget = false }
             for round in 0..<8 {

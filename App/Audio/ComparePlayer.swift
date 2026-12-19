@@ -110,6 +110,7 @@ final class ComparePlayer {
         duration = Double(max(loaded.before.count, loaded.after.count)) / sampleRate
 
         let engine = AVAudioEngine()
+        if let outputDeviceID { Self.route(engine, to: outputDeviceID) }
         engine.attach(beforeNode)
         engine.attach(afterNode)
         engine.connect(beforeNode, to: engine.mainMixerNode, format: format)
@@ -117,6 +118,34 @@ final class ComparePlayer {
         engine.prepare()
         self.engine = engine
         applyVolumes()
+    }
+
+    /// The output device's ID, or nil for the system default. Set before
+    /// `load`; a change while open moves playback to the new device.
+    var outputDeviceID: AudioDeviceID? {
+        didSet {
+            guard outputDeviceID != oldValue, let engine else { return }
+            let wasPlaying = isPlaying
+            if wasPlaying { pause() }
+            engine.stop()
+            Self.route(engine, to: outputDeviceID)
+            engine.prepare()
+            if wasPlaying { play() }
+        }
+    }
+
+    /// Points the engine's output unit at a device; nil leaves the system default.
+    private static func route(_ engine: AVAudioEngine, to deviceID: AudioDeviceID?) {
+        guard var id = deviceID ?? AudioDevices.defaultOutputDeviceID(),
+              let unit = engine.outputNode.audioUnit else { return }
+        AudioUnitSetProperty(
+            unit,
+            kAudioOutputUnitProperty_CurrentDevice,
+            kAudioUnitScope_Global,
+            0,
+            &id,
+            UInt32(MemoryLayout<AudioDeviceID>.size)
+        )
     }
 
     private static func buffer(_ samples: [Float], format: AVAudioFormat) throws -> AVAudioPCMBuffer {

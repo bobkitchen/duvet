@@ -43,7 +43,46 @@ enum CleanRenderer {
         baseName: String,
         options: CleanOptions
     ) throws -> Output {
-        let settings = options.chainSettings
+        let (cleaned, report) = try process(source: source, roomToneFrames: roomToneFrames, options: options)
+
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let wav = folder.appendingPathComponent(baseName + ".wav")
+        let m4a = folder.appendingPathComponent(baseName + ".m4a")
+        try write(cleaned, to: wav, settings: [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: sampleRate,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+        ])
+        try write(cleaned, to: m4a, settings: aacSettings)
+        // Which settings made these files, for "Clean Again" and comparing.
+        let info = CleanedInfo(options: options, report: report)
+        try info.encoded().write(to: folder.appendingPathComponent(baseName + ".json"), options: .atomic)
+        return Output(wav: wav, m4a: m4a, report: report)
+    }
+
+    /// AAC at 256 kbps: plays everywhere, and is transparent for a voice.
+    static let aacSettings: [String: any Sendable] = [
+        AVFormatIDKey: kAudioFormatMPEG4AAC,
+        AVSampleRateKey: sampleRate,
+        AVNumberOfChannelsKey: 1,
+        AVEncoderBitRateKey: 256_000,
+    ]
+
+    /// Cleans the take at `source` in memory, leaving out the first
+    /// `roomToneFrames` frames. With `mastering` off, compression,
+    /// de-essing and the loudness step are skipped (the "unmastered" export).
+    static func process(
+        source: URL,
+        roomToneFrames: Int,
+        options: CleanOptions,
+        mastering: Bool = true
+    ) throws -> (samples: [Float], report: NaturalChain.Report) {
+        var settings = options.chainSettings
+        settings.mastering = mastering
         let samples = try readMono(source)
         guard samples.count > roomToneFrames else { throw RenderError.empty }
         var restorer: NaturalChain.Restorer?
@@ -59,33 +98,10 @@ enum CleanRenderer {
         } else {
             denoiser = NoiseRemover.makeDenoiser()
         }
-        let (cleaned, report) = try NaturalChain.render(
+        return try NaturalChain.render(
             samples, sampleRate: sampleRate, startFrame: roomToneFrames, settings: settings,
             denoiser: denoiser, restorer: restorer
         )
-
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let wav = folder.appendingPathComponent(baseName + ".wav")
-        let m4a = folder.appendingPathComponent(baseName + ".m4a")
-        try write(cleaned, to: wav, settings: [
-            AVFormatIDKey: kAudioFormatLinearPCM,
-            AVSampleRateKey: sampleRate,
-            AVNumberOfChannelsKey: 1,
-            AVLinearPCMBitDepthKey: 32,
-            AVLinearPCMIsFloatKey: true,
-            AVLinearPCMIsBigEndianKey: false,
-            AVLinearPCMIsNonInterleaved: false,
-        ])
-        try write(cleaned, to: m4a, settings: [
-            AVFormatIDKey: kAudioFormatMPEG4AAC,
-            AVSampleRateKey: sampleRate,
-            AVNumberOfChannelsKey: 1,
-            AVEncoderBitRateKey: 160_000,
-        ])
-        // Which settings made these files, for "Clean Again" and comparing.
-        let info = CleanedInfo(options: options, report: report)
-        try info.encoded().write(to: folder.appendingPathComponent(baseName + ".json"), options: .atomic)
-        return Output(wav: wav, m4a: m4a, report: report)
     }
 
     /// Channel 1 of the file at 48 kHz, resampling if it's at another rate
@@ -149,7 +165,7 @@ enum CleanRenderer {
 
     /// Writes through a temporary file in the same folder, then swaps it in,
     /// so a failed render never leaves half a file behind.
-    private static func write(_ samples: [Float], to url: URL, settings: [String: Any]) throws {
+    static func write(_ samples: [Float], to url: URL, settings: [String: any Sendable]) throws {
         let temp = url.deletingLastPathComponent()
             .appendingPathComponent(".\(UUID().uuidString).\(url.pathExtension)")
         defer { try? FileManager.default.removeItem(at: temp) }

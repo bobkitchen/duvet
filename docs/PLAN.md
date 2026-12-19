@@ -76,6 +76,8 @@ Tested with fixture signals: measured loudness and peak must land on target. Lou
 
 *Look: the window shares WhoNext's flat style (its build 127, "without the glass"): warm off-white or charcoal surfaces, hairlines, neutral filled buttons, segmented switches with a white thumb, grey selection, ink instead of blue, and red only for recording. Takes are listed like WhoNext's Meetings rows, with each take's waveform drawn to its real length; the Cleaning panel is laid out like WhoNext's detail column. Tokens and controls are in `App/Views/Flat.swift`; the approved mock-up is `docs/mockups/whonext-style.html`.*
 
+*Output device: a second toolbar menu, beside the microphone, chooses where takes and the Compare window play (speakers, headphones, AirPods), so a pro mic can record while you listen elsewhere. The choice is saved; while it's disconnected, playback uses the system default and the menu shows the saved name greyed. There is no live monitoring while recording.*
+
 ### Next: from a recorder to a finished tool (M7–M11)
 Agreed December 2026, after comparing Voiceover with Hush, Hush Pro, Adobe Podcast, Voice Memos, Descript and Auphonic. The aim: send a message or a file an editor can use straight from the app, bring in recordings made elsewhere, and match Hush Pro's cleaning while keeping Voiceover's own strengths (recording with room tone, matched-loudness Compare, the word check). Each milestone is its own PR. M7 and M8 can be built in either order. M9 comes before M10, because M10 removes sounds using M9's split. The Release milestone (now M12) comes last.
 
@@ -86,6 +88,7 @@ Ground rules that hold for all of them:
 - New settings get defaults, so sidecars and the takes index written by earlier versions still load.
 
 ### M7 — Share and export
+*Status: built. Share button and drag-out on every take; Export… (⌘E) with To Send, For an Editor and Custom. FLAC is 24-bit only (macOS's encoder); AIFF is written as plain AIFF in `VoiceoverCore`, since macOS's own writer makes AIFF-C. Cleaned M4As are now 256 kbps. `--export-test` exports the newest take in every format.*
 *Done when a cleaned take can be sent from the app in one click, and an editor can be given a WAV with metadata, the raw take, an unmastered clean, or (after M9) stems.*
 - **Share:** a Share button on each take and in the panel (Mail, Messages, AirDrop, Notes), using `ShareLink`. It sends the M4A by default.
 - **Drag out:** drag a take from the list into Mail, Finder or an editing program. The cleaned copy goes if there is one, otherwise the raw take. Holding Option drags the WAV instead of the M4A.

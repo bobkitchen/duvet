@@ -139,8 +139,8 @@ private struct TakeCleaningPanel: View {
             Hairline()
             Setting(
                 "Loudness",
-                detail: "Loud suits phones in noisy places",
-                help: "Standard is −16 LUFS, Loud −14 LUFS. Peaks stay below −1 dBTP either way."
+                detail: "Loud suits phones in noisy places; Broadcast suits an editor mixing with music",
+                help: "Broadcast is −23 LUFS (EBU R128), Standard −16 LUFS, Loud −14 LUFS. Peaks stay below −1 dBTP in every case."
             ) {
                 FlatSegmentedPicker(label: "Loudness", selection: options.loudness, options: CleanOptions.Loudness.allCases) { $0.title }
             }
@@ -324,6 +324,22 @@ private struct ActionArea: View {
             }
             .controlSize(.large)
             .disabled(model.isTakeInProgress)
+            HStack(spacing: 8) {
+                ShareLink(item: model.shareURL(for: take)) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                        .frame(maxWidth: .infinity)
+                }
+                .help("Send the cleaned M4A by Mail, Messages or AirDrop")
+                Button {
+                    model.exporting = take
+                } label: {
+                    Label("Export…", systemImage: "square.and.arrow.down")
+                        .frame(maxWidth: .infinity)
+                }
+                .help("Save as M4A, a WAV for an editor, or another format")
+            }
+            .buttonStyle(.flat)
+            .controlSize(.large)
         }
     }
 
@@ -499,6 +515,7 @@ extension CleanOptions.Amount {
 extension CleanOptions.Loudness {
     var title: String {
         switch self {
+        case .broadcast: "Broadcast"
         case .standard: "Standard"
         case .loud: "Loud"
         }
