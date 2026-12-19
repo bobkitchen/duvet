@@ -69,6 +69,8 @@ Tested with fixture signals: measured loudness and peak must land on target. Lou
 - Listening test against Natural. Becomes the default if it wins.
 - Ship the OpenMDW-1.1 licence text with the weights.
 
+*Status: built, listening test pending. No Metal toolchain or MLX conversion was needed: `App/Audio/ReuseEngine.swift` runs the original 48 kHz weights (`nvidia/NVIDIA-NemotronLabs-RE-USE`, one pinned commit, 38.6 MB, downloaded the first time Clean is chosen and checked against SHA-256) on the GPU. The encoder and decoders are MPSGraph in 32-bit float; the 30 bidirectional Mamba blocks use half-precision matrix multiplies with three small Metal kernels (causal conv, selective scan with a 32-bit state, layer norm), scaled down by 64 so the half-precision values can't overflow. `VoiceoverCore/ReUse.swift` reproduces NVIDIA's STFT (1920/240), its silence gate and its 5-second windows with 50 % Hann overlap. Against the PyTorch reference the output differs by about −60 dB (−72 dB away from the first frame, whose phase is undefined after reflect padding). Clean is Natural with RE-USE in place of DeepFilterNet; Reduce noise sets how much of the original is kept underneath (Low 12 dB, Medium 24 dB, High none). It runs at about 0.6× real time on an M5, so a 10-second take takes about 6 seconds. Measured on the two test takes: the same loudness and noise floor as Natural, and the same words, but RE-USE keeps more of the 12–24 kHz air that DeepFilterNet removes. Natural stays the default until the listening test. The licence is bundled as `RE-USE-LICENSE.txt` and linked from Cleaning Settings.*
+
 ### M7 — Release
 - Developer ID signing and notarisation, GitHub Releases, Sparkle updates, Homebrew cask.
 - Third-party licence notices in the app's About box.

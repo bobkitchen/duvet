@@ -19,7 +19,7 @@ Status: early. The recorder (M1) works, and the first cleaning style, Natural, i
 | Apple AVFoundation / Core ML | Recording, export, running the noise-removal model | System |
 | [DeepFilterNet 3](https://github.com/Rikorose/DeepFilterNet), [Core ML conversion](https://huggingface.co/aufklarer/DeepFilterNet3-CoreML) | Noise removal (48 kHz), bundled in `Models/` | MIT / Apache-2.0 (weights); Apache-2.0 (conversion) |
 | [Sidon](https://github.com/sarulab-speech/Sidon) | Optional "Studio" restoration | MIT (code and weights) |
-| [NVIDIA NemotronLabs RE-USE](https://huggingface.co/nvidia/NVIDIA-NemotronLabs-RE-USE) | Planned "Clean" style | OpenMDW-1.1 weights |
+| [NVIDIA NemotronLabs RE-USE](https://huggingface.co/nvidia/NVIDIA-NemotronLabs-RE-USE) | Optional "Clean" style, downloaded on first use | OpenMDW-1.1 weights (licence bundled) |
 | [AudioKit](https://github.com/AudioKit/AudioKit), [Airwindows](https://github.com/airwindows/airwindows) | Effects building blocks | MIT |
 
 The app is MIT-licensed. It ships no GPL code and no model weights that bar commercial use, so anyone can reuse it.

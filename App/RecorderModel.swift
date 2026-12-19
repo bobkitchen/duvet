@@ -63,7 +63,8 @@ final class RecorderModel {
 
     let player = TakePlayer()
     /// The Studio style's downloadable model.
-    let studioModel = StudioModel()
+    let studioModel = DownloadedModel(StudioModel.spec)
+    let cleanModel = DownloadedModel(CleanModel.spec)
     let store: TakeStore
 
     var isTakeInProgress: Bool { phase != .idle }
@@ -382,8 +383,8 @@ final class RecorderModel {
         let folder = cleanedFolder
         let options = cleanOptions
         let baseName = Self.cleanedBaseName(forFileName: take.fileName, style: options.style)
-        if options.style == .studio && !studioModel.isReady {
-            errorMessage = "The Studio style needs its model. Download it in Cleaning Settings, or choose Natural."
+        if let needed = model(for: options.style), !needed.isReady {
+            errorMessage = CleanRenderer.RenderError.modelMissingMessage(options.style)
             return
         }
         let previous = cleanedFiles(forFileName: take.fileName).filter { $0.style != options.style }
@@ -406,6 +407,15 @@ final class RecorderModel {
         reloadTakes()
         // A re-created voice can get a word wrong, so Studio always checks.
         if options.style == .studio { await checkWords(take) }
+    }
+
+    /// The downloaded model a style needs, if any.
+    func model(for style: CleanOptions.Style) -> DownloadedModel? {
+        switch style {
+        case .natural: nil
+        case .clean: cleanModel
+        case .studio: studioModel
+        }
     }
 
     /// The word check of a take's cleaned copy, if it has run.

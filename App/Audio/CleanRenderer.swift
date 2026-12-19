@@ -16,14 +16,18 @@ enum CleanRenderer {
     enum RenderError: LocalizedError {
         case unreadable
         case empty
-        case studioModelMissing
+        case modelMissing(CleanOptions.Style)
 
         var errorDescription: String? {
             switch self {
             case .unreadable: "The take couldn't be read."
             case .empty: "The take has nothing after the room tone to clean."
-            case .studioModelMissing: "The Studio style needs its model. Download it in Cleaning Settings, or choose Natural."
+            case .modelMissing(let style): Self.modelMissingMessage(style)
             }
+        }
+
+        static func modelMissingMessage(_ style: CleanOptions.Style) -> String {
+            "The \(style.fileLabel) style needs its model. Download it in Cleaning Settings, or choose Natural."
         }
     }
 
@@ -44,13 +48,20 @@ enum CleanRenderer {
         guard samples.count > roomToneFrames else { throw RenderError.empty }
         var restorer: NaturalChain.Restorer?
         if settings.restoreMix > 0 {
-            guard StudioModel.isInstalled else { throw RenderError.studioModelMissing }
+            guard StudioModel.isInstalled else { throw RenderError.modelMissing(.studio) }
             let model = try Restorer.makeModel(predictorURL: StudioModel.predictorURL, vocoderURL: StudioModel.vocoderURL)
             restorer = { try Sidon.restore($0, model: model) }
         }
+        let denoiser: NaturalChain.Denoiser?
+        if options.style == .clean {
+            guard CleanModel.isInstalled else { throw RenderError.modelMissing(.clean) }
+            denoiser = try reuseDenoiser()
+        } else {
+            denoiser = NoiseRemover.makeDenoiser()
+        }
         let (cleaned, report) = try NaturalChain.render(
             samples, sampleRate: sampleRate, startFrame: roomToneFrames, settings: settings,
-            denoiser: NoiseRemover.makeDenoiser(), restorer: restorer
+            denoiser: denoiser, restorer: restorer
         )
 
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -79,6 +90,19 @@ enum CleanRenderer {
 
     /// Channel 1 of the file at 48 kHz, resampling if it's at another rate
     /// (a file dropped into the takes folder by hand, say).
+    /// RE-USE on the GPU, in NVIDIA's overlapping 5 s windows, with the
+    /// attenuation limit keeping some of the original underneath.
+    static func reuseDenoiser() throws -> NaturalChain.Denoiser {
+        let engine = try ReuseEngine(weightsURL: CleanModel.weightsURL)
+        let model: ReUse.Model = { magnitude, phase, frames, bins in
+            try engine.run(magnitude: magnitude, phase: phase, frames: frames, bins: bins)
+        }
+        return { samples, attenuationLimitDB in
+            let enhanced = try ReUse.enhance(samples, sampleRate: sampleRate, model: model)
+            return ReUse.limit(enhanced, original: samples, attenuationLimitDB: attenuationLimitDB)
+        }
+    }
+
     static func readMono(_ url: URL) throws -> [Float] {
         let file = try AVAudioFile(forReading: url)
         let format = file.processingFormat

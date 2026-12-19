@@ -14,10 +14,10 @@ struct CleaningSettingsView: View {
                     Text(style.title).tag(style)
                 }
             }
-            .help("Natural cleans with filters and noise removal; your voice isn't re-created. Studio also re-creates your voice as if recorded in a studio.")
+            .help("Natural cleans with filters and noise removal; your voice isn't re-created. Clean removes noise with a newer AI model, still without re-creating your voice. Studio also re-creates your voice as if recorded in a studio.")
 
-            if model.cleanOptions.style == .studio {
-                StudioModelRow(studio: model.studioModel)
+            if let downloaded = model.model(for: model.cleanOptions.style) {
+                ModelRow(style: model.cleanOptions.style, model: downloaded)
             }
 
             Picker("Strength", selection: $model.cleanOptions.strength) {
@@ -35,7 +35,9 @@ struct CleaningSettingsView: View {
             Picker("Reduce noise", selection: $model.cleanOptions.reduceNoise) {
                 ForEach(CleanOptions.Amount.allCases, id: \.self) { Text($0.title).tag($0) }
             }
-            .help("Removes hum, hiss, traffic and other background sound. High removes the most but can sound processed.")
+            .help(model.cleanOptions.style == .clean
+                  ? "How far background sound is pulled down. Clean's model also tidies up echo; Off leaves the recording as it is."
+                  : "Removes hum, hiss, traffic and other background sound. High removes the most but can sound processed.")
 
             Toggle("Tame “s” sounds", isOn: $model.cleanOptions.tameEsses)
                 .help("Softens sharp “s” and “sh” sounds.")
@@ -69,32 +71,49 @@ extension CleanOptions.Style {
     var title: String {
         switch self {
         case .natural: "Natural"
+        case .clean: "Clean"
         case .studio: "Studio"
         }
     }
 }
 
-/// Explains the Studio style and installs its model.
-private struct StudioModelRow: View {
-    let studio: StudioModel
+/// Explains a style that needs a downloaded model, and installs it.
+private struct ModelRow: View {
+    let style: CleanOptions.Style
+    let model: DownloadedModel
+    @Environment(\.openURL) private var openURL
+
+    var explanation: String {
+        switch style {
+        case .studio:
+            "Studio re-creates your voice with an AI model, so it can sound richer than the recording. It can occasionally change a word, so listen before sending."
+        default:
+            "Clean removes background sound and echo with NVIDIA’s RE-USE model. It works on the recording itself, so your words stay as you said them."
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Studio re-creates your voice with an AI model, so it can sound richer than the recording. It can occasionally change a word, so listen before sending.")
+            Text(explanation)
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            switch studio.state {
+            switch model.state {
             case .ready:
-                Label("Studio model installed", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-                    .font(.callout)
-            case .notInstalled:
                 HStack {
-                    Text("Needs a one-time \(Self.size) download.")
+                    Label("\(style.fileLabel) model installed", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
                         .font(.callout)
                     Spacer()
-                    Button("Download") { studio.install() }
+                    licenseLink
+                }
+            case .notInstalled:
+                HStack {
+                    Text("Needs a one-time \(ByteCountFormatter.string(fromByteCount: model.spec.totalBytes, countStyle: .file)) download.")
+                        .font(.callout)
+                    Spacer()
+                    licenseLink
+                    Button("Download") { model.install() }
                 }
             case .downloading(let fraction):
                 HStack {
@@ -102,7 +121,7 @@ private struct StudioModelRow: View {
                     Text(fraction.formatted(.percent.precision(.fractionLength(0))))
                         .font(.callout.monospacedDigit())
                         .frame(width: 40, alignment: .trailing)
-                    Button("Cancel") { studio.cancel() }
+                    Button("Cancel") { model.cancel() }
                         .controlSize(.small)
                 }
             case .installing:
@@ -113,14 +132,22 @@ private struct StudioModelRow: View {
             case .failed(let message):
                 VStack(alignment: .leading, spacing: 4) {
                     Text(message).font(.callout).foregroundStyle(.red)
-                    Button("Try Again") { studio.install() }
+                    Button("Try Again") { model.install() }
                 }
             }
         }
         .padding(.vertical, 2)
     }
 
-    static let size = ByteCountFormatter.string(fromByteCount: StudioModel.totalBytes, countStyle: .file)
+    /// The RE-USE weights' licence (OpenMDW-1.1), shipped with the app.
+    @ViewBuilder var licenseLink: some View {
+        if style == .clean, let url = CleanModel.licenseURL {
+            Button("Licence") { openURL(url) }
+                .buttonStyle(.link)
+                .font(.callout)
+                .help("The NVIDIA RE-USE weights are used under the OpenMDW 1.1 licence.")
+        }
+    }
 }
 
 extension CleanOptions.Strength {
