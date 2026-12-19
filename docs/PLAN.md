@@ -76,9 +76,80 @@ Tested with fixture signals: measured loudness and peak must land on target. Lou
 
 *Look: the window shares WhoNext's flat style (its build 127, "without the glass"): warm off-white or charcoal surfaces, hairlines, neutral filled buttons, segmented switches with a white thumb, grey selection, ink instead of blue, and red only for recording. Takes are listed like WhoNext's Meetings rows, with each take's waveform drawn to its real length; the Cleaning panel is laid out like WhoNext's detail column. Tokens and controls are in `App/Views/Flat.swift`; the approved mock-up is `docs/mockups/whonext-style.html`.*
 
-### M7 — Release
+### Next: from a recorder to a finished tool (M7–M11)
+Agreed December 2026, after comparing Voiceover with Hush, Hush Pro, Adobe Podcast, Voice Memos, Descript and Auphonic. The aim: send a message or a file an editor can use straight from the app, bring in recordings made elsewhere, and match Hush Pro's cleaning while keeping Voiceover's own strengths (recording with room tone, matched-loudness Compare, the word check). Each milestone is its own PR. M7 and M8 can be built in either order. M9 comes before M10, because M10 removes sounds using M9's split. The Release milestone (now M12) comes last.
+
+Ground rules that hold for all of them:
+- Raw takes are never modified. A trim, a removed sound or a fader setting is stored with the take and applied when the cleaned copy or an export is made.
+- Signal maths, file formats and tests live in `VoiceoverCore`, which stays Foundation-only. Apple frameworks (SoundAnalysis, SpeechAnalyzer, AVFoundation export) stay in the app.
+- Permissive licences only. No MP3 encoder (LAME is LGPL) and no SAM Audio (Meta's SAM License) unless that's decided separately.
+- New settings get defaults, so sidecars and the takes index written by earlier versions still load.
+
+### M7 — Share and export
+*Done when a cleaned take can be sent from the app in one click, and an editor can be given a WAV with metadata, the raw take, an unmastered clean, or (after M9) stems.*
+- **Share:** a Share button on each take and in the panel (Mail, Messages, AirDrop, Notes), using `ShareLink`. It sends the M4A by default.
+- **Drag out:** drag a take from the list into Mail, Finder or an editing program. The cleaned copy goes if there is one, otherwise the raw take. Holding Option drags the WAV instead of the M4A.
+- **Export…** (⌘E) opens a sheet with two presets and a custom option. It remembers the last choice.
+  - **To send:** M4A (AAC, 256 kbps, 48 kHz). This is the file the app already writes.
+  - **For an editor:** WAV, 48 kHz, 24-bit, mono, with a Broadcast WAV (`bext`) chunk: take name, description, "Voiceover" as originator, recording date and time, and the cleaning settings in the coding history. A matching `.json` goes beside it.
+  - **Custom:** choose the format (WAV, AIFF, FLAC, Apple Lossless (ALAC), or M4A), the bit depth (16, 24, or 32-bit float), and which files to include (cleaned, original, unmastered clean, and stems once M9 lands).
+- **Unmastered clean:** noise, boom and hiss removed, but with no compression, de-esser or loudness step, so the editor sets dynamics and level. This needs one option in `NaturalChain` to stop before dynamics.
+- **Loudness:** add a third target, Broadcast −23 LUFS (EBU R128), next to Standard −16 and Loud −14. The existing peak limiting is kept.
+- **File names:** `<take name> – Cleaned (Natural).wav`, `<take name> – Original.wav`, and so on. Names stay unique within a folder.
+- **Entitlement:** add `com.apple.security.files.user-selected.read-write` so Export… can write to a folder the person chooses. FLAC and ALAC use the Mac's own encoders, which are present on macOS 26 (checked December 2026).
+- **Tests:** `bext` chunk layout and round-trip; 24-bit and 32-float WAV and AIFF writing; every format opens in AVFoundation at the right length and rate; unmastered and mastered renders differ only after the dynamics stage.
+- **Not in M7:** exporting many takes at once (left for later, with batch cleaning).
+
+### M8 — Bring in files and trim
+*Done when a file recorded elsewhere can be dropped in and cleaned like a take, and any take can be trimmed without touching its recording.*
+- **Drop in:** drag audio or video files onto the window, or use File › Import… (⌘I). Accepted: WAV, AIFF, CAF, FLAC, ALAC, M4A/AAC, MP3 (decoding is fine; only encoding is ruled out) and the audio of MOV and MP4. Several files at once become several takes.
+- **Conversion:** each file is converted to 48 kHz 32-bit float WAV in the takes folder. Stereo is folded to mono, choosing the louder channel when one side is silent. The original file is never changed or moved. The new take is named after the file and marked "Imported".
+- **Room tone for imported files:** there's no recorded room tone, so the app finds the quietest half-second or longer stretch and uses it as the noise profile and fill. If it can't find one, cleaning still works and the panel says so.
+- **Trim:** handles at both ends of the take's waveform in the list, plus "Trim silence" which sets them automatically (start just before the first word, end just after the last, with 0.3 s of handle). The trim is saved in the takes index and applied to the cleaned copy, exports, Compare and the word check. Undo Trim clears it.
+- **Room tone and trimming:** the room tone at the start is still used for cleaning even when it's trimmed off the exported file.
+- **Tests:** conversion of each format to the right rate, length and channel; quiet-stretch finder on known files; trimmed exports have exactly the trimmed length; the index stays readable by M6 builds.
+
+### M9 — Voice, echo and noise (Hush Pro parity)
+*Done when the Clean style offers separate Voice, Echo and Noise faders with live preview, and can export the three as stems.*
+- **Split:** for the Clean style, run both DeepFilterNet (removes noise, keeps most echo) and RE-USE (removes noise and echo) on the take. Compare the original, the DeepFilterNet output and the RE-USE output in one shared STFT to get, for every time and frequency, how much is voice, echo and noise:
+  - voice = what RE-USE keeps;
+  - echo = what DeepFilterNet keeps beyond that;
+  - noise = the rest.
+  The three masks are smoothed so the result doesn't warble, and always add up to 1, so the parts sum back to the original exactly.
+- **Faders:** Voice, Room echo and Background noise in dB, from −∞ to 0, with Mute, Solo and Link (linked by default, like Hush Mix). Plain labels in the panel, with the audio detail in tooltips. They replace "Background noise" in the Clean style. Natural keeps its single control, and Studio is unchanged.
+- **Live preview:** the models run once per take (a few seconds, as now). The masks are kept, so moving a fader only reapplies them to the original and reruns the filters, which is near-instant. While a take plays, the change is heard within about a quarter of a second, with a short crossfade.
+- **Stems:** Original, Voice, Echo and Noise as four sample-aligned 48 kHz 24-bit WAVs. They join Export… "For an editor" as an option.
+- **Saved per take:** fader values go into `CleanOptions`, and therefore into the cleaned copy's `.json`, with defaults for older files.
+- **Tests:** the three parts sum back to the original within −90 dB; stems are sample-aligned; fader changes render in under 0.5 s for a 60-second take on an M5; masks stay within 0–1.
+- **Listening test:** with Hush's 21-day trial on the same takes (Bob listens; the app can't).
+
+### M10 — One-off sounds
+*Done when barks, horns, coughs, knocks and the like are found, shown, and removed or reduced, and the app says plainly when one couldn't be removed cleanly.*
+- **Find:** Apple's built-in sound classifier (SoundAnalysis, `SNClassifierIdentifier.version1`, 303 classes, on-device, no download) runs over each take after recording or import. A curated list of classes counts as one-off sounds: dog bark and the like, car, air and train horns, sirens, cough, sneeze, hiccup, knock, door slam, doorbell, ringtone and phone, keyboard typing, dishes, glass clink, birds, a baby crying, laughter and wind on the mic. The classifier only places a sound roughly, so a transient detector refines where each one starts and stops.
+- **Show:** markers on the take's waveform, and a "Sounds" section in the panel listing each one ("Dog bark · 0:04") with Play and a Remove/Keep switch. Noises are set to Remove by default; breathing and laughter to Keep.
+- **Remove:**
+  - between words (no voice in the M9 split): replace the stretch with room tone, matched in level and crossfaded, so there's neither a gap nor dead silence;
+  - over words: keep only M9's Voice part for that stretch and turn the rest down hard, focused on the frequencies the sound occupies.
+- **Mouth clicks:** a small click filter (short, sharp, high-frequency spikes) with an on/off switch. The classifier doesn't find lip smacks.
+- **Re-check:** run the classifier on the cleaned copy. If a removed sound is still detected, the take is flagged ("The dog bark at 0:04 is over your words and is still audible. A retake may be best."), like the word check.
+- **Saved:** detected sounds and the Keep/Remove choices are saved with the take; removals are applied to the cleaned copy and exports only.
+- **Tests:** mix real sounds into a known take at set times; check that each is found within 50 ms, how far it's reduced, and that the word check finds no changed words.
+- **Limit, stated in the app's help:** a loud sound right on top of a word can be reduced, not erased.
+
+### M11 — Voice-driven teleprompter
+*Done when a script scrolls along as it's read, takes are named after the person they're for, and the app flags lines that were skipped.*
+- **Script:** paste or type a script in a Script panel. It can include a name placeholder such as `{name}`, and a list of names (pasted, or a CSV with a name column).
+- **Follow the voice:** while recording, SpeechAnalyzer transcribes the microphone on the Mac, and the script highlights the current line and scrolls to keep it in view. Matching tolerates ad-libs, repeated phrases and restarts: it only moves forward within a window of upcoming words, never jumps back on its own, and has arrow keys to nudge it.
+- **Clean display:** large type, adjustable size, and the current line kept at eye level, so the speaker can look near the microphone.
+- **One take per name:** with a name list, the app shows the next name, and the take is named after it ("Thank you, Margaret"). It moves to the next name after a take is kept.
+- **Script check:** after recording, compare the transcript with the script and flag skipped or changed lines, using the same list style as the word check.
+- **On-device model:** if the speech model isn't installed, the app asks to download it the first time a script is used.
+- **Tests:** alignment on recorded readings with ad-libs, restarts and skipped lines (this logic lives in `VoiceoverCore` and is tested there); name substitution; CSV import.
+
+### M12 — Release
 - Developer ID signing and notarisation, GitHub Releases, Sparkle updates, Homebrew cask.
-- Third-party licence notices in the app's About box.
+- An app icon.
+- Third-party licence notices in the app's About box: DeepFilterNet, Sidon, RE-USE.
 - Weights either bundled or downloaded on first run (decide on app size).
 
 ## Decided
@@ -88,6 +159,8 @@ Tested with fixture signals: measured loudness and peak must land on target. Lou
 | App name | Voiceover |
 | Minimum macOS | macOS 26 (Tahoe), Apple Silicon. SpeechAnalyzer is available for the word check. |
 | Apple Developer account | Available. Sign with Developer ID and notarise from the first public build. |
+| Export formats | M4A to send; Broadcast WAV (48 kHz, 24-bit) for editors; AIFF, FLAC and ALAC as options. No MP3 encoding (LGPL encoders). |
+| One-off sounds | Apple's built-in sound classifier plus room-tone fill and the voice/echo/noise split. No new model. |
 | Model delivery | DeepFilterNet (2 MB) is bundled. The Studio model (≈430 MB) is downloaded on first use from a pinned Hugging Face commit and checked by SHA-256. |
 
 ## Still open
@@ -95,9 +168,11 @@ Tested with fixture signals: measured loudness and peak must land on target. Lou
 | Question | Options | Lean |
 |---|---|---|
 | Mac App Store | Possible with MIT | Later, optional |
+| SAM Audio for sounds over words | A throwaway Python test after M10; would need an exception to the permissive-only rule (Meta's SAM License) and a full port | Test later |
+| Batch cleaning and export | Many takes at once | Later |
 
 ## Out of scope for now
 
-- Video, multitrack editing, podcast publishing
+- Video editing (M8 takes only the audio from a video), multitrack editing, podcast publishing
 - Windows/Linux
 - Cloud processing
