@@ -61,6 +61,29 @@ final class RecorderModel {
         }
     }
 
+    /// Speakers and headphones the takes can play through.
+    private(set) var outputDevices: [AudioOutputDevice] = []
+
+    /// The chosen output's UID, or nil for the system default. Kept while the
+    /// device is away (AirPods in their case), so playback returns to it when
+    /// it comes back; until then it plays through the system default.
+    var selectedOutputUID: String? = nil {
+        didSet {
+            guard selectedOutputUID != oldValue else { return }
+            UserDefaults.standard.set(selectedOutputUID, forKey: Self.outputDefaultsKey)
+            applyOutputDevice()
+        }
+    }
+
+    /// The chosen output's name, remembered so the menu can show it while
+    /// it's disconnected.
+    private(set) var selectedOutputName: String? = UserDefaults.standard.string(forKey: RecorderModel.outputNameDefaultsKey)
+
+    /// The chosen output if it's connected now; nil means the system default.
+    var activeOutputDevice: AudioOutputDevice? {
+        selectedOutputUID.flatMap { uid in outputDevices.first { $0.uid == uid } }
+    }
+
     let player = TakePlayer()
     /// The Studio style's downloadable model.
     let studioModel = DownloadedModel(StudioModel.spec)
@@ -72,6 +95,8 @@ final class RecorderModel {
     // MARK: Private
 
     private static let deviceDefaultsKey = "selectedInputDeviceUID"
+    private static let outputDefaultsKey = "selectedOutputDeviceUID"
+    private static let outputNameDefaultsKey = "selectedOutputDeviceName"
     private static let voiceIsolationHintKey = "voiceIsolationHintDismissed"
     private let recorder = AudioRecorder()
     /// Set during `--self-test` so it records from the system default input
@@ -86,6 +111,7 @@ final class RecorderModel {
         let music = FileManager.default.urls(for: .musicDirectory, in: .userDomainMask)[0]
         store = TakeStore(folder: music.appendingPathComponent("Voiceover", isDirectory: true))
         selectedDeviceUID = UserDefaults.standard.string(forKey: Self.deviceDefaultsKey)
+        selectedOutputUID = UserDefaults.standard.string(forKey: Self.outputDefaultsKey)
 
         recorder.onConfigurationChange = { [weak self] in
             self?.inputChangedUnderneath()
@@ -107,6 +133,22 @@ final class RecorderModel {
 
     func refreshDevices() {
         devices = AudioDevices.inputDevices()
+        outputDevices = AudioDevices.outputDevices()
+        applyOutputDevice()
+    }
+
+    /// Sends take playback to the chosen output, or the system default while
+    /// it's missing.
+    private func applyOutputDevice() {
+        let device = activeOutputDevice
+        player.outputDeviceUID = device?.uid
+        if let device, device.name != selectedOutputName {
+            selectedOutputName = device.name
+            UserDefaults.standard.set(device.name, forKey: Self.outputNameDefaultsKey)
+        } else if selectedOutputUID == nil, selectedOutputName != nil {
+            selectedOutputName = nil
+            UserDefaults.standard.removeObject(forKey: Self.outputNameDefaultsKey)
+        }
     }
 
     func refreshMicMode() {
