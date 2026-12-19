@@ -4,6 +4,7 @@ import VoiceoverCore
 
 struct ContentView: View {
     @Environment(RecorderModel.self) private var model
+    @AppStorage("showsCleaningPanel") private var showsCleaningPanel = true
 
     var body: some View {
         VStack(spacing: 0) {
@@ -21,6 +22,20 @@ struct ContentView: View {
             TakesListView()
         }
         .frame(minWidth: 460, minHeight: 560)
+        .inspector(isPresented: $showsCleaningPanel) {
+            CleaningPanel()
+                .inspectorColumnWidth(min: 290, ideal: 320, max: 400)
+        }
+        .toolbar {
+            ToolbarItem {
+                Button {
+                    showsCleaningPanel.toggle()
+                } label: {
+                    Label(showsCleaningPanel ? "Hide Cleaning Panel" : "Show Cleaning Panel", systemImage: "sidebar.trailing")
+                }
+                .help(showsCleaningPanel ? "Hide the Cleaning panel" : "Show the Cleaning panel: how the selected take is cleaned")
+            }
+        }
 
         .onAppear { model.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

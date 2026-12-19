@@ -293,7 +293,19 @@ final class RecorderModel {
         do {
             // Leave out the file of a take still being recorded.
             let inProgress = pending?.url.lastPathComponent
+            let known = Set(takes.map(\.id))
+            let wasEmpty = takes.isEmpty
             takes = try store.list().filter { $0.fileName != inProgress }
+            // Select a newly recorded take, or the newest one at launch.
+            if let new = takes.first(where: { !known.contains($0.id) }), !wasEmpty || selectedTakeID == nil {
+                selectedTakeID = new.id
+            } else if selectedTakeID.map({ id in !takes.contains { $0.id == id } }) ?? true {
+                selectedTakeID = takes.first?.id
+            }
+            let fileNames = Set(takes.map(\.fileName))
+            if pendingOptions.keys.contains(where: { !fileNames.contains($0) }) {
+                pendingOptions = pendingOptions.filter { fileNames.contains($0.key) }
+            }
             var cleaned: [String: CleanedInfo?] = [:]
             var styles: [String: CleanOptions.Style] = [:]
             for take in takes {
@@ -322,29 +334,61 @@ final class RecorderModel {
     /// Takes with a cleaned copy, by file name, with what made it (nil if unknown).
     private(set) var cleanedInfo: [String: CleanedInfo?] = [:]
 
-    /// The cleaning panel's choices, remembered on this Mac.
-    var cleanOptions: CleanOptions = RecorderModel.loadCleanOptions() {
-        didSet {
-            if let data = try? JSONEncoder().encode(cleanOptions) {
-                UserDefaults.standard.set(data, forKey: Self.cleanOptionsKey)
-            }
-        }
+    /// The take the cleaning panel shows.
+    var selectedTakeID: UUID?
+
+    var selectedTake: Take? { takes.first { $0.id == selectedTakeID } }
+
+    /// The settings of the last clean, remembered on this Mac. A take that
+    /// hasn't been cleaned or changed starts from these.
+    private(set) var lastOptions: CleanOptions = RecorderModel.load(CleanOptions.self, key: RecorderModel.lastOptionsKey) ?? CleanOptions() {
+        didSet { Self.save(lastOptions, key: Self.lastOptionsKey) }
     }
 
-    private static let cleanOptionsKey = "cleanOptions"
-
-    private static func loadCleanOptions() -> CleanOptions {
-        guard let data = UserDefaults.standard.data(forKey: cleanOptionsKey),
-              let options = try? JSONDecoder().decode(CleanOptions.self, from: data)
-        else { return CleanOptions() }
-        return options
+    /// Settings changed on a take but not yet used to clean it, by file
+    /// name, remembered on this Mac.
+    private(set) var pendingOptions: [String: CleanOptions] = RecorderModel.load([String: CleanOptions].self, key: RecorderModel.pendingOptionsKey) ?? [:] {
+        didSet { Self.save(pendingOptions, key: Self.pendingOptionsKey) }
     }
 
-    /// True if the take's cleaned copy was made with other settings than
-    /// the panel's current ones.
+    // "cleanOptions" is the key of the single shared set used before
+    // settings were per take, so earlier choices carry over.
+    private static let lastOptionsKey = "cleanOptions"
+    private static let pendingOptionsKey = "pendingCleanOptions"
+
+    private static func load<T: Decodable>(_ type: T.Type, key: String) -> T? {
+        UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(type, from: $0) }
+    }
+
+    private static func save(_ value: some Encodable, key: String) {
+        if let data = try? JSONEncoder().encode(value) { UserDefaults.standard.set(data, forKey: key) }
+    }
+
+    /// What the take's cleaned copy was made with, or for a take not yet
+    /// cleaned, the last settings used.
+    func appliedOptions(for take: Take) -> CleanOptions {
+        (cleanedInfo[take.fileName] ?? nil)?.options ?? lastOptions
+    }
+
+    /// The take's settings as the panel shows them: changes not yet applied
+    /// win over what the cleaned copy was made with.
+    func options(for take: Take) -> CleanOptions {
+        pendingOptions[take.fileName] ?? appliedOptions(for: take)
+    }
+
+    func setOptions(_ options: CleanOptions, for take: Take) {
+        pendingOptions[take.fileName] = options == appliedOptions(for: take) ? nil : options
+    }
+
+    /// Drops changes not yet applied to the take.
+    func revertOptions(for take: Take) {
+        pendingOptions[take.fileName] = nil
+    }
+
+    /// True if the take has a cleaned copy and its settings have changed
+    /// since, so cleaning again would give a different result.
     func cleanedWithOtherSettings(_ take: Take) -> Bool {
-        guard let entry = cleanedInfo[take.fileName], let info = entry else { return false }
-        return info.options != cleanOptions
+        isCleaned(take) && pendingOptions[take.fileName] != nil
     }
 
     /// The take open in the before/after comparison.
@@ -381,7 +425,7 @@ final class RecorderModel {
         let source = store.url(for: take)
         let roomTone = take.roomTone.map { Int($0.endFrame) } ?? 0
         let folder = cleanedFolder
-        let options = cleanOptions
+        let options = options(for: take)
         let baseName = Self.cleanedBaseName(forFileName: take.fileName, style: options.style)
         if let needed = model(for: options.style), !needed.isReady {
             errorMessage = CleanRenderer.RenderError.modelMissingMessage(options.style)
@@ -395,6 +439,8 @@ final class RecorderModel {
                 )
             }.value
             for file in previous { try? FileManager.default.removeItem(at: file.url) }
+            pendingOptions[take.fileName] = nil
+            lastOptions = options
             if !output.report.reachedTarget, output.report.outputLUFS.isFinite {
                 let level = output.report.outputLUFS.formatted(.number.precision(.fractionLength(0)))
                 errorMessage = "“\(take.name)” was cleaned, but it's quieter than usual (\(level) LUFS): the recording was very quiet or had sharp peaks."
@@ -502,6 +548,9 @@ final class RecorderModel {
             if player.playingID == take.id || player.playingID == take.cleanedPlaybackID { player.stop() }
             let cleaned = cleanedFiles(forFileName: take.fileName)
             let renamed = try store.rename(take, to: name)
+            if let pending = pendingOptions.removeValue(forKey: take.fileName) {
+                pendingOptions[renamed.fileName] = pending
+            }
             // Cleaned copies follow the take's new name.
             for file in cleaned {
                 let target = Self.cleanedURL(forFileName: renamed.fileName, style: file.style, in: cleanedFolder, fileExtension: file.url.pathExtension)

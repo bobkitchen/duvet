@@ -10,7 +10,7 @@ struct VoiceoverApp: App {
             ContentView()
                 .environment(appDelegate.model)
         }
-        .defaultSize(width: 520, height: 680)
+        .defaultSize(width: 840, height: 680)
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(replacing: .newItem) {}

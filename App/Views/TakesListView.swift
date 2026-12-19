@@ -6,7 +6,6 @@ struct TakesListView: View {
     @Environment(RecorderModel.self) private var model
     @State private var renaming: Take?
     @State private var newName = ""
-    @State private var showsSettings = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -14,13 +13,6 @@ struct TakesListView: View {
                 Text("Takes")
                     .font(.headline)
                 Spacer()
-                Button("Cleaning Settings", systemImage: "slider.horizontal.3") { showsSettings.toggle() }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .help("Cleaning settings: noise, boom, strength and loudness")
-                    .popover(isPresented: $showsSettings, arrowEdge: .bottom) {
-                        CleaningSettingsView()
-                    }
                 Button("Show in Finder", systemImage: "folder") { model.openTakesFolder() }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
@@ -37,7 +29,8 @@ struct TakesListView: View {
                 )
                 .frame(maxHeight: .infinity)
             } else {
-                List(model.takes) { take in
+                @Bindable var model = model
+                List(model.takes, selection: $model.selectedTakeID) { take in
                     TakeRow(take: take, onRename: { startRenaming(take) })
                 }
                 .listStyle(.inset)
@@ -130,16 +123,6 @@ private struct TakeRow: View {
                 .accessibilityLabel("Cleaning \(take.name)")
         } else if model.isCleaned(take) {
             HStack(spacing: 6) {
-                if model.cleanedWithOtherSettings(take) {
-                    Button("Clean Again", systemImage: "arrow.clockwise") {
-                        Task { await model.clean(take) }
-                    }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.orange)
-                    .disabled(model.isTakeInProgress)
-                    .help("Cleaned with other settings. Click to clean again with the current ones.")
-                }
                 if model.checkingWords.contains(take.id) {
                     ProgressView()
                         .controlSize(.mini)
@@ -174,7 +157,8 @@ private struct TakeRow: View {
                 Task { await model.clean(take) }
             }
             .controlSize(.small)
-            .help("Make a cleaned copy: boom and rumble reduced, level set, ready to send")
+            .disabled(model.isTakeInProgress)
+            .help("Clean with this take's settings, shown in the Cleaning panel")
         }
     }
 
@@ -205,6 +189,9 @@ private struct TakeRow: View {
         }
         if take.roomTone?.isUsable == false {
             parts.append("no room tone")
+        }
+        if model.cleanedWithOtherSettings(take) {
+            parts.append("settings changed")
         }
         return parts.joined(separator: " · ")
     }
