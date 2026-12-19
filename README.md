@@ -2,7 +2,7 @@
 
 A free, open-source Mac app that records voice messages and cleans them in one place: background noise out, room boom gone, level set, ready to send.
 
-Status: planning. No code yet.
+Status: early. The recorder (milestone M1) is scaffolded but not yet tested on a Mac. Cleaning comes next.
 
 ## What it will do
 
@@ -33,3 +33,24 @@ The app is MIT-licensed. It ships no GPL code and no model weights that bar comm
 ## Requirements
 
 macOS 26 (Tahoe) or later on Apple Silicon.
+
+## Building
+
+You need Xcode 26 and [XcodeGen](https://github.com/yonaskolb/XcodeGen). The Xcode project is generated from `project.yml` and isn't checked in.
+
+```sh
+brew install xcodegen
+xcodegen                 # writes Voiceover.xcodeproj
+open Voiceover.xcodeproj
+```
+
+Before the first run, set your signing team: Xcode needs it to sign the sandboxed app, and a stable signature lets macOS remember the microphone permission between builds. Create `Config/Signing.local.xcconfig` (gitignored) with one line:
+
+```
+DEVELOPMENT_TEAM = ABCDE12345
+```
+
+Also change the placeholder bundle id `com.example.voiceover` in `project.yml` to your own. Then pick the Voiceover scheme and press Run. Takes are saved in `~/Music/Voiceover`.
+
+The pure logic lives in `Packages/VoiceoverCore` and has its own tests: press ⌘U in Xcode, or run `swift test` in that folder.
+

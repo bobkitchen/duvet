@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voiceover listening test</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --card: #ffffff; --text: #1d1d1f; --muted: #6e6e73; --line: #e3e3e0;
+    --accent: #1d1d1f; --accent-text: #ffffff; --soft: #efefec; --best: #2f7d4f; --warn: #b3261e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161617; --card: #1f1f21; --text: #f2f2f2; --muted: #a1a1a6; --line: #323235;
+            --accent: #f2f2f2; --accent-text: #161617; --soft: #2a2a2d; --best: #5cc18a; --warn: #ff7b72; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif; }
+  header { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 88%, transparent);
+           backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
+  .bar { max-width: 880px; margin: 0 auto; padding: 14px 20px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  h1 { font-size: 18px; margin: 0; font-weight: 650; letter-spacing: -0.01em; }
+  .progress { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .spacer { flex: 1; }
+  button { font: inherit; color: var(--text); background: var(--soft); border: 1px solid var(--line);
+           border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  button:hover { border-color: var(--muted); }
+  button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  main { max-width: 880px; margin: 0 auto; padding: 18px 20px 60px; }
+  .intro { color: var(--muted); margin: 0 0 18px; }
+  .intro kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); border-radius: 4px;
+               padding: 0 4px; background: var(--card); }
+  .clip { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; margin-bottom: 16px; }
+  .clip.active { border-color: var(--muted); }
+  .clip-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+  .clip-title { font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .clip-title .num { color: var(--muted); font-weight: 500; margin-right: 6px; }
+  .done { font-size: 12px; color: var(--best); }
+  .transport { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+  .play { width: 38px; height: 38px; border-radius: 50%; padding: 0; display: grid; place-items: center;
+          background: var(--accent); color: var(--accent-text); border: none; }
+  .play svg { width: 16px; height: 16px; fill: currentColor; }
+  .seek { flex: 1; accent-color: var(--accent); }
+  .time { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; min-width: 92px; text-align: right; }
+  .now { font-size: 13px; color: var(--muted); min-width: 64px; }
+  table.versions { width: 100%; border-collapse: collapse; }
+  table.versions td { padding: 6px 4px; border-top: 1px solid var(--line); vertical-align: middle; }
+  .vbtn { width: 44px; font-weight: 650; text-align: center; padding: 6px 0; }
+  tr.current .vbtn { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  .engine { display: none; font-size: 13px; color: var(--muted); }
+  body.revealed .engine { display: inline; }
+  .stars { display: inline-flex; gap: 4px; }
+  .stars button { width: 32px; padding: 4px 0; text-align: center; font-variant-numeric: tabular-nums; }
+  .stars button.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  .best label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; color: var(--muted); font-size: 13px; }
+  .best input { accent-color: var(--best); }
+  .best input:checked + span { color: var(--best); font-weight: 600; }
+  .err { color: var(--warn); font-size: 12px; }
+  textarea { width: 100%; margin-top: 10px; min-height: 38px; resize: vertical; font: inherit; color: var(--text);
+             background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  #summary { display: none; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; margin-bottom: 18px; }
+  body.revealed #summary { display: block; }
+  #summary h2 { font-size: 16px; margin: 0 0 8px; }
+  #summary table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  #summary th, #summary td { text-align: left; padding: 6px 4px; border-top: 1px solid var(--line); }
+  #summary th { color: var(--muted); font-weight: 500; font-size: 13px; border-top: none; }
+  .meanbar { display: inline-block; height: 8px; border-radius: 4px; background: var(--accent); vertical-align: middle; margin-right: 8px; }
+  .settings { color: var(--muted); font-size: 12px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <h1>Voiceover listening test</h1>
+    <span class="progress" id="progress"></span>
+    <span class="spacer"></span>
+    <button id="reveal">Reveal</button>
+    <button id="export" class="primary">Export results</button>
+    <button id="reset" title="Clear all ratings on this page">Reset</button>
+  </div>
+</header>
+<main>
+  <p class="intro">Use headphones. Each recording has several cleaned versions under shuffled letters, all at the same loudness.
+    Rate every version from 1 (poor) to 5 (excellent) and pick the best one. Switching letters while playing keeps your place.
+    Keys for the last recording you touched: <kbd>A</kbd>–<kbd>H</kbd> switch version, <kbd>Space</kbd> play or pause,
+    <kbd>1</kbd>–<kbd>5</kbd> rate the version playing. Ratings are saved in this browser as you go.</p>
+  <section id="summary"></section>
+  <div id="clips"></div>
+</main>
+<script id="manifest" type="application/json">/*__MANIFEST__*/null</script>
+<script>
+"use strict";
+const M = JSON.parse(document.getElementById("manifest").textContent);
+const KEY = "voiceover-listening:" + M.run_id;
+const state = Object.assign({ ratings: {}, best: {}, notes: {}, revealed: false }, load());
+const clips = [];          // runtime objects
+let active = null;         // clip that keys act on
+
+function load() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } }
+function save() { localStorage.setItem(KEY, JSON.stringify(state)); updateProgress(); if (state.revealed) renderSummary(); }
+function fmt(t) { if (!isFinite(t)) t = 0; const m = Math.floor(t / 60), s = Math.floor(t % 60); return m + ":" + String(s).padStart(2, "0"); }
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "class") e.className = v; else if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v);
+  }
+  for (const k of kids) e.append(k);
+  return e;
+}
+const ICON_PLAY = '<svg viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></svg>';
+const ICON_PAUSE = '<svg viewBox="0 0 16 16"><path d="M3.5 2h3v12h-3zM9.5 2h3v12h-3z"/></svg>';
+
+function buildClip(clip, index) {
+  const c = { clip, audios: {}, rows: {}, current: clip.versions.length ? clip.versions[0].label : null, playing: false };
+  const playBtn = el("button", { class: "play", "aria-label": "Play", onclick: () => toggle(c) });
+  playBtn.innerHTML = ICON_PLAY;
+  const seek = el("input", { class: "seek", type: "range", min: "0", max: "1000", value: "0", "aria-label": "Position" });
+  const time = el("span", { class: "time" }, "0:00 / 0:00");
+  const now = el("span", { class: "now" }, "");
+  const done = el("span", { class: "done" }, "");
+  const card = el("section", { class: "clip", id: clip.id, onpointerdown: () => setActive(c) },
+    el("div", { class: "clip-head" },
+      el("div", { class: "clip-title" }, el("span", { class: "num" }, (index + 1) + "."), clip.name), done),
+    el("div", { class: "transport" }, playBtn, now, seek, time));
+  const table = el("table", { class: "versions" });
+  state.ratings[clip.id] = state.ratings[clip.id] || {};
+  for (const v of clip.versions) {
+    const audio = new Audio();
+    audio.preload = "metadata";
+    audio.src = v.src;
+    c.audios[v.label] = audio;
+    const err = el("span", { class: "err" }, "");
+    audio.addEventListener("error", () => { err.textContent = " can't play this file in this browser"; });
+    audio.addEventListener("timeupdate", () => { if (v.label === c.current) syncUI(c); });
+    audio.addEventListener("loadedmetadata", () => { if (v.label === c.current) syncUI(c); });
+    audio.addEventListener("ended", () => { if (v.label === c.current) { c.playing = false; syncUI(c); } });
+    const stars = el("span", { class: "stars" });
+    for (let n = 1; n <= 5; n++) {
+      stars.append(el("button", { "data-n": String(n), "aria-label": v.label + " rating " + n,
+        onclick: () => rate(c, v.label, n) }, String(n)));
+    }
+    const radio = el("input", { type: "radio", name: "best-" + clip.id, value: v.label,
+      onchange: () => { state.best[clip.id] = v.label; save(); refresh(c); } });
+    const row = el("tr", {},
+      el("td", { style: "width:52px" }, el("button", { class: "vbtn", onclick: () => select(c, v.label) }, v.label)),
+      el("td", {}, el("span", { class: "engine" }, v.engine_title), err),
+      el("td", { style: "width:190px" }, stars),
+      el("td", { class: "best", style: "width:80px" }, el("label", {}, radio, el("span", {}, "Best"))));
+    c.rows[v.label] = { row, stars, radio };
+    table.append(row);
+  }
+  card.append(table);
+  const note = el("textarea", { placeholder: "Notes (optional): what you liked or disliked", "aria-label": "Notes" });
+  note.value = state.notes[clip.id] || "";
+  note.addEventListener("input", () => { state.notes[clip.id] = note.value; save(); });
+  card.append(note);
+  seek.addEventListener("input", () => {
+    const a = c.audios[c.current]; if (a && isFinite(a.duration)) a.currentTime = seek.value / 1000 * a.duration;
+  });
+  Object.assign(c, { card, playBtn, seek, time, now, done });
+  refresh(c);
+  return c;
+}
+
+function setActive(c) { if (active && active !== c) active.card.classList.remove("active"); active = c; c.card.classList.add("active"); }
+function pauseOthers(c) { for (const o of clips) if (o !== c && o.playing) { o.audios[o.current].pause(); o.playing = false; syncUI(o); } }
+function toggle(c) {
+  setActive(c);
+  const a = c.audios[c.current]; if (!a) return;
+  if (c.playing) { a.pause(); c.playing = false; }
+  else { pauseOthers(c); a.play().catch(() => {}); c.playing = true; }
+  syncUI(c);
+}
+function select(c, label) {
+  setActive(c);
+  const prev = c.audios[c.current], next = c.audios[label];
+  if (!next) return;
+  if (label !== c.current) {
+    const t = prev ? prev.currentTime : 0;
+    if (prev) prev.pause();
+    try { next.currentTime = t; } catch (e) {}
+    c.current = label;
+  }
+  pauseOthers(c);
+  next.play().catch(() => {});
+  c.playing = true;
+  refresh(c);
+}
+function rate(c, label, n) {
+  setActive(c);
+  if (state.ratings[c.clip.id][label] === n) delete state.ratings[c.clip.id][label]; else state.ratings[c.clip.id][label] = n;
+  save(); refresh(c);
+}
+function syncUI(c) {
+  const a = c.audios[c.current];
+  const d = a && isFinite(a.duration) ? a.duration : 0, t = a ? a.currentTime : 0;
+  c.seek.value = d ? String(Math.round(t / d * 1000)) : "0";
+  c.time.textContent = fmt(t) + " / " + fmt(d);
+  c.now.textContent = c.current ? "Version " + c.current : "";
+  c.playBtn.innerHTML = c.playing ? ICON_PAUSE : ICON_PLAY;
+  c.playBtn.setAttribute("aria-label", c.playing ? "Pause" : "Play");
+}
+function refresh(c) {
+  const r = state.ratings[c.clip.id] || {};
+  for (const [label, parts] of Object.entries(c.rows)) {
+    parts.row.classList.toggle("current", label === c.current);
+    for (const b of parts.stars.children) b.classList.toggle("on", Number(b.dataset.n) === r[label]);
+    parts.radio.checked = state.best[c.clip.id] === label;
+  }
+  const rated = Object.keys(r).length, total = c.clip.versions.length;
+  c.done.textContent = rated === total && total ? "✓ all rated" : (rated ? rated + " of " + total + " rated" : "");
+  syncUI(c);
+}
+function counts() {
+  let rated = 0, total = 0;
+  for (const c of clips) { total += c.clip.versions.length; rated += Object.keys(state.ratings[c.clip.id] || {}).length; }
+  return { rated, total };
+}
+function updateProgress() { const { rated, total } = counts(); document.getElementById("progress").textContent = rated + " of " + total + " rated"; }
+
+function summarize() {
+  const by = {};
+  for (const c of clips) {
+    for (const v of c.clip.versions) {
+      const s = by[v.engine] || (by[v.engine] = { engine: v.engine, title: v.engine_title, ratings: [], best: 0, clips: 0 });
+      s.clips++;
+      const n = (state.ratings[c.clip.id] || {})[v.label];
+      if (n) s.ratings.push(n);
+      if (state.best[c.clip.id] === v.label) s.best++;
+    }
+  }
+  return Object.values(by).map(s => ({
+    engine: s.engine, title: s.title, clips: s.clips, rated: s.ratings.length, picked_best: s.best,
+    mean_rating: s.ratings.length ? Math.round(s.ratings.reduce((a, b) => a + b, 0) / s.ratings.length * 100) / 100 : null,
+  })).sort((a, b) => (b.mean_rating ?? -1) - (a.mean_rating ?? -1) || b.picked_best - a.picked_best);
+}
+function renderSummary() {
+  const box = document.getElementById("summary");
+  box.innerHTML = "";
+  const table = el("table", {}, el("tr", {}, el("th", {}, "Engine"), el("th", {}, "Mean rating"), el("th", {}, "Rated"), el("th", {}, "Picked best")));
+  for (const s of summarize()) {
+    const bar = el("span", { class: "meanbar", style: "width:" + Math.round((s.mean_rating || 0) * 16) + "px" });
+    table.append(el("tr", {}, el("td", {}, s.title), el("td", {}, bar, s.mean_rating == null ? "–" : s.mean_rating.toFixed(2)),
+      el("td", {}, s.rated + " / " + s.clips), el("td", {}, String(s.picked_best))));
+  }
+  const st = M.settings || {};
+  const boom = st.deboom_static ? `De-boom ${st.deboom_static.cut_db} dB at ${st.deboom_static.freq_hz} Hz (Q ${st.deboom_static.q}), ` : "";
+  box.append(el("h2", {}, "Results"), table,
+    el("div", { class: "settings" }, boom + `high-pass ${st.highpass_hz} Hz, loudness ${st.target_lufs} LUFS / ${st.target_tp} dBTP. Run ${M.run_id}.`));
+}
+function setRevealed(on) {
+  state.revealed = on; document.body.classList.toggle("revealed", on);
+  document.getElementById("reveal").textContent = on ? "Hide" : "Reveal";
+  if (on) renderSummary();
+  localStorage.setItem(KEY, JSON.stringify(state));
+}
+
+function exportResults() {
+  const data = {
+    run_id: M.run_id, created: M.created, exported: new Date().toISOString(), settings: M.settings,
+    clips: clips.map(c => ({
+      name: c.clip.name,
+      versions: c.clip.versions.map(v => ({ label: v.label, engine: v.engine, engine_title: v.engine_title,
+        rating: (state.ratings[c.clip.id] || {})[v.label] ?? null })),
+      best_label: state.best[c.clip.id] ?? null,
+      best_engine: (c.clip.versions.find(v => v.label === state.best[c.clip.id]) || {}).engine ?? null,
+      note: state.notes[c.clip.id] || "",
+    })),
+    summary: summarize(),
+  };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+  const a = el("a", { href: url, download: "voiceover-listening-results-" + M.run_id + ".json" });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+document.getElementById("reveal").addEventListener("click", () => {
+  if (!state.revealed) {
+    const { rated, total } = counts();
+    if (rated < total && !confirm("You have rated " + rated + " of " + total + " versions. Reveal which engine is which anyway?")) return;
+  }
+  setRevealed(!state.revealed);
+});
+document.getElementById("export").addEventListener("click", exportResults);
+document.getElementById("reset").addEventListener("click", () => {
+  if (!confirm("Clear every rating, pick and note on this page?")) return;
+  state.ratings = {}; state.best = {}; state.notes = {};
+  for (const c of clips) { state.ratings[c.clip.id] = {}; c.card.querySelector("textarea").value = ""; refresh(c); }
+  setRevealed(false); save();
+});
+document.addEventListener("keydown", e => {
+  if (!active || e.metaKey || e.ctrlKey || e.altKey || /^(TEXTAREA|INPUT)$/.test(e.target.tagName)) return;
+  const k = e.key.toUpperCase();
+  if (e.key === " ") { e.preventDefault(); toggle(active); }
+  else if (/^[1-5]$/.test(e.key) && active.current) rate(active, active.current, Number(e.key));
+  else if (/^[A-H]$/.test(k) && active.audios[k]) select(active, k);
+});
+
+const root = document.getElementById("clips");
+if (!M || !M.clips || !M.clips.length) root.append(el("p", {}, "No clips were rendered. Check the summary printed by render.py."));
+else M.clips.forEach((clip, i) => { const c = buildClip(clip, i); clips.push(c); root.append(c.card); });
+updateProgress();
+setRevealed(!!state.revealed);
+</script>
+</body>
+</html>

@@ -19,8 +19,10 @@ Settle the three open questions on real recordings.
 - Render each through: Adobe Podcast, the filter chain alone, filters + DeepFilterNet 3, Sidon, and Apple's `AUSoundIsolation`.
 - Run a blind A/B in a small local web page or script, with loudness matched.
 - Output: which engine becomes the default, plus starting values for the boom EQ in your room.
+- Kit: [`tools/listening-test`](../tools/listening-test/README.md). Install, then run one command to render every version and build the blind page.
 
 ### M1 — Recorder
+*Status: scaffolded, untested on a Mac. `VoiceoverCore` tests pass on Linux (Swift 6.2); the app target has not been compiled yet.*
 - SwiftUI app (macOS 26 deployment target), AVAudioEngine input at 48 kHz, 32-bit float WAV, voice processing off.
 - Input picker, level meter with a target zone, and a clipping warning.
 - 3-second room-tone prompt before each take.
