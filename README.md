@@ -2,7 +2,7 @@
 
 A free, open-source Mac app that records voice messages and cleans them in one place: background noise out, room boom gone, level set, ready to send.
 
-Status: early. The recorder (milestone M1) is scaffolded but not yet tested on a Mac. Cleaning comes next.
+Status: early. The recorder (M1) works, and the first cleaning style, Natural (M2), is in: a Clean button turns a take into a level-matched WAV and an .m4a ready to send. Noise removal comes next.
 
 ## What it will do
 
@@ -20,7 +20,6 @@ Status: early. The recorder (milestone M1) is scaffolded but not yet tested on a
 | [DeepFilterNet 3](https://github.com/Rikorose/DeepFilterNet) | Noise removal (48 kHz) | MIT / Apache-2.0 (code and weights) |
 | [Sidon](https://github.com/sarulab-speech/Sidon) | Optional "Studio" restoration | MIT (code and weights) |
 | [NVIDIA NemotronLabs RE-USE](https://huggingface.co/nvidia/NVIDIA-NemotronLabs-RE-USE) | Planned "Clean" style | OpenMDW-1.1 weights |
-| [libebur128](https://github.com/jiixyj/libebur128) | Loudness measurement | MIT |
 | [AudioKit](https://github.com/AudioKit/AudioKit), [Airwindows](https://github.com/airwindows/airwindows) | Effects building blocks | MIT |
 
 The app is MIT-licensed. It ships no GPL code and no model weights that bar commercial use, so anyone can reuse it.
@@ -52,7 +51,14 @@ DEVELOPMENT_TEAM = ABCDE12345
 
 If you build your own copy under a different team, change the bundle id `com.bobkitchen.voiceover` in `project.yml` to your own. Then pick the Voiceover scheme and press Run. Takes are saved in `~/Music/Voiceover`.
 
-The pure logic lives in `Packages/VoiceoverCore` and has its own tests: press ⌘U in Xcode, or run `swift test` in that folder.
+The pure logic lives in `Packages/VoiceoverCore` and has its own tests: press ⌘U in Xcode, or run `swift test` in that folder. It includes the Natural cleaning chain, which you can try on any WAV without the app:
+
+```sh
+cd Packages/VoiceoverCore
+swift run -c release voiceover-clean in.wav out.wav --start-seconds 3   # skip 3 s of room tone
+```
+
+Cleaned copies are saved in `~/Music/Voiceover/Cleaned`; the takes themselves are never changed.
 
 To check a build end to end, run the hidden self-test. It records 5 seconds from the default input (room tone included), saves the take, prints its path and quits. Launch it with `open` so macOS asks for the microphone on Voiceover's behalf rather than your terminal's:
 

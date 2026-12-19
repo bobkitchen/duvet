@@ -1,0 +1,124 @@
+import Foundation
+import Testing
+@testable import VoiceoverCore
+
+/// A rough stand-in for a voice message: 3 s of quiet room tone, then a
+/// 120 Hz voice with harmonics, opening and closing like syllables, plus
+/// boomy 220 Hz energy and 40 Hz rumble throughout.
+///
+/// The voice's harmonics fall at 12 dB per octave with scattered phases, as a
+/// real voice's do. `peaky` makes them fall at 6 dB per octave, all in
+/// phase: a sawtooth with far sharper peaks than speech.
+func fixtureTake(level: Double = 0.1, peaky: Bool = false, roomToneSeconds: Double = 3, speechSeconds: Double = 3) -> [Float] {
+    var noise = SystemRandomNumberGenerator()
+    let roomTone = (0..<Int(roomToneSeconds * rate)).map { _ in Float.random(in: -0.001...0.001, using: &noise) }
+    let speech = (0..<Int(speechSeconds * rate)).map { n -> Float in
+        let t = Double(n) / rate
+        let syllables = max(0, sin(2 * .pi * 4 * t))
+        var voice = 0.0
+        for h in 1...20 {
+            let k = Double(h)
+            voice += peaky
+                ? sin(2 * .pi * 120 * k * t) / k
+                : sin(2 * .pi * 120 * k * t + 2.399_963 * k) / (k * k)
+        }
+        let boom = 0.6 * sin(2 * .pi * 220 * t)
+        let rumble = 0.3 * sin(2 * .pi * 40 * t)
+        return Float(level * (syllables * (voice + boom) + rumble)) + Float.random(in: -0.001...0.001, using: &noise)
+    }
+    return roomTone + speech
+}
+
+@Suite("Natural chain")
+struct NaturalChainTests {
+    let take = fixtureTake()
+    var start: Int { Int(3 * rate) }
+
+    @Test func landsOnLoudnessAndPeakTargets() {
+        let (out, report) = NaturalChain.render(take, sampleRate: rate, startFrame: start)
+        let lufs = Loudness.integratedLUFS(out, sampleRate: rate)
+        #expect(abs(lufs - -16) < 0.5)
+        #expect(Loudness.truePeakDB(out) <= -1 + 0.05)
+        #expect(report.reachedTarget)
+        #expect(abs(report.outputLUFS - lufs) < 0.001)
+    }
+
+    @Test func otherTargetsWork() {
+        var settings = NaturalChain.Settings()
+        settings.targetLUFS = -14
+        let (out, _) = NaturalChain.render(take, sampleRate: rate, startFrame: start, settings: settings)
+        #expect(abs(Loudness.integratedLUFS(out, sampleRate: rate) - -14) < 0.5)
+        #expect(Loudness.truePeakDB(out) <= -1 + 0.05)
+    }
+
+    @Test func leavesOutTheRoomToneAndKeepsTheRest() {
+        let (out, _) = NaturalChain.render(take, sampleRate: rate, startFrame: start)
+        #expect(out.count == take.count - start)
+    }
+
+    @Test func removesRumbleAndTamesBoom() {
+        let speech = Array(take[start...])
+        let (out, _) = NaturalChain.render(take, sampleRate: rate, startFrame: start)
+        // Compare each band with the voice at 1.2 kHz, before and after.
+        // Narrow filters, so the 120 Hz voice doesn't leak into the 40 Hz reading.
+        func relative(_ x: [Float], _ f: Double) -> Double { bandDB(x, at: f, q: 20) - bandDB(x, at: 1_200, q: 20) }
+        #expect(relative(out, 40) - relative(speech, 40) < -20)
+        #expect(relative(out, 220) - relative(speech, 220) < -2)
+    }
+
+    @Test func aVeryPeakyTakeIsNotSquashed() {
+        let (out, report) = NaturalChain.render(fixtureTake(peaky: true), sampleRate: rate, startFrame: start)
+        #expect(!report.reachedTarget)
+        #expect(report.limitedDB <= 6 + 0.01)
+        #expect(report.outputLUFS < -16)
+        #expect(Loudness.truePeakDB(out) <= -1 + 0.05)
+    }
+
+    @Test func aNearSilentTakeIsNotBlownUp() {
+        let whisper = fixtureTake(level: 0.0002)
+        let (out, report) = NaturalChain.render(whisper, sampleRate: rate, startFrame: start)
+        #expect(!report.reachedTarget)
+        #expect(report.gainDB <= 30 + 1e-9)
+        #expect(Loudness.truePeakDB(out) <= -1 + 0.05)
+    }
+
+    @Test func silenceComesBackUnchanged() {
+        let silence = [Float](repeating: 0, count: 48_000)
+        let (out, report) = NaturalChain.render(silence, sampleRate: rate)
+        #expect(out == silence)
+        #expect(report.gainDB == 0)
+        #expect(!report.reachedTarget)
+    }
+}
+
+@Suite("WAV files")
+struct WAVFileTests {
+    @Test func floatRoundTrip() throws {
+        let samples: [Float] = [0, 0.5, -0.25, 1, -1, 0.123_456]
+        let audio = try WAVFile.decode(WAVFile.encode(samples, sampleRate: 48_000))
+        #expect(audio.samples == samples)
+        #expect(audio.sampleRate == 48_000)
+        #expect(audio.channelCount == 1)
+    }
+
+    @Test func readsStereo16BitPCMAsTheFirstChannel() throws {
+        var data = Data("RIFF".utf8)
+        func le32(_ v: UInt32) { withUnsafeBytes(of: v.littleEndian) { data.append(contentsOf: $0) } }
+        func le16(_ v: UInt16) { withUnsafeBytes(of: v.littleEndian) { data.append(contentsOf: $0) } }
+        le32(36 + 8)
+        data.append(contentsOf: Array("WAVEfmt ".utf8))
+        le32(16); le16(1); le16(2); le32(44_100); le32(44_100 * 4); le16(4); le16(16)
+        data.append(contentsOf: Array("data".utf8))
+        le32(8)
+        le16(UInt16(bitPattern: 16_384)); le16(0)
+        le16(UInt16(bitPattern: -32_768)); le16(0)
+        let audio = try WAVFile.decode(data)
+        #expect(audio.samples == [0.5, -1])
+        #expect(audio.sampleRate == 44_100)
+        #expect(audio.channelCount == 2)
+    }
+
+    @Test func rejectsOtherFiles() {
+        #expect(throws: WAVFile.WAVError.notWAV) { try WAVFile.decode(Data("hello".utf8)) }
+    }
+}

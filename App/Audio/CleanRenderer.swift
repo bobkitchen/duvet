@@ -1,0 +1,143 @@
+import AVFoundation
+import VoiceoverCore
+
+/// Renders cleaned copies of a take with the Natural chain: a 48 kHz, 32-bit
+/// float WAV and an AAC .m4a for sending. The take itself is never touched.
+///
+/// Runs off the main actor; everything it takes and returns is Sendable.
+enum CleanRenderer {
+    struct Output: Sendable {
+        let wav: URL
+        let m4a: URL
+        let report: NaturalChain.Report
+    }
+
+    enum RenderError: LocalizedError {
+        case unreadable
+        case empty
+
+        var errorDescription: String? {
+            switch self {
+            case .unreadable: "The take couldn't be read."
+            case .empty: "The take has nothing after the room tone to clean."
+            }
+        }
+    }
+
+    static let sampleRate = AudioRecorder.fileSampleRate
+
+    /// Cleans the take at `source`, leaving out the first `roomToneFrames`
+    /// frames, and writes `<baseName>.wav` and `<baseName>.m4a` in `folder`,
+    /// replacing earlier versions.
+    static func render(
+        source: URL,
+        roomToneFrames: Int,
+        to folder: URL,
+        baseName: String,
+        settings: NaturalChain.Settings
+    ) throws -> Output {
+        let samples = try readMono(source)
+        guard samples.count > roomToneFrames else { throw RenderError.empty }
+        let (cleaned, report) = NaturalChain.render(
+            samples, sampleRate: sampleRate, startFrame: roomToneFrames, settings: settings
+        )
+
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let wav = folder.appendingPathComponent(baseName + ".wav")
+        let m4a = folder.appendingPathComponent(baseName + ".m4a")
+        try write(cleaned, to: wav, settings: [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: sampleRate,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+        ])
+        try write(cleaned, to: m4a, settings: [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: sampleRate,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderBitRateKey: 160_000,
+        ])
+        return Output(wav: wav, m4a: m4a, report: report)
+    }
+
+    /// Channel 1 of the file at 48 kHz, resampling if it's at another rate
+    /// (a file dropped into the takes folder by hand, say).
+    private static func readMono(_ url: URL) throws -> [Float] {
+        let file = try AVAudioFile(forReading: url)
+        let format = file.processingFormat
+        guard file.length > 0,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(file.length))
+        else { throw RenderError.empty }
+        try file.read(into: buffer)
+        guard let channel = buffer.floatChannelData?[0] else { throw RenderError.unreadable }
+        let samples = Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+        if format.sampleRate == sampleRate { return samples }
+        return try resample(samples, from: format.sampleRate)
+    }
+
+    private static func resample(_ samples: [Float], from rate: Double) throws -> [Float] {
+        guard let inFormat = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
+              let outFormat = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1),
+              let converter = AVAudioConverter(from: inFormat, to: outFormat),
+              let input = AVAudioPCMBuffer(pcmFormat: inFormat, frameCapacity: AVAudioFrameCount(samples.count)),
+              let output = AVAudioPCMBuffer(
+                pcmFormat: outFormat,
+                frameCapacity: AVAudioFrameCount((Double(samples.count) * sampleRate / rate).rounded(.up)) + 1024
+              )
+        else { throw RenderError.unreadable }
+        converter.sampleRateConverterAlgorithm = AVSampleRateConverterAlgorithm_Mastering
+        converter.sampleRateConverterQuality = AVAudioQuality.max.rawValue
+        samples.withUnsafeBufferPointer { input.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
+        input.frameLength = AVAudioFrameCount(samples.count)
+
+        nonisolated(unsafe) var supplied = false
+        var error: NSError?
+        let status = converter.convert(to: output, error: &error) { _, inputStatus in
+            if supplied {
+                inputStatus.pointee = .endOfStream
+                return nil
+            }
+            supplied = true
+            inputStatus.pointee = .haveData
+            return input
+        }
+        if let error { throw error }
+        guard status != .error, let channel = output.floatChannelData?[0] else { throw RenderError.unreadable }
+        return Array(UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
+    }
+
+    /// Writes through a temporary file in the same folder, then swaps it in,
+    /// so a failed render never leaves half a file behind.
+    private static func write(_ samples: [Float], to url: URL, settings: [String: Any]) throws {
+        let temp = url.deletingLastPathComponent()
+            .appendingPathComponent(".\(UUID().uuidString).\(url.pathExtension)")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        do {
+            let file = try AVAudioFile(
+                forWriting: temp, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false
+            )
+            let chunk = 32_768
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(chunk))
+            else { throw RenderError.unreadable }
+            var offset = 0
+            while offset < samples.count {
+                let count = min(chunk, samples.count - offset)
+                samples.withUnsafeBufferPointer { all in
+                    buffer.floatChannelData![0].update(from: all.baseAddress! + offset, count: count)
+                }
+                buffer.frameLength = AVAudioFrameCount(count)
+                try file.write(from: buffer)
+                offset += count
+            }
+            file.close()
+        }
+        if FileManager.default.fileExists(atPath: url.path) {
+            _ = try FileManager.default.replaceItemAt(url, withItemAt: temp)
+        } else {
+            try FileManager.default.moveItem(at: temp, to: url)
+        }
+    }
+}

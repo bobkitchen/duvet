@@ -291,9 +291,83 @@ final class RecorderModel {
             // Leave out the file of a take still being recorded.
             let inProgress = pending?.url.lastPathComponent
             takes = try store.list().filter { $0.fileName != inProgress }
+            cleanedFileNames = Set(takes.filter { FileManager.default.fileExists(atPath: cleanedURL(for: $0).path) }.map(\.fileName))
         } catch {
             fail(error)
         }
+    }
+
+    // MARK: Cleaning
+
+    /// Takes being cleaned right now.
+    private(set) var cleaning: Set<UUID> = []
+    /// File names of takes that have a cleaned copy.
+    private(set) var cleanedFileNames: Set<String> = []
+    @ObservationIgnored private var cleanSettings = NaturalChain.Settings()
+
+    var cleanedFolder: URL { store.folder.appendingPathComponent("Cleaned", isDirectory: true) }
+
+    func isCleaned(_ take: Take) -> Bool { cleanedFileNames.contains(take.fileName) }
+
+    /// "Cleaned/<take file name> (Natural).wav", or .m4a.
+    func cleanedURL(for take: Take, fileExtension: String = "wav") -> URL {
+        Self.cleanedURL(forFileName: take.fileName, in: cleanedFolder, fileExtension: fileExtension)
+    }
+
+    private static func cleanedBaseName(forFileName fileName: String) -> String {
+        (fileName as NSString).deletingPathExtension + " (Natural)"
+    }
+
+    private static func cleanedURL(forFileName fileName: String, in folder: URL, fileExtension: String) -> URL {
+        folder.appendingPathComponent(cleanedBaseName(forFileName: fileName) + "." + fileExtension)
+    }
+
+    /// Cleans a take with the Natural chain. The take itself is left as it is.
+    func clean(_ take: Take) async {
+        guard !cleaning.contains(take.id) else { return }
+        cleaning.insert(take.id)
+        defer { cleaning.remove(take.id) }
+        if player.playingID == take.cleanedPlaybackID { player.stop() }
+
+        let source = store.url(for: take)
+        let roomTone = take.roomTone.map { Int($0.endFrame) } ?? 0
+        let folder = cleanedFolder
+        let baseName = Self.cleanedBaseName(forFileName: take.fileName)
+        let settings = cleanSettings
+        do {
+            let output = try await Task.detached(priority: .userInitiated) {
+                try CleanRenderer.render(
+                    source: source, roomToneFrames: roomTone, to: folder, baseName: baseName, settings: settings
+                )
+            }.value
+            if !output.report.reachedTarget, output.report.outputLUFS.isFinite {
+                let level = output.report.outputLUFS.formatted(.number.precision(.fractionLength(0)))
+                errorMessage = "“\(take.name)” was cleaned, but it's quieter than usual (\(level) LUFS): the recording was very quiet or had sharp peaks."
+            }
+        } catch {
+            fail(error)
+        }
+        reloadTakes()
+    }
+
+    func toggleCleanedPlayback(_ take: Take) {
+        do {
+            try player.toggle(id: take.cleanedPlaybackID, url: cleanedURL(for: take))
+        } catch {
+            fail(error)
+        }
+    }
+
+    /// Shows the .m4a, the file to send, in Finder.
+    func revealCleaned(_ take: Take) {
+        let m4a = cleanedURL(for: take, fileExtension: "m4a")
+        let file = FileManager.default.fileExists(atPath: m4a.path) ? m4a : cleanedURL(for: take)
+        NSWorkspace.shared.activateFileViewerSelecting([file.resolvingSymlinksInPath()])
+    }
+
+    private func cleanedFiles(forFileName fileName: String) -> [URL] {
+        ["wav", "m4a"].map { Self.cleanedURL(forFileName: fileName, in: cleanedFolder, fileExtension: $0) }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 
     func url(for take: Take) -> URL {
@@ -310,8 +384,14 @@ final class RecorderModel {
 
     func rename(_ take: Take, to name: String) {
         do {
-            if player.playingID == take.id { player.stop() }
-            try store.rename(take, to: name)
+            if player.playingID == take.id || player.playingID == take.cleanedPlaybackID { player.stop() }
+            let cleaned = cleanedFiles(forFileName: take.fileName)
+            let renamed = try store.rename(take, to: name)
+            // Cleaned copies follow the take's new name.
+            for url in cleaned {
+                let target = Self.cleanedURL(forFileName: renamed.fileName, in: cleanedFolder, fileExtension: url.pathExtension)
+                try? FileManager.default.moveItem(at: url, to: target)
+            }
         } catch TakeStore.StoreError.invalidName {
             errorMessage = "A take needs a name."
         } catch {
@@ -321,10 +401,14 @@ final class RecorderModel {
     }
 
     func moveToTrash(_ take: Take) {
-        if player.playingID == take.id { player.stop() }
+        if player.playingID == take.id || player.playingID == take.cleanedPlaybackID { player.stop() }
         do {
+            let cleaned = cleanedFiles(forFileName: take.fileName)
             try store.delete(take) { url in
                 try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            }
+            for url in cleaned {
+                try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
             }
         } catch {
             fail(error)
@@ -380,5 +464,15 @@ final class RecorderModel {
 
     private func fail(_ error: Error) {
         errorMessage = error.localizedDescription
+    }
+}
+
+extension Take {
+    /// A second id for playing the cleaned copy, so the player can tell it
+    /// apart from the take itself.
+    var cleanedPlaybackID: UUID {
+        var bytes = id.uuid
+        bytes.15 ^= 0xFF
+        return UUID(uuid: bytes)
     }
 }
