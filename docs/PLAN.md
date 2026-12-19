@@ -88,6 +88,7 @@ Ground rules that hold for all of them:
 - New settings get defaults, so sidecars and the takes index written by earlier versions still load.
 
 ### M7 — Share and export
+*Status: built. Share button and drag-out on every take; Export… (⌘E) with To Send, For an Editor and Custom. FLAC is 24-bit only (macOS's encoder); AIFF is written as plain AIFF in `VoiceoverCore`, since macOS's own writer makes AIFF-C. Cleaned M4As are now 256 kbps. `--export-test` exports the newest take in every format.*
 *Done when a cleaned take can be sent from the app in one click, and an editor can be given a WAV with metadata, the raw take, an unmastered clean, or (after M9) stems.*
 - **Share:** a Share button on each take and in the panel (Mail, Messages, AirDrop, Notes), using `ShareLink`. It sends the M4A by default.
 - **Drag out:** drag a take from the list into Mail, Finder or an editing program. The cleaned copy goes if there is one, otherwise the raw take. Holding Option drags the WAV instead of the M4A.

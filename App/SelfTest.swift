@@ -28,8 +28,8 @@ enum SelfTest {
     }
 
     /// Hidden `--export-test` launch argument: exports the newest take in
-    /// every preset and format into the app's temporary folder, prints each
-    /// file and quits. Checks the export path inside the sandbox.
+    /// every preset and format into "Export Test" beside the takes, prints
+    /// each file and quits. Checks the export path inside the sandbox.
     static let exportArgument = "--export-test"
 
     static func runExport(model: RecorderModel) async {
@@ -37,7 +37,7 @@ enum SelfTest {
             report("EXPORT-TEST FAILED no takes")
             exit(1)
         }
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("export-test", isDirectory: true)
+        let root = model.cleanedFolder.deletingLastPathComponent().appendingPathComponent("Export Test", isDirectory: true)
         try? FileManager.default.removeItem(at: root)
         let saved = model.exportSettings
         defer { model.exportSettings = saved }
