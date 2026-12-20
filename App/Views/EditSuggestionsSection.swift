@@ -2,26 +2,26 @@ import SwiftUI
 import VoiceoverCore
 
 extension TranscriptStore {
-    /// Suggested cuts for `take` from its words, inside its trim.
+    /// Suggested cuts for `take`: retakes and fillers from its words, and
+    /// long pauses from its audio (once found), inside its trim.
     func suggestions(for take: Take) -> [EditSuggestions.Suggestion] {
         let words = words(for: take.id)
-        guard !words.isEmpty else { return [] }
-        let rate = CleanRenderer.sampleRate
-        let duration = take.duration ?? .infinity
-        let earliest = Double(take.contentStartFrame) / rate
-        let lower = max(earliest, take.trim?.startSeconds ?? 0)
-        let upper = min(duration, take.trim?.endSeconds ?? duration)
-        return EditSuggestions.find(in: words, within: lower...max(lower, upper))
+        let wordCuts = words.isEmpty ? [] :
+            EditSuggestions.find(in: words, within: Self.keptRange(of: take)).filter { $0.kind != .pause }
+        let pauses = (pauses[take.id]?.found ?? []).filter { pause in
+            !wordCuts.contains { $0.start < pause.end && pause.start < $0.end }
+        }
+        return (wordCuts + pauses).sorted { $0.start < $1.start }
     }
 }
 
 extension TranscriptStore {
     /// Suggestions not yet cut or kept.
     func pendingSuggestions(for take: Take) -> [EditSuggestions.Suggestion] {
-        let cuts = Set(take.cuts ?? [])
+        let cuts = (take.cuts ?? []).map(\.seconds)
         let kept = Set(take.keptSuggestions ?? [])
-        return suggestions(for: take).filter {
-            !cuts.contains($0.cut(sampleRate: CleanRenderer.sampleRate)) && !kept.contains($0.id)
+        return suggestions(for: take).filter { s in
+            !kept.contains(s.id) && !cuts.contains { $0.lowerBound < s.end && s.start < $0.upperBound }
         }
     }
 }

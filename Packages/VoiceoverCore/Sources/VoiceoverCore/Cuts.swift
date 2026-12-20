@@ -136,6 +136,14 @@ public enum EditSuggestions {
         /// The words just after, that are kept ("I'm the vice president").
         public var kept: String
 
+        public init(kind: TakeCut.Kind, start: Double, end: Double, removed: String, kept: String) {
+            self.kind = kind
+            self.start = start
+            self.end = end
+            self.removed = removed
+            self.kept = kept
+        }
+
         public var id: String { "\(kind.rawValue)-\(Int((start * 1000).rounded()))-\(Int((end * 1000).rounded()))" }
     }
 

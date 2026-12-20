@@ -428,17 +428,56 @@ private struct WordLane: View {
         }
     }
 
+    /// A word, or (in the Edit tab) a marker for a long pause between words.
+    struct Token {
+        var word: WordCheck.Word
+        var wordIndex: Int?
+        var pause: EditSuggestions.Suggestion?
+    }
+
+    private func tokens(_ words: [WordCheck.Word]) -> [Token] {
+        var tokens = words.enumerated().map { Token(word: $0.element, wordIndex: $0.offset) }
+        guard editing else { return tokens }
+        let kept = Set(take.keptSuggestions ?? [])
+        for pause in transcripts.suggestions(for: take) where pause.kind == .pause && !kept.contains(pause.id) {
+            let length = pause.end - pause.start + EditSuggestions.keptPause
+            let marker = Token(word: WordCheck.Word(text: String(format: "‖ %.1f s", length), start: pause.start, end: pause.end),
+                               pause: pause)
+            let at = tokens.firstIndex { $0.word.start >= pause.start } ?? tokens.count
+            tokens.insert(marker, at: at)
+        }
+        return tokens
+    }
+
     private func lane(_ words: [WordCheck.Word]) -> some View {
-        let placed = Self.layout(words, width: width)
+        let tokens = tokens(words)
+        let placed = Self.layout(tokens.map(\.word), width: width)
         let height = (placed.map(\.rect.maxY).max() ?? Self.rowHeight)
         let time = model.playhead(for: take)
         let cuts = (take.cuts ?? []).map(\.seconds)
         let suggested = transcripts.pendingSuggestions(for: take).map { $0.start...$0.end }
         let selected = model.wordSelection.flatMap { $0.takeID == take.id ? $0.words : nil }
+        /// The word a token stands for (a pause: the word after it, or before at the end).
+        func wordIndex(_ token: Int) -> Int {
+            if let index = tokens[token].wordIndex { return index }
+            return tokens[token...].compactMap(\.wordIndex).first ?? tokens[..<token].compactMap(\.wordIndex).last ?? 0
+        }
         return Canvas { context, _ in
             for (index, item) in placed.enumerated() {
+                let token = tokens[index]
                 let middle = (item.word.start + item.word.end) / 2
                 let isCut = cuts.contains { $0.contains(middle) }
+                if token.pause != nil {
+                    let color = isCut ? Color.flatInk3 : Color.flatWarn
+                    context.fill(Path(roundedRect: item.rect.insetBy(dx: -3, dy: 1.5), cornerRadius: 4),
+                                 with: .color(color.opacity(isCut ? 0.08 : 0.14)))
+                    let text = Text(item.word.text)
+                        .font(.system(size: 11, weight: .medium))
+                        .strikethrough(isCut)
+                        .foregroundStyle(color)
+                    context.draw(text, at: CGPoint(x: item.rect.minX, y: item.rect.midY), anchor: .leading)
+                    continue
+                }
                 let isSuggested = !isCut && suggested.contains { $0.contains(middle) }
                 let cut = !kept.contains(middle) || isCut
                 var color = Color.flatInk2
@@ -455,7 +494,7 @@ private struct WordLane: View {
                                      with: .color(Color.flatWarn.opacity(0.12)))
                     }
                 }
-                if let selected, selected.contains(index) {
+                if let selected, let w = token.wordIndex, selected.contains(w) {
                     context.fill(Path(roundedRect: item.rect.insetBy(dx: -3, dy: 0), cornerRadius: 3),
                                  with: .color(Color.flatInk.opacity(0.16)))
                 }
@@ -472,27 +511,32 @@ private struct WordLane: View {
         .contentShape(.rect)
         .gesture(DragGesture(minimumDistance: 0)
             .onChanged { value in
-                if anchor == nil { anchor = Self.index(at: value.startLocation, in: placed) }
+                if anchor == nil { anchor = Self.index(at: value.startLocation, in: placed).map(wordIndex) }
                 guard editing, let anchor, hypot(value.translation.width, value.translation.height) > 3,
-                      let current = Self.index(at: value.location, in: placed, nearest: true) else { return }
+                      let current = Self.index(at: value.location, in: placed, nearest: true).map(wordIndex) else { return }
                 select(min(anchor, current)...max(anchor, current), of: words)
             }
             .onEnded { value in
                 defer { anchor = nil }
                 guard hypot(value.translation.width, value.translation.height) <= 3 else { return }
-                guard let index = Self.index(at: value.location, in: placed) else {
+                guard let hit = Self.index(at: value.location, in: placed) else {
                     if editing { model.wordSelection = nil }
                     return
                 }
-                let word = words[index]
-                guard editing else { return model.play(take, at: word.start) }
-                let middle = (word.start + word.end) / 2
+                let token = tokens[hit]
+                let middle = (token.word.start + token.word.end) / 2
+                guard editing else { return model.play(take, at: token.word.start) }
                 if cuts.contains(where: { $0.contains(middle) }) {
                     model.restoreCut(at: middle, for: take)
-                } else if NSEvent.modifierFlags.contains(.shift), let selected {
-                    select(min(selected.lowerBound, index)...max(selected.upperBound, index), of: words)
-                } else {
-                    select(index...index, of: words)
+                } else if let pause = token.pause {
+                    model.wordSelection = nil
+                    model.setCuts((take.cuts ?? []) + [pause.cut(sampleRate: CleanRenderer.sampleRate)], for: take)
+                } else if let index = token.wordIndex {
+                    if NSEvent.modifierFlags.contains(.shift), let selected {
+                        select(min(selected.lowerBound, index)...max(selected.upperBound, index), of: words)
+                    } else {
+                        select(index...index, of: words)
+                    }
                 }
             })
         .padding(.top, 4)
@@ -500,7 +544,7 @@ private struct WordLane: View {
         .accessibilityLabel("Words")
         .accessibilityValue(words.map(\.text).joined(separator: " "))
         .help(editing
-              ? "Click or drag across words to select them, then press Delete to remove them. Click a crossed-out word to put it back."
+              ? "Click or drag across words to select them, then press Delete to remove them. Click a pause (‖) to shorten it. Click anything crossed out to put it back."
               : "Click a word to play from it")
     }
 

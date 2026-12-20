@@ -11,6 +11,8 @@ struct EditTab: View {
 
     /// Stepping through the suggestions one at a time.
     @State private var reviewing = false
+    /// Pauses longer than this are suggested for shortening.
+    @AppStorage("pauseLongerThan") private var pauseLongerThan = EditSuggestions.longPause
 
     private var pending: [EditSuggestions.Suggestion] { transcripts.pendingSuggestions(for: take) }
     private var selection: RecorderModel.WordSelection? {
@@ -20,7 +22,7 @@ struct EditTab: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text("Edit what's said: select words above and press Delete to remove them. Click a crossed-out word to put it back. Your recording is never changed.")
+                Text("Edit what's said: select words above and press Delete to remove them. Click a pause (‖) to shorten it, or anything crossed out to put it back. Your recording is never changed.")
                     .font(.flatMeta)
                     .foregroundStyle(Color.flatInk2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -38,11 +40,15 @@ struct EditTab: View {
                 note("The words couldn't be transcribed for this take, so there's nothing to edit here. You can still trim it with the handles on the waveform.")
             case .ready:
                 if let selection { selectionCard(selection) }
+                pausesRow
                 suggestions
                 cutsRow
             }
         }
         .padding(.top, 16)
+        .task(id: "\(take.id)-\(take.trim?.startFrame ?? 0)-\(take.trim?.endFrame ?? 0)-\(pauseLongerThan)") {
+            await transcripts.findPauses(in: take, url: model.url(for: take), longerThan: pauseLongerThan)
+        }
         .onDisappear { model.wordSelection = nil }
         .onChange(of: take.id) { reviewing = false; model.wordSelection = nil }
     }
@@ -79,6 +85,30 @@ struct EditTab: View {
         }
     }
 
+    // MARK: Pauses
+
+    private var pausesRow: some View {
+        HStack(spacing: 10) {
+            Text("Shorten pauses longer than")
+                .font(.flatMeta)
+                .foregroundStyle(Color.flatInk2)
+            FlatSegmentedPicker(label: "Pauses longer than", selection: $pauseLongerThan,
+                                options: [0.5, 0.8, 1.2]) { String(format: "%.1f s", $0) }
+                .frame(width: 170)
+            Spacer()
+            if transcripts.findingPauses.contains(take.id) {
+                ProgressView().controlSize(.mini)
+            }
+            Button("Find Pauses") {
+                Task { await transcripts.findPauses(in: take, url: model.url(for: take), longerThan: pauseLongerThan, force: true) }
+            }
+            .buttonStyle(.flatQuiet)
+            .font(.system(size: 12, weight: .medium))
+            .disabled(transcripts.findingPauses.contains(take.id))
+            .help("Listen to the recording for pauses, and suggest shortening each to \(String(format: "%.1f", EditSuggestions.keptPause)) s")
+        }
+    }
+
     // MARK: Suggestions
 
     @ViewBuilder
@@ -109,6 +139,10 @@ struct EditTab: View {
                 .buttonStyle(.flatProminent)
                 .help("Remove every suggested cut")
             }
+        } else if transcripts.pauses[take.id] != nil, !transcripts.findingPauses.contains(take.id) {
+            note(transcripts.suggestions(for: take).isEmpty
+                 ? "No long pauses, retakes or filler words found."
+                 : "Every suggestion has been dealt with.")
         }
     }
 

@@ -24,6 +24,38 @@ final class TranscriptStore {
 
     func state(for id: UUID) -> State? { states[id] }
 
+    /// Long pauses found in each take's audio (`PauseFinder`), and the
+    /// settings they were found with.
+    private(set) var pauses: [UUID: (key: String, found: [EditSuggestions.Suggestion])] = [:]
+    private(set) var findingPauses: Set<UUID> = []
+
+    /// Listens to the take for pauses longer than `longerThan`, inside its trim.
+    func findPauses(in take: Take, url: URL, longerThan: Double, force: Bool = false) async {
+        let range = Self.keptRange(of: take)
+        let key = "\(longerThan)-\(range.lowerBound)-\(range.upperBound)"
+        guard force || pauses[take.id]?.key != key, !findingPauses.contains(take.id) else { return }
+        findingPauses.insert(take.id)
+        defer { findingPauses.remove(take.id) }
+        let words = words(for: take.id)
+        let found = await Task.detached(priority: .userInitiated) { () -> [EditSuggestions.Suggestion] in
+            guard let samples = try? CleanRenderer.readMono(url) else { return [] }
+            let region = take.region(totalFrames: samples.count)
+            let tone = region.roomToneFrames > 0 ? region.roomToneStart..<(region.roomToneStart + region.roomToneFrames) : nil
+            return PauseFinder.find(samples, sampleRate: CleanRenderer.sampleRate, within: range,
+                                    roomTone: tone, longerThan: longerThan, words: words)
+        }.value
+        pauses[take.id] = (key, found)
+    }
+
+    /// The part of a take that's kept: after its room tone, inside its trim.
+    static func keptRange(of take: Take) -> ClosedRange<Double> {
+        let rate = CleanRenderer.sampleRate
+        let duration = take.duration ?? .infinity
+        let lower = max(Double(take.contentStartFrame) / rate, take.trim?.startSeconds ?? 0)
+        let upper = min(duration, take.trim?.endSeconds ?? duration)
+        return lower...max(lower, upper)
+    }
+
     func words(for id: UUID) -> [WordCheck.Word] {
         if case .ready(let words) = states[id] { return words }
         return []

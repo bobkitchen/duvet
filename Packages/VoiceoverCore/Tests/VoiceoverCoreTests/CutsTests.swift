@@ -120,3 +120,22 @@ struct RemovingWordsTests {
         #expect(abs(last.upperBound - 2.65) < 1e-9)
     }
 }
+
+@Suite("Pause finder")
+struct PauseFinderTests {
+    /// Tone, then voice / silence / voice / trailing silence.
+    @Test func findsPausesInTheAudio() {
+        let rate = 16_000.0
+        func noise(_ s: Double, _ amp: Float) -> [Float] { (0..<Int(s * rate)).map { _ in Float.random(in: -amp...amp) } }
+        func voice(_ s: Double) -> [Float] { (0..<Int(s * rate)).map { Float(sin(Double($0) * 0.07)) * 0.3 } }
+        let tone = noise(2, 0.002)
+        let x = tone + voice(2) + noise(1.5, 0.002) + voice(2) + noise(0.4, 0.002) + voice(1) + noise(1.2, 0.002)
+        let pauses = PauseFinder.find(x, sampleRate: rate, within: 2...(Double(x.count) / rate),
+                                      roomTone: 0..<tone.count)
+        #expect(pauses.count == 2)
+        // The middle pause keeps 0.4 s: cut 1.1 s of 1.5.
+        #expect(abs((pauses[0].end - pauses[0].start) - 1.1) < 0.06)
+        // The trailing one is cut to the end of the range, keeping 0.2 s.
+        #expect(abs(pauses[1].end - Double(x.count) / rate) < 0.03)
+    }
+}
