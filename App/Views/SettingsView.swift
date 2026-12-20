@@ -1,0 +1,240 @@
+import AppKit
+import SwiftUI
+
+/// Voiceover ▸ Settings… (⌘,): General and Assistants.
+struct SettingsView: View {
+    enum Pane: String { case general, assistants }
+
+    @AppStorage("settingsTab") private var tab: Pane = .general
+
+    var body: some View {
+        TabView(selection: $tab) {
+            Tab("General", systemImage: "gearshape", value: .general) {
+                GeneralSettings()
+            }
+            Tab("Assistants", systemImage: "sparkles", value: .assistants) {
+                AssistantSettings()
+            }
+        }
+        .frame(width: 540)
+        .tint(.flatInk)
+    }
+}
+
+// MARK: - General
+
+private struct GeneralSettings: View {
+    @Environment(RecorderModel.self) private var model
+    @Environment(Updater.self) private var updater
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsSection("Takes") {
+                HStack(spacing: 10) {
+                    Image(systemName: "folder").foregroundStyle(Color.flatInk2)
+                    Text(model.store.folder.path(percentEncoded: false).replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+                        .font(.flatMeta)
+                        .foregroundStyle(Color.flatInk)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 8)
+                    Button("Show in Finder") { model.openTakesFolder() }
+                        .buttonStyle(.flat)
+                }
+                Text("Your recordings, their cleaned copies and exports live here. Originals are never changed.")
+                    .font(.flatMeta).foregroundStyle(Color.flatInk2)
+            }
+            Hairline()
+            SettingsSection("Updates") {
+                if updater.isAvailable {
+                    @Bindable var updater = updater
+                    Toggle("Check for updates automatically", isOn: $updater.automaticallyChecks)
+                        .toggleStyle(.flatSwitch)
+                        .font(.flatLabel)
+                        .foregroundStyle(Color.flatInk)
+                    HStack {
+                        Text("Version \(Bundle.main.shortVersion)").font(.flatMeta).foregroundStyle(Color.flatInk2)
+                        Spacer()
+                        Button("Check Now") { updater.checkForUpdates() }.buttonStyle(.flat)
+                    }
+                } else {
+                    Text("Version \(Bundle.main.shortVersion). This build doesn't update itself.")
+                        .font(.flatMeta).foregroundStyle(Color.flatInk2)
+                }
+            }
+        }
+        .padding(.vertical, 6)
+    }
+}
+
+// MARK: - Assistants
+
+/// Connect Claude (or any MCP client) so it can see, hear and control
+/// Voiceover.
+struct AssistantSettings: View {
+    @Environment(AssistantHub.self) private var hub
+    @State private var copied: String?
+    @State private var installing = false
+    @State private var installMessage: String?
+
+    private var relay: String { AssistantHub.relayURL.path }
+    private var claudeCode: String { "claude mcp add --scope user voiceover -- \"\(relay)\"" }
+
+    var body: some View {
+        @Bindable var hub = hub
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsSection(nil) {
+                Toggle(isOn: $hub.isEnabled) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Let assistants connect").font(.flatLabel).foregroundStyle(Color.flatInk)
+                        Text("Claude, or any app that speaks MCP, can see what Voiceover is doing, look at and listen to your takes, and use the same controls you do.")
+                            .font(.flatMeta).foregroundStyle(Color.flatInk2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .toggleStyle(.flatSwitch)
+                status
+            }
+            Hairline()
+            SettingsSection("Claude app") {
+                HStack(alignment: .center, spacing: 12) {
+                    Text("Adds Voiceover to Claude as an extension. Claude asks you to confirm, then it's ready.")
+                        .font(.flatMeta).foregroundStyle(Color.flatInk2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Button(installing ? "Opening Claude…" : "Connect to Claude") { connectDesktop() }
+                        .buttonStyle(.flatProminent)
+                        .disabled(installing || !hub.isEnabled)
+                }
+                if let installMessage {
+                    Text(installMessage).font(.flatMeta).foregroundStyle(Color.flatInk2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Hairline()
+            SettingsSection("Claude Code") {
+                Text("Run this once in Terminal, then ask Claude to, say, “clean my latest take and check how it sounds”.")
+                    .font(.flatMeta).foregroundStyle(Color.flatInk2)
+                    .fixedSize(horizontal: false, vertical: true)
+                snippet(claudeCode, id: "code")
+            }
+            Hairline()
+            SettingsSection("Other apps") {
+                Text("Any MCP client can run Voiceover's connector as a local (stdio) server:")
+                    .font(.flatMeta).foregroundStyle(Color.flatInk2)
+                snippet(relay, id: "path")
+            }
+        }
+        .padding(.vertical, 6)
+    }
+
+    @ViewBuilder private var status: some View {
+        HStack(spacing: 8) {
+            if !hub.isEnabled {
+                Circle().fill(Color.flatInk3).frame(width: 7, height: 7)
+                Text("Off").font(.flatMeta).foregroundStyle(Color.flatInk2)
+            } else if let error = hub.listenerError {
+                Circle().fill(Color.flatWarn).frame(width: 7, height: 7)
+                Text(error).font(.flatMeta).foregroundStyle(Color.flatWarn)
+            } else if hub.clients.isEmpty {
+                Circle().fill(Color.flatInk3).frame(width: 7, height: 7)
+                Text("No assistant connected. Set one up below; it opens Voiceover when it needs it.")
+                    .font(.flatMeta).foregroundStyle(Color.flatInk2)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Circle().fill(Color.flatGood).frame(width: 7, height: 7)
+                Text("Connected: " + hub.clients.map(\.name).joined(separator: ", ")
+                     + (hub.activity.map { " · \($0)…" } ?? ""))
+                    .font(.flatMeta).foregroundStyle(Color.flatInk)
+            }
+        }
+    }
+
+    private func connectDesktop() {
+        installing = true
+        installMessage = nil
+        Task {
+            do {
+                try await ClaudeDesktopExtension.install()
+                installMessage = "In Claude, choose Install. Then start a chat and ask it about your takes."
+            } catch {
+                installMessage = error.localizedDescription
+            }
+            installing = false
+        }
+    }
+
+    private func snippet(_ text: String, id: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(text)
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(Color.flatInk)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(copied == id ? "Copied" : "Copy") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+                copied = id
+                Task {
+                    try? await Task.sleep(for: .seconds(1.5))
+                    if copied == id { copied = nil }
+                }
+            }
+            .buttonStyle(.flat)
+        }
+        .padding(10)
+        .background(Color.flatField, in: .rect(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.flatFieldLine))
+    }
+}
+
+private struct SettingsSection<Content: View>: View {
+    let title: String?
+    @ViewBuilder let content: Content
+
+    init(_ title: String?, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title { Text(title).font(.flatHeading).foregroundStyle(Color.flatInk) }
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+    }
+}
+
+/// In the toolbar while an assistant is connected: who, and what it's doing.
+struct AssistantChip: View {
+    @Environment(AssistantHub.self) private var hub
+    @Environment(\.openSettings) private var openSettings
+    @AppStorage("settingsTab") private var tab: SettingsView.Pane = .general
+
+    var body: some View {
+        Button {
+            tab = .assistants
+            openSettings()
+        } label: {
+            HStack(spacing: 6) {
+                Circle().fill(Color.flatGood).frame(width: 7, height: 7)
+                Text(hub.activity ?? hub.clients.first?.name ?? "Assistant")
+                    .lineLimit(1)
+                    .frame(maxWidth: 220)
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(Color.flatInk)
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            .background(Color.flatFill, in: .rect(cornerRadius: 6))
+            .contentShape(.rect(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+        .help("\(hub.clients.map(\.name).joined(separator: ", ")) connected. Click for Assistants settings.")
+        .accessibilityLabel("Assistant connected: \(hub.clients.map(\.name).joined(separator: ", "))")
+    }
+}

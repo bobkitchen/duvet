@@ -24,7 +24,6 @@ struct VoiceoverApp: App {
             CommandGroup(after: .newItem) {
                 Button("Open Takes Folder") { appDelegate.model.openTakesFolder() }
                     .keyboardShortcut("o", modifiers: [.command, .shift])
-                AssistantCommand()
             }
             CommandGroup(replacing: .importExport) {
                 Button("Import…") { appDelegate.model.chooseFilesToImport() }
@@ -36,14 +35,12 @@ struct VoiceoverApp: App {
             }
         }
 
-        Window("Connect an Assistant", id: AssistantWindow.id) {
-            AssistantWindow()
+        Settings {
+            SettingsView()
+                .environment(appDelegate.model)
                 .environment(appDelegate.assistants)
-                .tint(.flatInk)
+                .environment(appDelegate.updater)
         }
-        .windowResizability(.contentSize)
-        .restorationBehavior(.disabled)
-        .defaultPosition(.center)
 
         Window("About Voiceover", id: AboutWindow.id) {
             AboutWindow()
@@ -102,14 +99,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         assistants.stop()
         model.finishForQuit()
-    }
-}
-
-private struct AssistantCommand: View {
-    @Environment(\.openWindow) private var openWindow
-
-    var body: some View {
-        Button("Connect an Assistant…") { openWindow(id: AssistantWindow.id) }
     }
 }
 
