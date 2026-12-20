@@ -255,6 +255,15 @@ extension CleanOptions {
         }
 
         /// Every part at full level: the split would change nothing.
+        /// The gains a cleaned copy is made with. Solo is for listening: it
+        /// never decides what's in the file, so soloing a part set to Off
+        /// can't produce a silent copy. Mute and the faders still count.
+        public var renderGains: VoiceSplit.Gains {
+            var unsoloed = self
+            for part in VoiceSplit.Part.allCases { unsoloed[part].solo = false }
+            return unsoloed.gains
+        }
+
         public var isUnity: Bool { gains == .unity }
 
         /// "0 dB", "-24 dB", "off", "muted", in plain ASCII for metadata.

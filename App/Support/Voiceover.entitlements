@@ -17,6 +17,11 @@
 	<!-- Downloads the Studio model from Hugging Face on first use -->
 	<key>com.apple.security.network.client</key>
 	<true/>
+	<!-- Shared with voiceover-mcp: the socket assistants connect through -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>$(TeamIdentifierPrefix)voiceover</string>
+	</array>
 	<!-- Sparkle's installer, from a sandboxed app -->
 	<key>com.apple.security.temporary-exception.mach-lookup.global-name</key>
 	<array>

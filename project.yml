@@ -31,6 +31,9 @@ packages:
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     from: "2.9.0"
+  MCP:
+    url: https://github.com/modelcontextprotocol/swift-sdk
+    from: "1.0.0"
 
 targets:
   Voiceover:
@@ -44,6 +47,13 @@ targets:
     dependencies:
       - package: VoiceoverCore
       - package: Sparkle
+      - package: MCP
+      # The relay that assistants (Claude Desktop, Claude Code…) launch to reach the app.
+      - target: voiceover-mcp
+        embed: true
+        codeSign: true
+        copy:
+          destination: executables
     configFiles:
       Debug: Config/Signing.xcconfig      # DEVELOPMENT_TEAM lives here (and in a local override)
       Release: Config/Signing.xcconfig
@@ -57,6 +67,31 @@ targets:
         ENABLE_APP_SANDBOX: YES
         ENABLE_HARDENED_RUNTIME: YES
         COMBINE_HIDPI_IMAGES: YES
+
+  # A tiny stdio relay: an assistant launches it, and it passes MCP messages to
+  # and from the running app over a socket in the shared app group container.
+  voiceover-mcp:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Helper
+        excludes:
+          - "*.plist"
+          - "*.entitlements"
+    configFiles:
+      Debug: Config/Signing.xcconfig
+      Release: Config/Signing.xcconfig
+    settings:
+      base:
+        PRODUCT_NAME: voiceover-mcp
+        PRODUCT_BUNDLE_IDENTIFIER: com.bobkitchen.voiceover.mcp
+        INFOPLIST_FILE: Helper/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CREATE_INFOPLIST_SECTION_IN_BINARY: YES
+        CODE_SIGN_ENTITLEMENTS: Helper/voiceover-mcp.entitlements
+        ENABLE_APP_SANDBOX: YES
+        ENABLE_HARDENED_RUNTIME: YES
+        SKIP_INSTALL: YES
 
 schemes:
   Voiceover:

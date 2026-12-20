@@ -4,6 +4,7 @@ import VoiceoverCore
 
 struct ContentView: View {
     @Environment(RecorderModel.self) private var model
+    @Environment(AssistantHub.self) private var assistants
     @AppStorage("showsCleaningPanel") private var showsCleaningPanel = true
     @State private var waveforms = WaveformStore()
     @State private var dropTargeted = false
@@ -64,6 +65,13 @@ struct ContentView: View {
             if model.isTakeInProgress {
                 ToolbarItem(placement: .primaryAction) {
                     RecordingPill()
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
+
+            if !assistants.clients.isEmpty {
+                ToolbarItem(placement: .primaryAction) {
+                    AssistantChip()
                 }
                 .sharedBackgroundVisibility(.hidden)
             }
