@@ -45,6 +45,12 @@ public struct Take: Identifiable, Codable, Sendable, Equatable {
     /// The part of the take that's kept, if trimmed. The recording itself
     /// is never cut: the trim is applied to the cleaned copy and exports.
     public var trim: TakeTrim?
+    /// One-off sounds found in it, with Keep/Remove choices; nil until it
+    /// has been checked. Removals apply to the cleaned copy and exports.
+    public var sounds: [SoundEvent]?
+
+    /// The sounds set to Remove.
+    public var soundsToRemove: [SoundEvent] { (sounds ?? []).filter(\.remove) }
 
     public init(
         id: UUID = UUID(),
@@ -54,7 +60,8 @@ public struct Take: Identifiable, Codable, Sendable, Equatable {
         duration: Double? = nil,
         roomTone: RoomTone? = nil,
         importedFrom: String? = nil,
-        trim: TakeTrim? = nil
+        trim: TakeTrim? = nil,
+        sounds: [SoundEvent]? = nil
     ) {
         self.id = id
         self.name = name
@@ -64,6 +71,7 @@ public struct Take: Identifiable, Codable, Sendable, Equatable {
         self.roomTone = roomTone
         self.importedFrom = importedFrom
         self.trim = trim
+        self.sounds = sounds
     }
 
     public var isImported: Bool { importedFrom != nil }

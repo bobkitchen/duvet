@@ -265,13 +265,14 @@ final class RecorderModel {
         do {
             let frames = try recorder.finishWriting()
             let rate = AudioRecorder.fileSampleRate
-            try store.add(
+            let take = try store.add(
                 name: pending.name,
                 url: pending.url,
                 createdAt: pending.createdAt,
                 duration: Double(frames) / rate,
                 roomTone: RoomTone(frameCount: roomToneFrames, sampleRate: rate)
             )
+            Task { await findSounds(take) }
         } catch {
             fail(error)
         }
@@ -377,6 +378,8 @@ final class RecorderModel {
     private(set) var cleaning: Set<UUID> = []
     /// Takes whose words are being checked.
     private(set) var checkingWords: Set<UUID> = []
+    /// Takes being listened through for one-off sounds.
+    private(set) var checkingSounds: Set<UUID> = []
     /// File names of takes that have a cleaned copy.
     /// Takes with a cleaned copy, by file name, with what made it (nil if unknown).
     private(set) var cleanedInfo: [String: CleanedInfo?] = [:]
@@ -432,18 +435,31 @@ final class RecorderModel {
     func revertOptions(for take: Take) {
         pendingOptions[take.fileName] = nil
         if trimChangedSinceCleaning(take) { setTrim((cleanedInfo[take.fileName] ?? nil)?.trim, for: take) }
+        if soundsChangedSinceCleaning(take), let info = cleanedInfo[take.fileName] ?? nil, var sounds = take.sounds {
+            // Copies cleaned before sounds were found removed none.
+            let removed = Set(info.removedSounds ?? [])
+            for index in sounds.indices { sounds[index].remove = removed.contains(sounds[index].id) }
+            setSounds(sounds, for: take)
+        }
     }
 
     /// True if the take has a cleaned copy and its settings or trim have
     /// changed since, so cleaning again would give a different result.
     func cleanedWithOtherSettings(_ take: Take) -> Bool {
-        isCleaned(take) && (pendingOptions[take.fileName] != nil || trimChangedSinceCleaning(take))
+        isCleaned(take) && (pendingOptions[take.fileName] != nil || trimChangedSinceCleaning(take) || soundsChangedSinceCleaning(take))
+    }
+
+    /// True if sounds have been set to Remove or Keep since the take was
+    /// cleaned.
+    func soundsChangedSinceCleaning(_ take: Take) -> Bool {
+        guard let info = cleanedInfo[take.fileName] else { return false }
+        return Set(info?.removedSounds ?? []) != Set(take.soundsToRemove.map(\.id))
     }
 
     /// What changed since cleaning: "Trim changed", "Settings changed", or
     /// both.
     func changeLabel(_ take: Take) -> String {
-        let settings = pendingOptions[take.fileName] != nil
+        let settings = pendingOptions[take.fileName] != nil || soundsChangedSinceCleaning(take)
         switch (settings, trimChangedSinceCleaning(take)) {
         case (true, true): return "Settings and trim changed"
         case (false, true): return "Trim changed"
@@ -535,12 +551,13 @@ final class RecorderModel {
                     try CleanRenderer.write(samples, to: destination, settings: CleanRenderer.wavSettings)
                 }.value
                 let quiet = Silence.quietestStretch(samples, sampleRate: rate)
-                try store.add(
+                let take = try store.add(
                     name: name, url: destination, createdAt: date,
                     duration: Double(samples.count) / rate, roomTone: quiet,
                     importedFrom: url.lastPathComponent
                 )
                 reloadTakes()
+                Task { await findSounds(take) }
             } catch {
                 failures.append("“\(url.lastPathComponent)”: \(error.localizedDescription)")
             }
@@ -676,6 +693,72 @@ final class RecorderModel {
         reloadTakes()
         // A re-created voice can get a word wrong, so Studio always checks.
         if options.style == .studio { await checkWords(take) }
+    }
+
+    // MARK: One-off sounds
+
+    /// Listens through the take for one-off sounds and saves what it finds,
+    /// keeping earlier Keep/Remove choices for sounds found again.
+    func findSounds(_ take: Take) async {
+        guard !checkingSounds.contains(take.id) else { return }
+        checkingSounds.insert(take.id)
+        defer { checkingSounds.remove(take.id) }
+        let url = store.url(for: take)
+        do {
+            var found = try await Task.detached(priority: .utility) {
+                try SoundDetector.find(in: url, take: take)
+            }.value
+            let current = takes.first { $0.id == take.id } ?? take
+            for index in found.indices {
+                if let earlier = current.sounds?.first(where: { $0.kind == found[index].kind && abs($0.startSeconds - found[index].startSeconds) < 0.5 }) {
+                    found[index].id = earlier.id
+                    found[index].remove = earlier.remove
+                }
+            }
+            setSounds(found, for: current)
+        } catch {
+            fail(error)
+        }
+    }
+
+    func setSounds(_ sounds: [SoundEvent]?, for take: Take) {
+        do {
+            try store.setSounds(take, to: sounds)
+        } catch {
+            fail(error)
+        }
+        reloadTakes()
+    }
+
+    /// Sets one sound to Remove (true) or Keep.
+    func setRemove(_ remove: Bool, sound: SoundEvent, in take: Take) {
+        let take = takes.first { $0.id == take.id } ?? take
+        guard var sounds = take.sounds, let index = sounds.firstIndex(where: { $0.id == sound.id }) else { return }
+        sounds[index].remove = remove
+        setSounds(sounds, for: take)
+    }
+
+    /// Plays one sound in the original take, with a little either side.
+    func playSound(_ sound: SoundEvent, in take: Take) {
+        do {
+            mixPreview.stop()
+            let start = max(0, sound.startSeconds - 0.4)
+            try player.toggle(id: sound.id, url: store.url(for: take), from: start, seconds: sound.endSeconds + 0.4 - start)
+        } catch {
+            fail(error)
+        }
+    }
+
+    /// How each removed sound came out of the latest cleaning, by id.
+    func soundOutcome(_ sound: SoundEvent, in take: Take) -> SoundRemoval.Outcome? {
+        cleanedInfo[take.fileName]??.soundOutcomes?.first { $0.id == sound.id }
+    }
+
+    /// Removed sounds still heard in the cleaned copy.
+    func stillAudible(in take: Take) -> [SoundEvent] {
+        let ids = Set(cleanedInfo[take.fileName]??.stillAudible ?? [])
+        guard !ids.isEmpty, !soundsChangedSinceCleaning(take) else { return [] }
+        return (take.sounds ?? []).filter { ids.contains($0.id) }
     }
 
     // MARK: Mix preview

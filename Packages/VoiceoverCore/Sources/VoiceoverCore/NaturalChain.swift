@@ -42,6 +42,8 @@ public enum NaturalChain {
         /// stays near the working level (−23 LUFS), lowered only if its
         /// peaks would pass the true-peak ceiling.
         public var mastering = true
+        /// Softens mouth clicks after noise removal (see `Declick`).
+        public var declick = false
 
         public init() {}
 
@@ -64,6 +66,7 @@ public enum NaturalChain {
             maxLimitingDB = try c.decodeIfPresent(Double.self, forKey: .maxLimitingDB) ?? d.maxLimitingDB
             restoreMix = try c.decodeIfPresent(Double.self, forKey: .restoreMix) ?? d.restoreMix
             mastering = try c.decodeIfPresent(Bool.self, forKey: .mastering) ?? d.mastering
+            declick = try c.decodeIfPresent(Bool.self, forKey: .declick) ?? d.declick
         }
     }
 
@@ -120,6 +123,11 @@ public enum NaturalChain {
     /// one.
     public typealias Restorer = @Sendable (_ samples: [Float]) throws -> [Float]
 
+    /// Edits the audio after noise removal (one-off sounds, see
+    /// `SoundRemoval`): gets it with its room tone first, the audio before
+    /// noise removal, and where the voice starts. Must keep the length.
+    public typealias Editor = @Sendable (_ denoised: [Float], _ original: [Float], _ voiceStart: Int) throws -> [Float]
+
     /// Cleans `input` from `startFrame` on (the room tone before it is left
     /// out of the result). The input is not modified.
     ///
@@ -138,10 +146,11 @@ public enum NaturalChain {
         startFrame: Int = 0,
         settings: Settings = Settings(),
         denoiser: Denoiser? = nil,
-        restorer: Restorer? = nil
+        restorer: Restorer? = nil,
+        editor: Editor? = nil
     ) throws -> (samples: [Float], report: Report) {
         let prepared = prepare(input, sampleRate: sampleRate, startFrame: startFrame, settings: settings)
-        return try render(prepared, settings: settings, denoiser: denoiser, restorer: restorer)
+        return try render(prepared, settings: settings, denoiser: denoiser, restorer: restorer, editor: editor)
     }
 
     /// The input brought to the working level and high-passed, ready for
@@ -185,7 +194,8 @@ public enum NaturalChain {
         _ prepared: Prepared,
         settings: Settings = Settings(),
         denoiser: Denoiser? = nil,
-        restorer: Restorer? = nil
+        restorer: Restorer? = nil,
+        editor: Editor? = nil
     ) throws -> (samples: [Float], report: Report) {
         precondition(prepared.matches(settings), "prepared with other high-pass or gain settings")
         let sampleRate = prepared.sampleRate, start = prepared.start, inputLUFS = prepared.inputLUFS
@@ -207,6 +217,11 @@ public enum NaturalChain {
             roomToneAfterDB = roomToneLevel(x, end: start, sampleRate: sampleRate)
             denoised = true
         }
+        if let editor {
+            x = try editor(x, prepared.samples ?? x, start)
+            precondition(x.count == inputCount, "the editor must keep the length")
+        }
+        if settings.declick { Declick.process(&x, from: start, sampleRate: sampleRate) }
         x.removeFirst(start)
 
         var restored = false
