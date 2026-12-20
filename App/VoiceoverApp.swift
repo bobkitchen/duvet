@@ -13,6 +13,12 @@ struct VoiceoverApp: App {
         .defaultSize(width: 1000, height: 700)
         .windowResizability(.contentMinSize)
         .commands {
+            CommandGroup(replacing: .appInfo) {
+                AboutCommand()
+                if appDelegate.updater.isAvailable {
+                    Button("Check for Updates…") { appDelegate.updater.checkForUpdates() }
+                }
+            }
             CommandGroup(replacing: .newItem) {}
             CommandGroup(after: .newItem) {
                 Button("Open Takes Folder") { appDelegate.model.openTakesFolder() }
@@ -27,6 +33,13 @@ struct VoiceoverApp: App {
                     .disabled(appDelegate.model.selectedTake == nil || appDelegate.model.isTakeInProgress)
             }
         }
+
+        Window("About Voiceover", id: AboutWindow.id) {
+            AboutWindow()
+        }
+        .windowResizability(.contentSize)
+        .restorationBehavior(.disabled)
+        .defaultPosition(.center)
 
         // The teleprompter, to place near the microphone.
         Window("Script", id: ScriptWindow.id) {
@@ -53,6 +66,7 @@ struct VoiceoverApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = RecorderModel()
+    let updater = Updater()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if CommandLine.arguments.contains(SelfTest.scriptArgument) {
@@ -72,5 +86,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         model.finishForQuit()
+    }
+}
+
+private struct AboutCommand: View {
+    @Environment(\.openWindow) private var openWindow
+    var body: some View {
+        Button("About Voiceover") { openWindow(id: AboutWindow.id) }
     }
 }

@@ -163,6 +163,8 @@ Ground rules that hold for all of them:
 - Third-party licence notices in the app's About box: DeepFilterNet, Sidon, RE-USE.
 - Weights either bundled or downloaded on first run (decide on app size).
 
+**Status (built):** `scripts/release.sh` archives with the version and a build number (the commit count), exports with Developer ID, notarises and staples the app and the DMG, makes the Sparkle appcast (signed with an EdDSA key kept in the login keychain; the existing appcast is downloaded first so older versions stay listed), updates `Casks/voiceover.rb` and creates a draft GitHub release with the DMG and `appcast.xml`. The feed URL is the latest release's `appcast.xml`, so publishing a release is what makes the update live. Sparkle 2 runs from the sandbox through its installer launcher service and the `-spks`/`-spki` mach-lookup exceptions; it's off in builds without the public key (every Xcode build), so development copies never offer updates. The icon is an ink microphone on a paper tile with the red record dot (`Icon/` has the SVG source and the 1024 px master). About Voiceover lists DeepFilterNet, Sidon, RE-USE and Sparkle with their full licence texts. Weights: DeepFilterNet stays bundled (2.2 MB); Sidon (≈430 MB) and RE-USE (39 MB) stay downloaded on first use, which keeps the DMG at about 4 MB. Checked: `release.sh build` gives a Developer ID-signed app and DMG that pass `codesign --verify --deep --strict` and are refused by Gatekeeper only for not being notarised. Not yet run: `setup` and `release`, which need the notary sign-in.
+
 ## Decided
 
 | Question | Decision |

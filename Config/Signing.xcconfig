@@ -11,4 +11,8 @@
 CODE_SIGN_STYLE = Automatic
 DEVELOPMENT_TEAM =
 
+// Sparkle's public update key. Empty in development builds, which turns
+// updates off; scripts/release.sh passes the real one.
+SPARKLE_PUBLIC_KEY =
+
 #include? "Signing.local.xcconfig"

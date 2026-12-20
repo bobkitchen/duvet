@@ -20,9 +20,23 @@ Status: early. The recorder (M1) works, and the first cleaning style, Natural, i
 | [DeepFilterNet 3](https://github.com/Rikorose/DeepFilterNet), [Core ML conversion](https://huggingface.co/aufklarer/DeepFilterNet3-CoreML) | Noise removal (48 kHz), bundled in `Models/` | MIT / Apache-2.0 (weights); Apache-2.0 (conversion) |
 | [Sidon](https://github.com/sarulab-speech/Sidon) | Optional "Studio" restoration | MIT (code and weights) |
 | [NVIDIA NemotronLabs RE-USE](https://huggingface.co/nvidia/NVIDIA-NemotronLabs-RE-USE) | Optional "Clean" style, downloaded on first use | OpenMDW-1.1 weights (licence bundled) |
+| [Sparkle](https://sparkle-project.org) | Software updates | MIT (with BSD and zlib parts) |
 | [AudioKit](https://github.com/AudioKit/AudioKit), [Airwindows](https://github.com/airwindows/airwindows) | Effects building blocks | MIT |
 
 The app is MIT-licensed. It ships no GPL code and no model weights that bar commercial use, so anyone can reuse it.
+
+Every notice is also in the app: Voiceover ▸ About Voiceover.
+
+## Install
+
+Download the DMG from [Releases](https://github.com/bobkitchen/voiceover/releases), or use Homebrew:
+
+```sh
+brew tap bobkitchen/voiceover https://github.com/bobkitchen/voiceover
+brew install --cask voiceover
+```
+
+Needs macOS 26 on Apple silicon. The app updates itself (Voiceover ▸ Check for Updates…).
 
 ## Docs
 
@@ -67,3 +81,15 @@ open -W --stdout /tmp/voiceover-self-test.txt Voiceover.app --args --self-test
 cat /tmp/voiceover-self-test.txt   # SELF-TEST OK <path to the take>
 ```
 
+
+## Releasing
+
+`scripts/release.sh` builds a release signed with Developer ID, notarises and staples it, makes the DMG, signs the Sparkle appcast, updates `Casks/voiceover.rb` and creates a draft GitHub release.
+
+```sh
+scripts/release.sh setup          # once per Mac: Sparkle key and notary sign-in
+scripts/release.sh build 0.2.0    # a check: signed but not notarised, updates off
+scripts/release.sh release 0.2.0  # the real thing, ending in a draft release
+```
+
+Publish the draft on GitHub, then commit the updated cask. Builds made in Xcode have no update key, so they never offer updates.

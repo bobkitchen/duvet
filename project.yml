@@ -28,6 +28,9 @@ settings:
 packages:
   VoiceoverCore:
     path: Packages/VoiceoverCore
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    from: "2.9.0"
 
 targets:
   Voiceover:
@@ -40,6 +43,7 @@ targets:
         buildPhase: resources
     dependencies:
       - package: VoiceoverCore
+      - package: Sparkle
     configFiles:
       Debug: Config/Signing.xcconfig      # DEVELOPMENT_TEAM lives here (and in a local override)
       Release: Config/Signing.xcconfig
