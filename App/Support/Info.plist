@@ -8,6 +8,8 @@
 	<string>Voiceover</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIconFile</key>
+	<string>Voiceover</string>
 	<key>CFBundleIdentifier</key>
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key>
@@ -25,7 +27,15 @@
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>NSHumanReadableCopyright</key>
-	<string>MIT License. Free and open source.</string>
+	<string>© 2026 Bob Kitchen. MIT License. Free and open source.</string>
+	<key>SUFeedURL</key>
+	<string>https://github.com/bobkitchen/voiceover/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>$(SPARKLE_PUBLIC_KEY)</string>
+	<key>SUEnableInstallerLauncherService</key>
+	<true/>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Voiceover records your voice messages from the microphone you choose. Recordings stay on this Mac.</string>
 </dict>
