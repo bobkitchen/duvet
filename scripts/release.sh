@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Builds, signs, notarises and packages a Voiceover release.
 #
-#   scripts/release.sh setup            once per Mac: Sparkle key + notary login
+#   scripts/release.sh setup            once per Mac: Sparkle key (+ optional notary login)
 #   scripts/release.sh build 0.2.0      signed app and DMG, not notarised (a check)
 #   scripts/release.sh release 0.2.0    the above, notarised and stapled, plus the
 #                                       appcast, the cask and a draft GitHub release
@@ -9,6 +9,11 @@
 # Needs: Xcode, xcodegen, gh (signed in), a "Developer ID Application"
 # certificate in the keychain, and DEVELOPMENT_TEAM in
 # Config/Signing.local.xcconfig.
+#
+# Notarising uses the notarytool profile "voiceover" if there is one (that
+# notarises the DMG as well as the app). Without it, the app is notarised
+# through the Apple account Xcode is signed in to, and the DMG is signed but
+# not notarised: Gatekeeper checks the stapled app inside it.
 set -euo pipefail
 
 ROOT=${0:A:h:h}
@@ -48,12 +53,46 @@ setup() {
     "$bin/generate_keys"
   fi
   print "Sparkle public key: $(public_key)"
-  if xcrun notarytool history --keychain-profile $PROFILE >/dev/null 2>&1; then
+  if has_profile; then
     print "Notary profile '$PROFILE' is ready."
   else
-    print "\nNow sign in for notarisation. You need an app-specific password from account.apple.com."
-    xcrun notarytool store-credentials $PROFILE --team-id "$(team)"
+    print "No notary profile: releases notarise through Xcode's signed-in account."
+    print "To notarise the DMG too, run: xcrun notarytool store-credentials $PROFILE --team-id $(team)"
   fi
+}
+
+has_profile() { xcrun notarytool history --keychain-profile $PROFILE >/dev/null 2>&1 }
+
+# Uploads the archive to Apple's notary service with Xcode's signed-in account,
+# waits, then replaces the exported app with the notarised, stapled one.
+notarise_with_xcode() {
+  print "Notarising Voiceover.app through Xcode's account (a few minutes)…"
+  cat > "$OUT/ExportUpload.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>method</key><string>developer-id</string>
+  <key>destination</key><string>upload</string>
+  <key>teamID</key><string>$(team)</string>
+  <key>signingStyle</key><string>automatic</string>
+</dict></plist>
+PLIST
+  xcodebuild -exportArchive -archivePath "$OUT/Voiceover.xcarchive" -exportPath "$OUT/upload" \
+    -exportOptionsPlist "$OUT/ExportUpload.plist" -allowProvisioningUpdates \
+    > "$OUT/upload.log" 2>&1 || { tail -30 "$OUT/upload.log"; die "upload for notarisation failed (build/release/upload.log)"; }
+  local i
+  for i in {1..60}; do
+    sleep 30
+    if xcodebuild -exportNotarizedApp -archivePath "$OUT/Voiceover.xcarchive" -exportPath "$OUT/notarised" \
+        > "$OUT/notarised.log" 2>&1; then
+      rm -rf "$OUT/export/Voiceover.app"
+      ditto "$OUT/notarised/Voiceover.app" "$OUT/export/Voiceover.app"
+      xcrun stapler validate "$OUT/export/Voiceover.app" || die "the notarised app isn't stapled"
+      return
+    fi
+    grep -qi "invalid\|rejected" "$OUT/notarised.log" && { tail -20 "$OUT/notarised.log"; die "notarisation was rejected"; }
+  done
+  tail -20 "$OUT/notarised.log"; die "notarisation didn't finish in 30 minutes"
 }
 
 build_app() {
@@ -90,10 +129,17 @@ make_dmg() {
   rm -rf "$stage" && mkdir -p "$stage"
   ditto "$OUT/export/Voiceover.app" "$stage/Voiceover.app"
   ln -s /Applications "$stage/Applications"
-  hdiutil create -quiet -volname "Voiceover" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"
   local identity=$(security find-identity -v -p codesigning | sed -n "s/.*\"\(Developer ID Application: .*($(team))\)\"/\1/p" | head -1)
   [[ -n $identity ]] || die "no Developer ID Application certificate for team $(team)"
-  codesign --sign "$identity" --timestamp "$dmg"
+  local try
+  for try in 1 2 3; do
+    rm -f "$dmg"
+    hdiutil create -quiet -volname "Voiceover" -srcfolder "$stage" -fs HFS+ -format UDZO "$dmg"
+    codesign --sign "$identity" --timestamp "$dmg"
+    hdiutil verify -quiet "$dmg" 2>/dev/null && break
+    print -u2 "release: the DMG didn't verify; making it again"
+    [[ $try == 3 ]] && die "couldn't make a valid DMG"
+  done
   print "DMG: $dmg"
 }
 
@@ -113,15 +159,19 @@ case $cmd in
     if [[ $cmd == release ]]; then
       [[ -z $(git status --porcelain --untracked-files=no) ]] || die "commit your changes first"
       key=$(public_key); [[ -n $key ]] || die "run: scripts/release.sh setup"
-      xcrun notarytool history --keychain-profile $PROFILE >/dev/null 2>&1 || die "run: scripts/release.sh setup"
     else
       key=""   # a check build: updates stay off
     fi
     build_app $version "$key"
     if [[ $cmd == release ]]; then
-      ditto -c -k --keepParent "$OUT/export/Voiceover.app" "$OUT/Voiceover-app.zip"
-      notarise "$OUT/Voiceover-app.zip"
-      xcrun stapler staple "$OUT/export/Voiceover.app"
+      if has_profile; then
+        ditto -c -k --keepParent "$OUT/export/Voiceover.app" "$OUT/Voiceover-app.zip"
+        notarise "$OUT/Voiceover-app.zip"
+        xcrun stapler staple "$OUT/export/Voiceover.app"
+      else
+        notarise_with_xcode
+      fi
+      spctl -a -t exec -vv "$OUT/export/Voiceover.app"
     fi
     make_dmg $version
     dmg="$OUT/Voiceover-$version.dmg"
@@ -129,8 +179,10 @@ case $cmd in
       print "\nCheck build done (not notarised, updates off)."
       exit 0
     fi
-    notarise "$dmg"
-    spctl -a -t open --context context:primary-signature -v "$dmg"
+    if has_profile; then
+      notarise "$dmg"
+      spctl -a -t open --context context:primary-signature -v "$dmg"
+    fi
 
     # Appcast: the existing one plus this version, signed with the Sparkle key.
     feed="$OUT/feed" && mkdir -p "$feed"
@@ -143,7 +195,8 @@ case $cmd in
     sha=$(shasum -a 256 "$dmg" | cut -d' ' -f1)
     sed -i '' -e "s/^  version \".*\"/  version \"$version\"/" -e "s/^  sha256 \".*\"/  sha256 \"$sha\"/" Casks/voiceover.rb
 
-    gh release create "v$version" --repo $REPO --draft --title "Voiceover $version" \
+    git push -q origin HEAD 2>/dev/null || true
+    gh release create "v$version" --repo $REPO --target "$(git rev-parse HEAD)" --draft --title "Voiceover $version" \
       --notes "Download Voiceover-$version.dmg, open it and drag Voiceover to Applications. Needs macOS 26 on Apple silicon." \
       "$dmg" "$feed/appcast.xml"
     print "\nDraft release v$version created. Check it on GitHub, then publish it."
