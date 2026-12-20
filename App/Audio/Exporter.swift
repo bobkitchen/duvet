@@ -85,6 +85,7 @@ enum Exporter {
                 )
                 samples = result.samples
                 info = CleanedInfo(options: job.options, report: result.report, trim: job.take.trim)
+                info?.cuts = job.take.cuts
             case .stems:
                 continue
             }

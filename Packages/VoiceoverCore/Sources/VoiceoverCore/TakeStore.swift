@@ -124,6 +124,17 @@ public struct TakeStore: Sendable {
         return current
     }
 
+    /// Sets a take's cuts (nil or empty for none). The file is untouched.
+    @discardableResult
+    public func setCuts(_ take: Take, to cuts: [TakeCut]?) throws -> Take {
+        var index = try loadIndex()
+        guard var current = index[take.fileName] else { throw StoreError.takeNotFound }
+        current.cuts = (cuts?.isEmpty ?? true) ? nil : cuts?.sorted { $0.startFrame < $1.startFrame }
+        index[current.fileName] = current
+        try saveIndex(index)
+        return current
+    }
+
     /// Saves the sounds found in a take and their Keep/Remove choices.
     @discardableResult
     public func setSounds(_ take: Take, to sounds: [SoundEvent]?) throws -> Take {

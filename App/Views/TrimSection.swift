@@ -212,6 +212,19 @@ struct TrimSection: View {
         if endX < size.width {
             context.fill(Path(CGRect(x: endX, y: 0, width: size.width - endX, height: size.height)), with: .color(veil))
         }
+        // Cuts: veiled like the trim; suggestions not yet cut: a band along the top.
+        let cuts = take.cuts ?? []
+        for cut in cuts {
+            let left = x(cut.startSeconds, size.width), right = max(left + 1, x(cut.endSeconds, size.width))
+            context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: size.height)), with: .color(veil))
+            context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: 2)), with: .color(Color.flatWarn))
+        }
+        let rate = CleanRenderer.sampleRate
+        for suggestion in transcripts.suggestions(for: take) where !cuts.contains(suggestion.cut(sampleRate: rate)) {
+            let left = x(suggestion.start, size.width), right = max(left + 1, x(suggestion.end, size.width))
+            context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: size.height)), with: .color(Color.flatWarn.opacity(0.08)))
+            context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: 2)), with: .color(Color.flatWarn.opacity(0.5)))
+        }
     }
 
     /// A hairline at the exact point, with a small tab at the top that faces
@@ -411,10 +424,14 @@ private struct WordLane: View {
         let placed = Self.layout(words, width: width)
         let height = (placed.map(\.rect.maxY).max() ?? Self.rowHeight)
         let time = model.playhead(for: take)
+        let cuts = (take.cuts ?? []).map(\.seconds)
+        let suggested = transcripts.suggestions(for: take).map { $0.start...$0.end }
         return Canvas { context, _ in
             for item in placed {
                 let middle = (item.word.start + item.word.end) / 2
-                let cut = !kept.contains(middle)
+                let isCut = cuts.contains { $0.contains(middle) }
+                let isSuggested = !isCut && suggested.contains { $0.contains(middle) }
+                let cut = !kept.contains(middle) || isCut
                 var color = Color.flatInk2
                 if let time { color = item.word.start <= time ? .flatInk : .flatInk3 }
                 let current = time.map { item.word.start <= $0 && $0 < item.word.end } ?? false
@@ -422,8 +439,10 @@ private struct WordLane: View {
                     context.fill(Path(roundedRect: item.rect.insetBy(dx: -3, dy: 0), cornerRadius: 4),
                                  with: .color(Color.flatInk.opacity(0.1)))
                 }
+                if isSuggested { color = .flatWarn }
                 let text = Text(item.word.text)
                     .font(.system(size: 12))
+                    .strikethrough(isCut)
                     .foregroundStyle(cut ? color.opacity(0.45) : color)
                 context.draw(text, at: CGPoint(x: item.rect.minX, y: item.rect.midY), anchor: .leading)
             }

@@ -78,7 +78,8 @@ final class ComparePlayer {
 
     nonisolated static func prepare(_ source: Source) throws -> Loaded {
         let original = try CleanRenderer.readMono(source.original)
-        let before = source.take.region(totalFrames: original.count).voice(original)
+        let region = source.take.region(totalFrames: original.count)
+        let before = CleanRenderer.applyCuts(region.voice(original), take: source.take, region: region)
         let after = try CleanRenderer.readMono(source.cleaned)
         let rate = CleanRenderer.sampleRate
         // Turn down whichever side is louder, so nothing is boosted into clipping.

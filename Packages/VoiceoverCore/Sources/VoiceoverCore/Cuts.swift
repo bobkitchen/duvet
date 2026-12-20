@@ -1,0 +1,231 @@
+import Foundation
+
+/// A stretch of a take that's taken out of the cleaned copy and exports.
+public struct TakeCut: Codable, Sendable, Equatable, Hashable {
+    public enum Kind: String, Codable, Sendable {
+        /// A long pause, shortened.
+        case pause
+        /// An earlier attempt at a phrase that was said again.
+        case retake
+        /// "Um", "uh" and the like.
+        case filler
+    }
+
+    public var startFrame: Int64
+    public var endFrame: Int64
+    public var sampleRate: Double
+    public var kind: Kind
+
+    public init(startFrame: Int64, endFrame: Int64, sampleRate: Double, kind: Kind) {
+        self.startFrame = max(0, startFrame)
+        self.endFrame = max(self.startFrame, endFrame)
+        self.sampleRate = sampleRate
+        self.kind = kind
+    }
+
+    public init(start: Double, end: Double, sampleRate: Double, kind: Kind) {
+        self.init(startFrame: Int64((start * sampleRate).rounded()), endFrame: Int64((end * sampleRate).rounded()),
+                  sampleRate: sampleRate, kind: kind)
+    }
+
+    public var startSeconds: Double { sampleRate > 0 ? Double(startFrame) / sampleRate : 0 }
+    public var endSeconds: Double { sampleRate > 0 ? Double(endFrame) / sampleRate : 0 }
+    public var seconds: ClosedRange<Double> { startSeconds...endSeconds }
+}
+
+/// Taking cuts out of audio, and finding a moment's place before and after.
+public enum Cuts {
+    /// Crossfade at each join, so a cut doesn't click.
+    public static let crossfadeSeconds = 0.015
+
+    /// `samples` with each range (in sample indices) taken out. Ranges may
+    /// overlap or fall partly outside; each join is crossfaded.
+    public static func apply(_ samples: [Float], removing ranges: [Range<Int>], sampleRate: Double) -> [Float] {
+        let merged = merge(ranges.map { max(0, $0.lowerBound)..<min(samples.count, $0.upperBound) }.filter { !$0.isEmpty })
+        guard !merged.isEmpty else { return samples }
+        let fade = max(1, Int(crossfadeSeconds * sampleRate))
+        var out: [Float] = []
+        out.reserveCapacity(samples.count)
+        var position = 0
+        for range in merged {
+            out.append(contentsOf: samples[position..<range.lowerBound])
+            position = range.upperBound
+            // Fade from the audio before the cut into the end of the cut
+            // itself, so the join is smooth and the length stays exact.
+            let n = min(fade, out.count, range.count)
+            guard n > 0 else { continue }
+            let base = out.count - n
+            for i in 0..<n {
+                let t = Float(i + 1) / Float(n + 1)
+                out[base + i] = out[base + i] * (1 - t) + samples[range.upperBound - n + i] * t
+            }
+        }
+        out.append(contentsOf: samples[min(position, samples.count)...])
+        return out
+    }
+
+    /// Sorted ranges with overlapping and touching ones joined.
+    public static func merge(_ ranges: [Range<Int>]) -> [Range<Int>] {
+        var result: [Range<Int>] = []
+        for range in ranges.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            if let last = result.last, range.lowerBound <= last.upperBound {
+                result[result.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
+            } else {
+                result.append(range)
+            }
+        }
+        return result
+    }
+
+    /// Converts between seconds in a take and seconds in an edited copy
+    /// that starts at `origin` in the take and has `cuts` taken out.
+    public struct Map: Sendable, Equatable {
+        public var origin: Double
+        /// Cuts after `origin`, merged and sorted, in seconds of the take.
+        public var cuts: [ClosedRange<Double>]
+
+        public init(origin: Double, cuts: [ClosedRange<Double>]) {
+            self.origin = origin
+            var merged: [ClosedRange<Double>] = []
+            for cut in cuts.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+                let lower = max(cut.lowerBound, origin)
+                guard cut.upperBound > lower else { continue }
+                if let last = merged.last, lower <= last.upperBound {
+                    merged[merged.count - 1] = last.lowerBound...max(last.upperBound, cut.upperBound)
+                } else {
+                    merged.append(lower...cut.upperBound)
+                }
+            }
+            self.cuts = merged
+        }
+
+        /// Seconds in the take for `edited` seconds into the copy.
+        public func take(fromEdited edited: Double) -> Double {
+            var time = origin + edited
+            for cut in cuts where cut.lowerBound <= time {
+                time += cut.upperBound - cut.lowerBound
+            }
+            return time
+        }
+
+        /// Seconds into the copy for `seconds` in the take; a moment inside
+        /// a cut maps to where the cut was.
+        public func edited(fromTake seconds: Double) -> Double {
+            var removed = 0.0
+            for cut in cuts {
+                if seconds >= cut.upperBound { removed += cut.upperBound - cut.lowerBound }
+                else if seconds > cut.lowerBound { removed += seconds - cut.lowerBound }
+            }
+            return max(0, seconds - origin - removed)
+        }
+    }
+}
+
+/// Suggested cuts found in a take's words: long pauses, retakes after a
+/// fumble (keeping the last attempt), and fillers.
+public enum EditSuggestions {
+    public struct Suggestion: Sendable, Equatable, Identifiable {
+        public var kind: TakeCut.Kind
+        /// The stretch to take out, in seconds of the take.
+        public var start: Double
+        public var end: Double
+        /// The words taken out ("I'm the vice pres"); empty for a pause.
+        public var removed: String
+        /// The words just after, that are kept ("I'm the vice president").
+        public var kept: String
+
+        public var id: String { "\(kind.rawValue)-\(Int((start * 1000).rounded()))-\(Int((end * 1000).rounded()))" }
+    }
+
+    /// Pauses longer than this are shortened...
+    public static let longPause = 0.8
+    /// ...to this.
+    public static let keptPause = 0.4
+    static let fillers: Set<String> = ["um", "umm", "uh", "uhh", "uhm", "er", "erm", "ah", "hmm", "mm", "mhm"]
+
+    /// Finds suggestions among `words` (in seconds of the take), keeping to
+    /// `within` (the trimmed part).
+    public static func find(in words: [WordCheck.Word], within: ClosedRange<Double>? = nil) -> [Suggestion] {
+        let tokens = words.map { normalize($0.text) }
+        var found: [Suggestion] = []
+
+        func before(_ i: Int) -> Double {
+            i > 0 ? (words[i - 1].end + words[i].start) / 2 : max(0, words[i].start - 0.05)
+        }
+        func after(_ i: Int) -> Double {
+            i + 1 < words.count ? (words[i].end + words[i + 1].start) / 2 : words[i].end + 0.05
+        }
+        func text(_ range: Range<Int>) -> String {
+            range.map { words[$0].text }.joined(separator: " ")
+        }
+
+        // Retakes: a phrase said again soon after, with little in between.
+        var i = 0
+        while i < words.count {
+            var best: (restart: Int, length: Int)?
+            for j in (i + 1)..<min(words.count, i + 14) {
+                var length = 0
+                while j + length < words.count, i + length < j, !tokens[i + length].isEmpty,
+                      tokens[i + length] == tokens[j + length] {
+                    length += 1
+                }
+                let between = j - i - length
+                // A fumble leaves at most a broken word before the restart,
+                // or a few if the speaker stopped to start again.
+                let paused = words[j].start - words[j - 1].end >= 0.25
+                let isRetake = (length >= 3 && between <= (paused ? 3 : 1))
+                    || (length == 2 && between <= (paused ? 1 : 0))
+                    || (length == 1 && j == i + 1 && tokens[i].count <= 4)  // "the the", "I I"
+                if isRetake {
+                    best = (j, length)
+                    break
+                }
+            }
+            if let best {
+                found.append(Suggestion(
+                    kind: .retake, start: before(i), end: before(best.restart),
+                    removed: text(i..<best.restart),
+                    kept: text(best.restart..<min(words.count, best.restart + max(best.length, 4)))
+                ))
+                i = best.restart
+            } else {
+                i += 1
+            }
+        }
+
+        // Fillers.
+        for (index, token) in tokens.enumerated() where fillers.contains(token) {
+            // Tight to the word, so a long pause beside it is still its own cut.
+            found.append(Suggestion(kind: .filler,
+                                    start: max(before(index), words[index].start - 0.1),
+                                    end: min(after(index), words[index].end + 0.1),
+                                    removed: words[index].text, kept: ""))
+        }
+
+        // Long pauses, shortened to `keptPause`.
+        for index in words.indices.dropFirst() {
+            let gap = words[index].start - words[index - 1].end
+            guard gap > longPause else { continue }
+            let margin = keptPause / 2
+            found.append(Suggestion(
+                kind: .pause, start: words[index - 1].end + margin, end: words[index].start - margin,
+                removed: "", kept: text(index..<min(words.count, index + 4))
+            ))
+        }
+
+        // Retakes and fillers win over a pause they overlap.
+        let wordCuts = found.filter { $0.kind != .pause }
+        found.removeAll { pause in
+            pause.kind == .pause && wordCuts.contains { $0.start < pause.end && pause.start < $0.end }
+        }
+        if let within {
+            found.removeAll { $0.start < within.lowerBound || $0.end > within.upperBound }
+        }
+        return found.filter { $0.end > $0.start }.sorted { $0.start < $1.start }
+    }
+
+    /// Lower case, without punctuation, so "President," matches "president".
+    static func normalize(_ text: String) -> String {
+        String(text.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || $0 == "'" })
+    }
+}
