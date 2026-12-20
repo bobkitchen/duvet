@@ -46,6 +46,7 @@ struct NaturalChainTests {
     @Test func otherTargetsWork() throws {
         var settings = NaturalChain.Settings()
         settings.targetLUFS = -14
+        settings.maxLimitingDB = 6   // as CleanOptions sets it for Loud
         let (out, _) = try NaturalChain.render(take, sampleRate: rate, startFrame: start, settings: settings)
         #expect(abs(Loudness.integratedLUFS(out, sampleRate: rate) - -14) < 0.5)
         #expect(Loudness.truePeakDB(out) <= -1 + 0.05)
@@ -69,7 +70,7 @@ struct NaturalChainTests {
     @Test func aVeryPeakyTakeIsNotSquashed() throws {
         let (out, report) = try NaturalChain.render(fixtureTake(peaky: true), sampleRate: rate, startFrame: start)
         #expect(!report.reachedTarget)
-        #expect(report.limitedDB <= 6 + 0.01)
+        #expect(report.limitedDB <= 3 + 0.01)
         #expect(report.outputLUFS < -16)
         #expect(Loudness.truePeakDB(out) <= -1 + 0.05)
     }

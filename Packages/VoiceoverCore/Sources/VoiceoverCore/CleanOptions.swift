@@ -143,6 +143,8 @@ public struct CleanOptions: Codable, Sendable, Equatable {
             s.noiseReductionDB = mix.isUnity ? NaturalChain.NoiseReduction.off : NaturalChain.NoiseReduction.high
         }
         s.targetLUFS = loudness.lufs
+        // Loud asks for a denser sound, so it may limit harder.
+        if loudness == .loud { s.maxLimitingDB = 6 }
         s.declick = removeClicks
         return s
     }
