@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// Duvet ▸ Settings… (⌘,): General and Assistants.
+/// Duvet ▸ Settings… (⌘,): General, Appearance and Assistants.
 struct SettingsView: View {
-    enum Pane: String { case general, assistants }
+    enum Pane: String { case general, appearance, assistants }
 
     @AppStorage("settingsTab") private var tab: Pane = .general
 
@@ -11,6 +11,9 @@ struct SettingsView: View {
         TabView(selection: $tab) {
             Tab("General", systemImage: "gearshape", value: .general) {
                 GeneralSettings()
+            }
+            Tab("Appearance", systemImage: "paintbrush", value: .appearance) {
+                AppearanceSettings()
             }
             Tab("Assistants", systemImage: "sparkles", value: .assistants) {
                 AssistantSettings()
@@ -64,6 +67,63 @@ private struct GeneralSettings: View {
             }
         }
         .padding(.vertical, 6)
+    }
+}
+
+// MARK: - Appearance
+
+private struct AppearanceSettings: View {
+    @AppStorage(AppIconChoice.defaultsKey) private var icon: AppIconChoice = .littleGhost
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsSection("App icon") {
+                HStack(spacing: 12) {
+                    ForEach(AppIconChoice.allCases) { choice in
+                        IconTile(choice: choice, isSelected: icon == choice) {
+                            icon = choice
+                            choice.apply()
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+                Text("Changes the icon in the Dock while Duvet is open. Finder and Launchpad keep Little Ghost.")
+                    .font(.flatMeta).foregroundStyle(Color.flatInk2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, 6)
+    }
+}
+
+private struct IconTile: View {
+    let choice: AppIconChoice
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                Image(nsImage: choice.image)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 84, height: 84)
+                Text(choice.name)
+                    .font(.flatLabel)
+                    .foregroundStyle(Color.flatInk)
+            }
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
+            .background(isSelected ? Color.flatFill : .clear, in: .rect(cornerRadius: 10))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(isSelected ? Color.flatInk : Color.flatFieldLine, lineWidth: isSelected ? 2 : 1)
+            )
+            .contentShape(.rect(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(choice.name) icon")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
