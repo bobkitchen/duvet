@@ -32,39 +32,28 @@ private struct TakeCleaningPanel: View {
 
     private var style: CleanOptions.Style { options.wrappedValue.style }
 
-    /// Wide enough to put Style and Mix beside Sounds and Adjust.
+    /// Wide enough to put two columns side by side.
     @State private var isWide = false
+    @AppStorage("editorTab") private var tab: EditorTab = .clean
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     header
+                        .padding(.bottom, 14)
 
-                    if take.scriptCheck != nil || model.checkingScript.contains(take.id) {
-                        SectionHeader("Script")
-                        ScriptCheckSection(take: take)
-                    }
+                    TrimSection(take: take, showsControls: false)
 
-                    SectionHeader("Trim") {
-                        Button("Whole Take") { model.setTrim(nil, for: take) }
-                            .buttonStyle(.flatQuiet)
-                            .font(.system(size: 12, weight: .medium))
-                            .disabled(take.trim == nil)
-                            .help("Keep all of the take again")
-                    }
-                    TrimSection(take: take)
+                    FlatSegmentedPicker(label: "Editor", selection: $tab, options: EditorTab.allCases) { $0.title }
+                        .frame(maxWidth: 300)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 18)
 
-                    if isWide {
-                        HStack(alignment: .top, spacing: 32) {
-                            VStack(alignment: .leading, spacing: 0) { styleAndMix }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            VStack(alignment: .leading, spacing: 0) { soundsAndAdjust }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    } else {
-                        styleAndMix
-                        soundsAndAdjust
+                    switch tab {
+                    case .edit: editTab
+                    case .clean: cleanTab
+                    case .check: CheckTab(take: take, compare: compare)
                     }
                 }
                 .padding(.horizontal, 20)
@@ -82,6 +71,31 @@ private struct TakeCleaningPanel: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 14)
                 .padding(.bottom, 16)
+        }
+    }
+
+    // MARK: Tabs
+
+    @ViewBuilder
+    private var editTab: some View {
+        SectionHeader("Trim")
+        TrimControls(take: take)
+        SectionHeader("Sounds")
+        SoundsSection(take: take, removeClicks: options.removeClicks)
+    }
+
+    @ViewBuilder
+    private var cleanTab: some View {
+        if isWide {
+            HStack(alignment: .top, spacing: 32) {
+                VStack(alignment: .leading, spacing: 0) { styleAndMix }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 0) { adjust }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } else {
+            styleAndMix
+            adjust
         }
     }
 
@@ -114,10 +128,7 @@ private struct TakeCleaningPanel: View {
     }
 
     @ViewBuilder
-    private var soundsAndAdjust: some View {
-                    SectionHeader("Sounds")
-                    SoundsSection(take: take, removeClicks: options.removeClicks)
-
+    private var adjust: some View {
                     SectionHeader("Adjust") {
                         Button("Defaults") { options.wrappedValue = adjustDefaults }
                             .buttonStyle(.flatQuiet)
@@ -615,5 +626,138 @@ extension CleanOptions.Loudness {
         case .standard: "Standard"
         case .loud: "Loud"
         }
+    }
+}
+
+/// The three tabs under the waveform.
+enum EditorTab: String, CaseIterable {
+    case edit, clean, check
+
+    var title: String {
+        switch self {
+        case .edit: "Edit"
+        case .clean: "Clean"
+        case .check: "Check"
+        }
+    }
+}
+
+/// Check: the script check, the word check and the cleaned copy's loudness.
+private struct CheckTab: View {
+    @Environment(RecorderModel.self) private var model
+    let take: Take
+    let compare: () -> Void
+
+    private var info: CleanedInfo? { model.cleanedInfo[take.fileName] ?? nil }
+
+    var body: some View {
+        if take.scriptCheck != nil || model.checkingScript.contains(take.id) {
+            SectionHeader("Script")
+            ScriptCheckSection(take: take)
+        }
+
+        SectionHeader("Words") {
+            if model.isCleaned(take) {
+                Button(model.wordCheck(for: take) == nil ? "Check Words" : "Check Again") {
+                    Task { await model.checkWords(take) }
+                }
+                .buttonStyle(.flatQuiet)
+                .font(.system(size: 12, weight: .medium))
+                .disabled(model.checkingWords.contains(take.id))
+                .help("Transcribe the recording and the cleaned copy and compare the words")
+            }
+        }
+        words
+
+        SectionHeader("Loudness")
+        loudness
+    }
+
+    @ViewBuilder
+    private var words: some View {
+        if !model.isCleaned(take) {
+            note("Clean the take, then check that every word came through.")
+        } else if model.checkingWords.contains(take.id) {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.mini)
+                note("Checking the words…")
+            }
+        } else if let check = model.wordCheck(for: take) {
+            if check.differences.isEmpty {
+                note("All \(check.wordCount) words match the recording.")
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(check.differences.enumerated()), id: \.offset) { index, difference in
+                        if index > 0 { Hairline() }
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text(TrimSection.format(difference.start))
+                                .font(.flatMeta)
+                                .monospacedDigit()
+                                .foregroundStyle(Color.flatInk3)
+                            Text(describe(difference))
+                                .font(.flatMeta)
+                                .foregroundStyle(Color.flatInk)
+                            Spacer()
+                        }
+                        .padding(.vertical, 8)
+                    }
+                    Button("Compare to listen", systemImage: "arrow.left.arrow.right", action: compare)
+                        .buttonStyle(.flatQuiet)
+                        .font(.system(size: 12, weight: .medium))
+                        .padding(.top, 6)
+                }
+            }
+        } else {
+            note("Not checked yet.")
+        }
+    }
+
+    private func describe(_ d: WordCheck.Difference) -> String {
+        let before = d.original.joined(separator: " ")
+        let after = d.cleaned.joined(separator: " ")
+        switch d.kind {
+        case .changed: return "“\(before)” came out as “\(after)”"
+        case .missing: return "“\(before)” is missing"
+        case .added: return "“\(after)” was added"
+        }
+    }
+
+    @ViewBuilder
+    private var loudness: some View {
+        if let report = info?.report {
+            VStack(alignment: .leading, spacing: 0) {
+                row("Recording", lufs(report.inputLUFS))
+                Hairline()
+                row("Cleaned", lufs(report.outputLUFS) + (report.reachedTarget ? "" : " · under the target, so it isn't squashed"))
+                Hairline()
+                row("Loudest peak", String(format: "%.1f dBTP", report.outputTruePeakDB))
+                Hairline()
+                row("Raised by", String(format: "%.1f dB", report.gainDB))
+                Hairline()
+                row("Peaks limited by", String(format: "%.1f dB", report.limitedDB))
+            }
+        } else {
+            note("Clean the take to see how loud it comes out.")
+        }
+    }
+
+    private func lufs(_ value: Double) -> String {
+        value.isFinite ? String(format: "%.1f LUFS", value) : "Silent"
+    }
+
+    private func row(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label).font(.flatLabel).foregroundStyle(Color.flatInk)
+            Spacer()
+            Text(value).font(.flatMeta).monospacedDigit().foregroundStyle(Color.flatInk2)
+        }
+        .padding(.vertical, 8)
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.flatMeta)
+            .foregroundStyle(Color.flatInk2)
+            .padding(.vertical, 6)
     }
 }

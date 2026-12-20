@@ -10,6 +10,9 @@ struct TrimSection: View {
     @Environment(WaveformStore.self) private var waveforms
     @Environment(TranscriptStore.self) private var transcripts
     let take: Take
+    /// The kept range, Trim Silence and so on underneath; off when the Edit
+    /// tab shows them (`TrimControls`).
+    var showsControls = true
 
     /// The handles while being dragged, in seconds; nil when not dragging.
     @State private var dragging: ClosedRange<Double>?
@@ -43,6 +46,7 @@ struct TrimSection: View {
                 ruler
                 WordLane(take: take, duration: duration, kept: kept)
             }
+            if showsControls {
             HStack(spacing: 8) {
                 Text(summary)
                     .font(.system(size: 11))
@@ -59,6 +63,7 @@ struct TrimSection: View {
                     .font(.system(size: 12, weight: .medium))
                     .disabled(model.trimming.contains(take.id))
                     .help("Cut the quiet before the first word and after the last, keeping a moment either side")
+            }
             }
         }
         .task(id: url) { await waveforms.loadDetail(url) }
@@ -455,5 +460,47 @@ private struct WordLane: View {
             x += w + space
         }
         return placed
+    }
+}
+
+/// The trim's kept range and its buttons, for the Edit tab.
+struct TrimControls: View {
+    @Environment(RecorderModel.self) private var model
+    let take: Take
+
+    private var summary: String {
+        let rate = CleanRenderer.sampleRate
+        let duration = max(take.duration ?? 0, 0.01)
+        let earliest = min(Double(take.contentStartFrame) / rate, duration)
+        guard let trim = take.trim else { return "Whole take · \(TrimSection.exact(duration - earliest))" }
+        let lower = max(earliest, min(trim.startSeconds, duration))
+        let upper = max(lower, min(trim.endSeconds, duration))
+        return "\(TrimSection.exact(lower)) – \(TrimSection.exact(upper)) · \(String(format: "%.3f", upper - lower)) s"
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(summary)
+                .font(.system(size: 12))
+                .monospacedDigit()
+                .lineLimit(1)
+                .foregroundStyle(Color.flatInk2)
+                .help("Start – end of the part kept, and its length. Drag the handles on the waveform to change it.")
+            Spacer()
+            if model.trimming.contains(take.id) {
+                ProgressView().controlSize(.mini)
+            }
+            Button("Whole Take") { model.setTrim(nil, for: take) }
+                .buttonStyle(.flatQuiet)
+                .font(.system(size: 12, weight: .medium))
+                .disabled(take.trim == nil)
+                .help("Keep all of the take again")
+            Button("Trim Silence") { Task { await model.trimSilence(take) } }
+                .buttonStyle(.flatQuiet)
+                .font(.system(size: 12, weight: .medium))
+                .disabled(model.trimming.contains(take.id))
+                .help("Cut the quiet before the first word and after the last, keeping a moment either side")
+        }
+        .padding(.vertical, 4)
     }
 }
