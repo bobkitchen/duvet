@@ -135,6 +135,17 @@ public struct TakeStore: Sendable {
         return current
     }
 
+    /// Saves how a take compared with its script.
+    @discardableResult
+    public func setScriptCheck(_ take: Take, to check: ScriptCheck.Result?) throws -> Take {
+        var index = try loadIndex()
+        guard var current = index[take.fileName] else { throw StoreError.takeNotFound }
+        current.scriptCheck = check
+        index[current.fileName] = current
+        try saveIndex(index)
+        return current
+    }
+
     // MARK: Renaming and deleting
 
     /// Renames a take and its file. The file keeps its date stamp, so Finder

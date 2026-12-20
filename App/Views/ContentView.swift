@@ -7,6 +7,7 @@ struct ContentView: View {
     @AppStorage("showsCleaningPanel") private var showsCleaningPanel = true
     @State private var waveforms = WaveformStore()
     @State private var dropTargeted = false
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(spacing: 0) {
@@ -66,6 +67,18 @@ struct ContentView: View {
                 }
                 .sharedBackgroundVisibility(.hidden)
             }
+
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    openWindow(id: ScriptWindow.id)
+                } label: {
+                    Label("Script", systemImage: "text.alignleft")
+                        .labelStyle(.iconOnly)
+                }
+                .buttonStyle(.flatQuiet)
+                .help("Open the teleprompter: a script that scrolls as you read it")
+            }
+            .sharedBackgroundVisibility(.hidden)
 
             ToolbarItem(placement: .primaryAction) {
                 Button {

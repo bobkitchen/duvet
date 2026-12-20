@@ -88,6 +88,9 @@ final class RecorderModel {
     let player = TakePlayer()
     /// Plays the Clean style's mix while its faders move.
     let mixPreview = MixPreview()
+    let scriptModel = ScriptModel()
+    /// Takes being compared with their script.
+    private(set) var checkingScript: Set<UUID> = []
     /// The Studio style's downloadable model.
     let studioModel = DownloadedModel(StudioModel.spec)
     let cleanModel = DownloadedModel(CleanModel.spec)
@@ -108,6 +111,8 @@ final class RecorderModel {
     @ObservationIgnored private var levelTask: Task<Void, Never>?
     @ObservationIgnored private var countdownTask: Task<Void, Never>?
     @ObservationIgnored private var pending: (name: String, url: URL, createdAt: Date)?
+    /// The script lines the take in progress is read from, if any.
+    @ObservationIgnored private var pendingScript: [ScriptLine]?
     @ObservationIgnored private var roomToneFrames: Int64 = 0
 
     init() {
@@ -218,10 +223,19 @@ final class RecorderModel {
 
         do {
             let now = Date()
-            let prepared = try store.prepareNewTake(at: now)
+            var prepared = try store.prepareNewTake(at: now)
+            // Read from a script for someone: the take is named after them.
+            if scriptModel.isInUse, let name = scriptModel.takeName, !name.isEmpty {
+                prepared = (name, try store.prepareImport(name: name, at: now))
+            }
             if !recorder.isRunning { try startEngine() }
             try recorder.beginWriting(to: prepared.url)
             pending = (prepared.name, prepared.url, now)
+            pendingScript = scriptModel.isInUse ? scriptModel.lines : nil
+            if pendingScript != nil {
+                let recorder = recorder
+                Task { await scriptModel.startListening(recorder: recorder) }
+            }
             meter.resetClip()
             elapsed = 0
             roomToneFrames = 0
@@ -251,6 +265,12 @@ final class RecorderModel {
         countdownTask = nil
         guard let pending else { phase = .idle; return }
         self.pending = nil
+        let script = pendingScript
+        pendingScript = nil
+        if script != nil {
+            let recorder = recorder
+            Task { await scriptModel.stopListening(recorder: recorder) }
+        }
 
         if case .roomTone = phase {
             // Stopped before speaking: nothing worth keeping.
@@ -273,6 +293,10 @@ final class RecorderModel {
                 roomTone: RoomTone(frameCount: roomToneFrames, sampleRate: rate)
             )
             Task { await findSounds(take) }
+            if let script {
+                scriptModel.advanceName()
+                Task { await checkScript(take, lines: script) }
+            }
         } catch {
             fail(error)
         }
@@ -693,6 +717,26 @@ final class RecorderModel {
         reloadTakes()
         // A re-created voice can get a word wrong, so Studio always checks.
         if options.style == .studio { await checkWords(take) }
+    }
+
+    // MARK: Script
+
+    /// Transcribes the take and saves which script lines were skipped or
+    /// changed.
+    func checkScript(_ take: Take, lines: [ScriptLine]) async {
+        guard !checkingScript.contains(take.id) else { return }
+        checkingScript.insert(take.id)
+        defer { checkingScript.remove(take.id) }
+        do {
+            let start = Double(take.contentStartFrame) / CleanRenderer.sampleRate
+            let words = try await WordChecker.transcribe(store.url(for: take)).filter { $0.end > start }
+            let result = ScriptCheck.compare(lines: lines, heard: words.map(\.text))
+            let current = takes.first { $0.id == take.id } ?? take
+            try store.setScriptCheck(current, to: result)
+        } catch {
+            fail(error)
+        }
+        reloadTakes()
     }
 
     // MARK: One-off sounds
