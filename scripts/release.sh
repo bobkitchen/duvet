@@ -129,10 +129,17 @@ make_dmg() {
   rm -rf "$stage" && mkdir -p "$stage"
   ditto "$OUT/export/Voiceover.app" "$stage/Voiceover.app"
   ln -s /Applications "$stage/Applications"
-  hdiutil create -quiet -volname "Voiceover" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"
   local identity=$(security find-identity -v -p codesigning | sed -n "s/.*\"\(Developer ID Application: .*($(team))\)\"/\1/p" | head -1)
   [[ -n $identity ]] || die "no Developer ID Application certificate for team $(team)"
-  codesign --sign "$identity" --timestamp "$dmg"
+  local try
+  for try in 1 2 3; do
+    rm -f "$dmg"
+    hdiutil create -quiet -volname "Voiceover" -srcfolder "$stage" -fs HFS+ -format UDZO "$dmg"
+    codesign --sign "$identity" --timestamp "$dmg"
+    hdiutil verify -quiet "$dmg" 2>/dev/null && break
+    print -u2 "release: the DMG didn't verify; making it again"
+    [[ $try == 3 ]] && die "couldn't make a valid DMG"
+  done
   print "DMG: $dmg"
 }
 
