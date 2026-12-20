@@ -31,29 +31,3 @@ struct RecordButton: View {
         .help(model.isTakeInProgress ? "Stop (⌘R)" : "Record (⌘R)")
     }
 }
-
-/// The red "● 0:07 · Stop" pill in the toolbar while a take records.
-struct RecordingPill: View {
-    @Environment(RecorderModel.self) private var model
-
-    var body: some View {
-        Button {
-            Task { await model.recordButtonPressed() }
-        } label: {
-            HStack(spacing: 6) {
-                Circle().fill(.white).frame(width: 8, height: 8)
-                Text("\(RecordPrompt.format(model.elapsed)) · Stop")
-                    .monospacedDigit()
-            }
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 10)
-            .frame(height: 24)
-            .background(Color.flatRecord, in: .rect(cornerRadius: 6))
-            .contentShape(.rect(cornerRadius: 6))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Stop recording")
-        .help("Stop (⌘R)")
-    }
-}
