@@ -50,6 +50,10 @@ public struct Take: Identifiable, Codable, Sendable, Equatable {
     public var sounds: [SoundEvent]?
     /// Read from a script: which lines were skipped or changed, once checked.
     public var scriptCheck: ScriptCheck.Result?
+    /// Stretches taken out (pauses, retakes, fillers), in frames of the
+    /// file; nil if none. Like the trim, they apply to the cleaned copy and
+    /// exports, never the recording.
+    public var cuts: [TakeCut]?
 
     /// The sounds set to Remove.
     public var soundsToRemove: [SoundEvent] { (sounds ?? []).filter(\.remove) }

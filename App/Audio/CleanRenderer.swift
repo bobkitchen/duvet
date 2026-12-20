@@ -54,6 +54,7 @@ enum CleanRenderer {
         try write(cleaned, to: m4a, settings: aacSettings)
         // Which settings made these files, for "Clean Again" and comparing.
         var info = CleanedInfo(options: options, report: report, trim: take.trim)
+        info.cuts = take.cuts
         let removed = take.soundsToRemove
         info.removedSounds = removed.map(\.id)
         info.soundOutcomes = outcomes.value
@@ -114,11 +115,25 @@ enum CleanRenderer {
         } else {
             denoiser = NoiseRemover.makeDenoiser()
         }
-        return try NaturalChain.render(
+        var (cleaned, report) = try NaturalChain.render(
             region.chainInput(samples), sampleRate: sampleRate, startFrame: region.roomToneFrames, settings: settings,
             denoiser: denoiser, restorer: restorer,
             editor: soundEditor(take: take, region: region, style: options.style, outcomes: soundOutcomes)
         )
+        if take.cuts != nil {
+            cleaned = applyCuts(cleaned, take: take, region: region)
+            report.outputLUFS = Loudness.integratedLUFS(cleaned, sampleRate: sampleRate)
+            report.outputTruePeakDB = Loudness.truePeakDB(cleaned)
+        }
+        return (cleaned, report)
+    }
+
+    /// Takes the take's cuts out of `voice`, audio that starts at
+    /// `region.start` in the file.
+    static func applyCuts(_ voice: [Float], take: Take, region: TakeRegion) -> [Float] {
+        guard let cuts = take.cuts, !cuts.isEmpty else { return voice }
+        let ranges = cuts.map { (Int($0.startFrame) - region.start)..<(Int($0.endFrame) - region.start) }
+        return Cuts.apply(voice, removing: ranges, sampleRate: sampleRate)
     }
 
     /// Takes out the take's sounds set to Remove, if any (see `SoundRemoval`).
@@ -214,7 +229,7 @@ enum CleanRenderer {
         // add back up to it exactly.
         let masks = try VoiceSplitter.shared.analysis(for: chainInput).masks
         let parts = VoiceSplit.parts(of: input, masks: masks)
-        func voiceOnly(_ x: [Float]) -> [Float] { Array(x[skip...]) }
+        func voiceOnly(_ x: [Float]) -> [Float] { applyCuts(Array(x[skip...]), take: take, region: region) }
         return Stems(original: voiceOnly(input), voice: voiceOnly(parts.voice), echo: voiceOnly(parts.echo), noise: voiceOnly(parts.noise))
     }
 
@@ -316,6 +331,8 @@ struct CleanedInfo: Codable, Sendable, Equatable {
     /// The trim the copy was made with; nil if untrimmed (or made before
     /// takes could be trimmed).
     var trim: TakeTrim? = nil
+    /// The cuts the copy was made with; nil if none.
+    var cuts: [TakeCut]? = nil
 
     private static let encoder: JSONEncoder = {
         let e = JSONEncoder()

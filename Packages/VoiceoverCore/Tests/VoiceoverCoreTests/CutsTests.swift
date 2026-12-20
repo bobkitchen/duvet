@@ -1,0 +1,109 @@
+import Foundation
+import Testing
+@testable import VoiceoverCore
+
+@Suite("Cuts and edit suggestions")
+struct CutsTests {
+    /// Words spoken one after another, 0.3 s each with 0.1 s between,
+    /// with extra pauses after the words at the given indices.
+    func words(_ text: String, pauses: [Int: Double] = [:]) -> [WordCheck.Word] {
+        var time = 1.0
+        return text.split(separator: " ").enumerated().map { index, word in
+            let w = WordCheck.Word(text: String(word), start: time, end: time + 0.3)
+            time += 0.4 + (pauses[index] ?? 0)
+            return w
+        }
+    }
+
+    @Test func aRetakeKeepsTheLastAttempt() {
+        let w = words("I'm the vice pres I'm the vice president of emergencies")
+        let found = EditSuggestions.find(in: w)
+        #expect(found.count == 1)
+        let s = found[0]
+        #expect(s.kind == .retake)
+        #expect(s.removed == "I'm the vice pres")
+        #expect(s.start < w[0].start && s.end > w[3].end && s.end < w[4].start)
+    }
+
+    @Test func aStutterIsFound() {
+        let found = EditSuggestions.find(in: words("this is the the plan"))
+        #expect(found.map(\.removed) == ["the"])
+    }
+
+    @Test func ordinarySpeechHasNoRetakes() {
+        let found = EditSuggestions.find(in: words("the head of the team spoke to the head of the board about the plan"))
+        #expect(found.isEmpty)
+    }
+
+    @Test func longPausesAreShortenedAndFillersFound() {
+        let found = EditSuggestions.find(in: words("hello um there friend", pauses: [2: 1.5]))
+        #expect(found.map(\.kind) == [.filler, .pause])
+        let pause = found[1]
+        #expect(abs((pause.end - pause.start) - (1.6 - EditSuggestions.keptPause)) < 0.001)
+    }
+
+    @Test func aPauseBeforeAFillerIsStillSuggested() {
+        let found = EditSuggestions.find(in: words("emergencies um today the weather", pauses: [0: 1.5]))
+        #expect(found.map(\.kind) == [.pause, .filler])
+    }
+
+    @Test func suggestionsStayInsideTheTrim() {
+        let w = words("one one two three four", pauses: [3: 2])
+        let found = EditSuggestions.find(in: w, within: 0...2)
+        #expect(found.map(\.kind) == [.retake])
+    }
+
+    @Test func applyRemovesTheRangesWithACrossfade() {
+        let rate = 1000.0
+        let samples = (0..<1000).map { Float($0) }
+        let out = Cuts.apply(samples, removing: [100..<200, 150..<300, 800..<900], sampleRate: rate)
+        #expect(out.count == 1000 - 200 - 100)
+        #expect(out[50] == 50)
+        #expect(out.last == 999)
+    }
+
+    @Test func mapRoundTrips() {
+        let map = Cuts.Map(origin: 2, cuts: [3...4, 6...6.5, 1...1.5])
+        #expect(map.cuts == [3...4, 6...6.5])
+        #expect(map.take(fromEdited: 0.5) == 2.5)
+        #expect(map.take(fromEdited: 1.5) == 4.5)
+        #expect(map.take(fromEdited: 3.5) == 7)
+        for t in [2.5, 4.5, 5.9, 7.0] { #expect(abs(map.take(fromEdited: map.edited(fromTake: t)) - t) < 1e-9) }
+        #expect(map.edited(fromTake: 3.5) == 1)
+    }
+
+    @Test func oldTakesDecodeWithoutCuts() throws {
+        let json = #"{"id":"D9C424A1-2E02-459B-A57F-BB86DE23FC9D","name":"a","fileName":"a.wav","createdAt":0}"#
+        let take = try JSONDecoder().decode(Take.self, from: Data(json.utf8))
+        #expect(take.cuts == nil)
+    }
+}
+
+@Suite("Recording report")
+struct RecordingReportTests {
+    @Test func quietTakesGetGainAdvice() {
+        let rate = 48_000.0
+        let tone = [Float](repeating: 0.001, count: 48_000 * 2)
+        let voice = (0..<48_000).map { Float(sin(Double($0) * 0.05) * 0.1) }  // peaks at −20 dBFS
+        let report = RecordingReport.analyze(tone + voice, sampleRate: rate, voice: tone.count..<(tone.count + voice.count), roomTone: 0..<tone.count)
+        #expect(abs(report.peakDB - -20) < 0.1)
+        #expect(report.advice == .quiet(raiseBy: 14))
+        #expect(abs((report.roomToneDB ?? 0) - -60) < 0.1)
+    }
+
+    @Test func clippingIsCountedByPlace() {
+        var x = [Float](repeating: 0.2, count: 1000)
+        for i in 100..<110 { x[i] = 1 }
+        for i in 500..<503 { x[i] = -1 }
+        let report = RecordingReport.analyze(x, sampleRate: 48_000, voice: 0..<1000, roomTone: nil)
+        #expect(report.advice == .clipped(places: 2))
+    }
+
+    @Test func paceAndLongestPause() {
+        let words = [0.0, 0.5, 1.0, 3.0].map { WordCheck.Word(text: "w", start: $0, end: $0 + 0.4) }
+        let pace = SpeechPace(words: words)
+        #expect(pace != nil)
+        #expect(abs((pace?.longestPause ?? 0) - 1.6) < 1e-9)
+        #expect(abs((pace?.wordsPerMinute ?? 0) - 4 / 3.4 * 60) < 1e-9)
+    }
+}

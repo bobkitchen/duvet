@@ -474,6 +474,7 @@ final class RecorderModel {
     func revertOptions(for take: Take) {
         pendingOptions[take.fileName] = nil
         if trimChangedSinceCleaning(take) { setTrim((cleanedInfo[take.fileName] ?? nil)?.trim, for: take) }
+        if cutsChangedSinceCleaning(take) { setCuts((cleanedInfo[take.fileName] ?? nil)?.cuts, for: take) }
         if soundsChangedSinceCleaning(take), let info = cleanedInfo[take.fileName] ?? nil, var sounds = take.sounds {
             // Copies cleaned before sounds were found removed none.
             let removed = Set(info.removedSounds ?? [])
@@ -485,7 +486,8 @@ final class RecorderModel {
     /// True if the take has a cleaned copy and its settings or trim have
     /// changed since, so cleaning again would give a different result.
     func cleanedWithOtherSettings(_ take: Take) -> Bool {
-        isCleaned(take) && (pendingOptions[take.fileName] != nil || trimChangedSinceCleaning(take) || soundsChangedSinceCleaning(take))
+        isCleaned(take) && (pendingOptions[take.fileName] != nil || trimChangedSinceCleaning(take)
+            || soundsChangedSinceCleaning(take) || cutsChangedSinceCleaning(take))
     }
 
     /// True if sounds have been set to Remove or Keep since the take was
@@ -498,12 +500,13 @@ final class RecorderModel {
     /// What changed since cleaning: "Trim changed", "Settings changed", or
     /// both.
     func changeLabel(_ take: Take) -> String {
-        let settings = pendingOptions[take.fileName] != nil || soundsChangedSinceCleaning(take)
-        switch (settings, trimChangedSinceCleaning(take)) {
-        case (true, true): return "Settings and trim changed"
-        case (false, true): return "Trim changed"
-        default: return "Settings changed"
-        }
+        var parts: [String] = []
+        if pendingOptions[take.fileName] != nil || soundsChangedSinceCleaning(take) { parts.append("settings") }
+        if trimChangedSinceCleaning(take) { parts.append("trim") }
+        if cutsChangedSinceCleaning(take) { parts.append("cuts") }
+        guard let first = parts.first else { return "Settings changed" }
+        let joined = parts.count == 1 ? first : parts.dropLast().joined(separator: ", ") + " and " + parts.last!
+        return joined.prefix(1).uppercased() + joined.dropFirst() + " changed"
     }
 
     // MARK: Trimming
@@ -512,6 +515,24 @@ final class RecorderModel {
     func trimChangedSinceCleaning(_ take: Take) -> Bool {
         guard let info = cleanedInfo[take.fileName] else { return false }
         return info?.trim != take.trim
+    }
+
+    // MARK: Cuts
+
+    /// True if the take's cuts differ from those its cleaned copy was made with.
+    func cutsChangedSinceCleaning(_ take: Take) -> Bool {
+        guard let info = cleanedInfo[take.fileName] else { return false }
+        return Set(info?.cuts ?? []) != Set(take.cuts ?? [])
+    }
+
+    /// Sets a take's cuts. The recording is untouched.
+    func setCuts(_ cuts: [TakeCut]?, for take: Take) {
+        do {
+            try store.setCuts(take, to: cuts)
+        } catch {
+            fail(error)
+        }
+        reloadTakes()
     }
 
     /// Takes being searched for where the voice starts and ends.
@@ -927,6 +948,7 @@ final class RecorderModel {
     private func asCleaned(_ take: Take) -> Take {
         var cleaned = take
         cleaned.trim = (cleanedInfo[take.fileName] ?? nil)?.trim
+        cleaned.cuts = (cleanedInfo[take.fileName] ?? nil)?.cuts
         return cleaned
     }
 
@@ -971,15 +993,32 @@ final class RecorderModel {
         keptStart(of: take, trim: (cleanedInfo[take.fileName] ?? nil)?.trim)
     }
 
+    /// Converts between the cleaned copy's time and the recording's,
+    /// across the cuts the copy was made with.
+    func cleanedMap(for take: Take) -> Cuts.Map {
+        Cuts.Map(origin: cleanedStart(of: take), cuts: ((cleanedInfo[take.fileName] ?? nil)?.cuts ?? []).map(\.seconds))
+    }
+
     /// The playhead in seconds along the recording while any version of
     /// `take` plays (the recording, its cleaned copy or the mix preview).
     func playhead(for take: Take) -> Double? {
-        if player.playingID == take.id { return player.position }
-        if player.playingID == take.cleanedPlaybackID { return cleanedStart(of: take) + player.position }
+        if player.playingID == take.id || player.playingID == take.previewID { return player.position }
+        if player.playingID == take.cleanedPlaybackID { return cleanedMap(for: take).take(fromEdited: player.position) }
         if mixPreview.state == .playing, mixPreview.takeID == take.id {
             return keptStart(of: take, trim: take.trim) + mixPreview.position
         }
         return nil
+    }
+
+    /// Plays a suggested cut with a moment either side, from the recording.
+    func previewCut(_ take: Take, start: Double, end: Double) {
+        do {
+            mixPreview.stop()
+            let from = max(0, start - 1.2)
+            try player.toggle(id: take.previewID, url: store.url(for: take), from: from, seconds: end + 1.2 - from)
+        } catch {
+            fail(error)
+        }
     }
 
     /// Space bar: pauses or resumes the selected take, or starts it (the
@@ -1008,7 +1047,7 @@ final class RecorderModel {
             mixPreview.stop()
             let start = cleanedStart(of: take)
             if isCleaned(take), seconds >= start {
-                try player.play(id: take.cleanedPlaybackID, url: cleanedURL(for: take), from: seconds - start)
+                try player.play(id: take.cleanedPlaybackID, url: cleanedURL(for: take), from: cleanedMap(for: take).edited(fromTake: seconds))
             } else {
                 try player.play(id: take.id, url: store.url(for: take), from: seconds)
             }
@@ -1117,6 +1156,13 @@ final class RecorderModel {
 extension Take {
     /// A second id for playing the cleaned copy, so the player can tell it
     /// apart from the take itself.
+    /// An id for previewing part of the recording, so the playhead follows it.
+    var previewID: UUID {
+        var bytes = id.uuid
+        bytes.14 ^= 0xFF
+        return UUID(uuid: bytes)
+    }
+
     var cleanedPlaybackID: UUID {
         var bytes = id.uuid
         bytes.15 ^= 0xFF

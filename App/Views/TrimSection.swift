@@ -10,6 +10,9 @@ struct TrimSection: View {
     @Environment(WaveformStore.self) private var waveforms
     @Environment(TranscriptStore.self) private var transcripts
     let take: Take
+    /// The kept range, Trim Silence and so on underneath; off when the Edit
+    /// tab shows them (`TrimControls`).
+    var showsControls = true
 
     /// The handles while being dragged, in seconds; nil when not dragging.
     @State private var dragging: ClosedRange<Double>?
@@ -43,6 +46,7 @@ struct TrimSection: View {
                 ruler
                 WordLane(take: take, duration: duration, kept: kept)
             }
+            if showsControls {
             HStack(spacing: 8) {
                 Text(summary)
                     .font(.system(size: 11))
@@ -59,6 +63,7 @@ struct TrimSection: View {
                     .font(.system(size: 12, weight: .medium))
                     .disabled(model.trimming.contains(take.id))
                     .help("Cut the quiet before the first word and after the last, keeping a moment either side")
+            }
             }
         }
         .task(id: url) { await waveforms.loadDetail(url) }
@@ -206,6 +211,19 @@ struct TrimSection: View {
         if startX > 0 { context.fill(Path(CGRect(x: 0, y: 0, width: startX, height: size.height)), with: .color(veil)) }
         if endX < size.width {
             context.fill(Path(CGRect(x: endX, y: 0, width: size.width - endX, height: size.height)), with: .color(veil))
+        }
+        // Cuts: veiled like the trim; suggestions not yet cut: a band along the top.
+        let cuts = take.cuts ?? []
+        for cut in cuts {
+            let left = x(cut.startSeconds, size.width), right = max(left + 1, x(cut.endSeconds, size.width))
+            context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: size.height)), with: .color(veil))
+            context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: 2)), with: .color(Color.flatWarn))
+        }
+        let rate = CleanRenderer.sampleRate
+        for suggestion in transcripts.suggestions(for: take) where !cuts.contains(suggestion.cut(sampleRate: rate)) {
+            let left = x(suggestion.start, size.width), right = max(left + 1, x(suggestion.end, size.width))
+            context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: size.height)), with: .color(Color.flatWarn.opacity(0.08)))
+            context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: 2)), with: .color(Color.flatWarn.opacity(0.5)))
         }
     }
 
@@ -406,10 +424,14 @@ private struct WordLane: View {
         let placed = Self.layout(words, width: width)
         let height = (placed.map(\.rect.maxY).max() ?? Self.rowHeight)
         let time = model.playhead(for: take)
+        let cuts = (take.cuts ?? []).map(\.seconds)
+        let suggested = transcripts.suggestions(for: take).map { $0.start...$0.end }
         return Canvas { context, _ in
             for item in placed {
                 let middle = (item.word.start + item.word.end) / 2
-                let cut = !kept.contains(middle)
+                let isCut = cuts.contains { $0.contains(middle) }
+                let isSuggested = !isCut && suggested.contains { $0.contains(middle) }
+                let cut = !kept.contains(middle) || isCut
                 var color = Color.flatInk2
                 if let time { color = item.word.start <= time ? .flatInk : .flatInk3 }
                 let current = time.map { item.word.start <= $0 && $0 < item.word.end } ?? false
@@ -417,8 +439,10 @@ private struct WordLane: View {
                     context.fill(Path(roundedRect: item.rect.insetBy(dx: -3, dy: 0), cornerRadius: 4),
                                  with: .color(Color.flatInk.opacity(0.1)))
                 }
+                if isSuggested { color = .flatWarn }
                 let text = Text(item.word.text)
                     .font(.system(size: 12))
+                    .strikethrough(isCut)
                     .foregroundStyle(cut ? color.opacity(0.45) : color)
                 context.draw(text, at: CGPoint(x: item.rect.minX, y: item.rect.midY), anchor: .leading)
             }
@@ -455,5 +479,47 @@ private struct WordLane: View {
             x += w + space
         }
         return placed
+    }
+}
+
+/// The trim's kept range and its buttons, for the Edit tab.
+struct TrimControls: View {
+    @Environment(RecorderModel.self) private var model
+    let take: Take
+
+    private var summary: String {
+        let rate = CleanRenderer.sampleRate
+        let duration = max(take.duration ?? 0, 0.01)
+        let earliest = min(Double(take.contentStartFrame) / rate, duration)
+        guard let trim = take.trim else { return "Whole take · \(TrimSection.exact(duration - earliest))" }
+        let lower = max(earliest, min(trim.startSeconds, duration))
+        let upper = max(lower, min(trim.endSeconds, duration))
+        return "\(TrimSection.exact(lower)) – \(TrimSection.exact(upper)) · \(String(format: "%.3f", upper - lower)) s"
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(summary)
+                .font(.system(size: 12))
+                .monospacedDigit()
+                .lineLimit(1)
+                .foregroundStyle(Color.flatInk2)
+                .help("Start – end of the part kept, and its length. Drag the handles on the waveform to change it.")
+            Spacer()
+            if model.trimming.contains(take.id) {
+                ProgressView().controlSize(.mini)
+            }
+            Button("Whole Take") { model.setTrim(nil, for: take) }
+                .buttonStyle(.flatQuiet)
+                .font(.system(size: 12, weight: .medium))
+                .disabled(take.trim == nil)
+                .help("Keep all of the take again")
+            Button("Trim Silence") { Task { await model.trimSilence(take) } }
+                .buttonStyle(.flatQuiet)
+                .font(.system(size: 12, weight: .medium))
+                .disabled(model.trimming.contains(take.id))
+                .help("Cut the quiet before the first word and after the last, keeping a moment either side")
+        }
+        .padding(.vertical, 4)
     }
 }
