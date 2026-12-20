@@ -10,21 +10,35 @@ struct ContentView: View {
     @State private var dropTargeted = false
     @Environment(\.openWindow) private var openWindow
 
+    /// The recording rail's width while the editor is showing.
+    static let railWidth: CGFloat = 300
+    static let editorMinWidth: CGFloat = 460
+
     var body: some View {
-        VStack(spacing: 0) {
-            Hairline()
-            banners
-            RecorderSection()
-            Hairline()
-            TakesListView()
+        HStack(spacing: 0) {
+            // Recording rail: timer, Record, level and the takes. Narrow, so
+            // the editor gets the room; full width when the editor is hidden.
+            VStack(spacing: 0) {
+                Hairline()
+                banners
+                RecorderSection()
+                Hairline()
+                TakesListView()
+            }
+            .frame(width: showsCleaningPanel ? Self.railWidth : nil)
+            .frame(maxWidth: showsCleaningPanel ? nil : .infinity)
+
+            if showsCleaningPanel {
+                Rectangle().fill(Color.flatLine).frame(width: 1)
+                VStack(spacing: 0) {
+                    Hairline()
+                    CleaningPanel()
+                }
+                .frame(minWidth: Self.editorMinWidth, maxWidth: .infinity)
+            }
         }
         .background(Color.flatWindow)
-        .frame(minWidth: 520, minHeight: 560)
-        .inspector(isPresented: $showsCleaningPanel) {
-            CleaningPanel()
-                .background(Color.flatWindow)
-                .inspectorColumnWidth(min: 300, ideal: 340, max: 420)
-        }
+        .frame(minWidth: showsCleaningPanel ? Self.railWidth + 1 + Self.editorMinWidth : 520, minHeight: 560)
         .dropDestination(for: URL.self) { urls, _ in
             let files = urls.filter(RecorderModel.canImport)
             guard !files.isEmpty, !model.isTakeInProgress else { return false }
@@ -154,7 +168,7 @@ private struct RecorderSection: View {
     var body: some View {
         @Bindable var model = model
         VStack(alignment: .leading, spacing: 18) {
-            HStack(alignment: .center, spacing: 24) {
+            HStack(alignment: .center, spacing: 16) {
                 RecordPrompt()
                 Spacer(minLength: 0)
                 RecordButton()
@@ -177,8 +191,8 @@ private struct RecorderSection: View {
                 LevelMeterView(meter: model.meter, isActive: model.isCheckingLevel || model.isTakeInProgress)
             }
         }
-        .padding(.horizontal, 28)
-        .padding(.vertical, 22)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 20)
     }
 }
 

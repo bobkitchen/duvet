@@ -32,6 +32,9 @@ private struct TakeCleaningPanel: View {
 
     private var style: CleanOptions.Style { options.wrappedValue.style }
 
+    /// Wide enough to put Style and Mix beside Sounds and Adjust.
+    @State private var isWide = false
+
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
@@ -52,6 +55,40 @@ private struct TakeCleaningPanel: View {
                     }
                     TrimSection(take: take)
 
+                    if isWide {
+                        HStack(alignment: .top, spacing: 32) {
+                            VStack(alignment: .leading, spacing: 0) { styleAndMix }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 0) { soundsAndAdjust }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    } else {
+                        styleAndMix
+                        soundsAndAdjust
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 18)
+                .padding(.bottom, 12)
+                .disabled(model.cleaning.contains(take.id))
+                .onGeometryChange(for: Bool.self) { $0.size.width >= 720 } action: { isWide = $0 }
+            }
+            .onChange(of: options.wrappedValue) { model.updateMixPreview(take) }
+            .onChange(of: take.trim) { model.updateMixPreview(take) }
+            .onDisappear { model.stopMixPreview(take) }
+
+            Hairline()
+            ActionArea(take: take, compare: compare)
+                .frame(maxWidth: 560)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.horizontal, 20)
+                .padding(.top, 14)
+                .padding(.bottom, 16)
+        }
+    }
+
+    @ViewBuilder
+    private var styleAndMix: some View {
                     SectionHeader("Style")
                     VStack(spacing: 2) {
                         ForEach(CleanOptions.Style.allCases, id: \.self) { choice in
@@ -76,7 +113,10 @@ private struct TakeCleaningPanel: View {
                         }
                         MixSection(take: take, mix: options.mix)
                     }
+    }
 
+    @ViewBuilder
+    private var soundsAndAdjust: some View {
                     SectionHeader("Sounds")
                     SoundsSection(take: take, removeClicks: options.removeClicks)
 
@@ -90,22 +130,6 @@ private struct TakeCleaningPanel: View {
                                 : "Put Strength, Background noise, Room boom, “s” sounds and Loudness back to how they start")
                     }
                     adjustments
-                }
-                .padding(.horizontal, 20)
-                .padding(.top, 18)
-                .padding(.bottom, 12)
-                .disabled(model.cleaning.contains(take.id))
-            }
-            .onChange(of: options.wrappedValue) { model.updateMixPreview(take) }
-            .onChange(of: take.trim) { model.updateMixPreview(take) }
-            .onDisappear { model.stopMixPreview(take) }
-
-            Hairline()
-            ActionArea(take: take, compare: compare)
-                .padding(.horizontal, 20)
-                .padding(.top, 14)
-                .padding(.bottom, 16)
-        }
     }
 
     private var header: some View {

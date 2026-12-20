@@ -32,7 +32,10 @@ struct TrimSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            strip
+            VStack(spacing: 3) {
+                strip
+                ruler
+            }
             HStack(spacing: 8) {
                 Text(summary)
                     .font(.system(size: 11))
@@ -93,11 +96,46 @@ struct TrimSection: View {
             }
             .pointerStyle(nearHandle || dragging != nil ? .columnResize : nil)
         }
-        .frame(height: 56)
+        .frame(height: 96)
         .background(Color.flatInk.opacity(0.035), in: .rect(cornerRadius: 6))
         .clipShape(.rect(cornerRadius: 6))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Trim")
+    }
+
+    /// Seconds along the take, under the waveform: a labelled tick at a round
+    /// step that leaves room for its label, and a small tick halfway.
+    private var ruler: some View {
+        Canvas { context, size in
+            let perSecond = size.width / duration
+            let steps: [Double] = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600]
+            let step = steps.first { $0 * perSecond >= 56 } ?? 600
+            var i = 0
+            while Double(i) * step / 2 <= duration + 1e-9 {
+                let time = Double(i) * step / 2
+                let x = min(CGFloat(time) * perSecond, size.width - 0.5)
+                let major = i.isMultiple(of: 2)
+                context.fill(Path(CGRect(x: x, y: 0, width: 0.5, height: major ? 5 : 3)),
+                             with: .color(Color.flatInk3))
+                if major, x < size.width - 24 {
+                    let label = Text(Self.rulerLabel(time, step: step))
+                        .font(.system(size: 10))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.flatInk3)
+                    context.draw(label, at: CGPoint(x: x + 2, y: 5), anchor: .topLeading)
+                }
+                i += 1
+            }
+        }
+        .frame(height: 18)
+        .accessibilityHidden(true)
+    }
+
+    static func rulerLabel(_ seconds: Double, step: Double) -> String {
+        if step < 1 { return String(format: "%.1fs", seconds) }
+        let whole = Int(seconds.rounded())
+        if step >= 60 || whole >= 60 { return String(format: "%d:%02d", whole / 60, whole % 60) }
+        return "\(whole)s"
     }
 
     /// The waveform, one column per screen pixel: each column spans the lowest

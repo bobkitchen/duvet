@@ -62,14 +62,19 @@ struct LevelMeterView: View {
         GeometryReader { geometry in
             let width = geometry.size.width
             ZStack(alignment: .topLeading) {
-                ForEach(Self.ticks, id: \.self) { tick in
-                    label("\(Int(tick))", color: .flatInk3)
-                        .position(x: max(10, x(tick, width)), y: 7)
+                // The dB numbers only fit a wide meter.
+                if width >= 360 {
+                    ForEach(Self.ticks, id: \.self) { tick in
+                        label("\(Int(tick))", color: .flatInk3)
+                            .position(x: max(10, x(tick, width)), y: 7)
+                    }
                 }
                 label(meter.isClipping ? "Too loud" : "Good level", color: meter.isClipping ? .flatRecord : .flatGood)
                     .position(x: (x(LevelZone.goodFromDB, width) + x(LevelZone.hotFromDB, width)) / 2, y: 7)
-                label("0 dB", color: .flatInk3)
-                    .position(x: width - 14, y: 7)
+                if width >= 360 {
+                    label("0 dB", color: .flatInk3)
+                        .position(x: width - 14, y: 7)
+                }
             }
         }
         .frame(height: 14)
