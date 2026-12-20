@@ -535,6 +535,44 @@ final class RecorderModel {
         reloadTakes()
     }
 
+    /// Words selected in the Edit tab, ready to remove.
+    var wordSelection: WordSelection?
+
+    struct WordSelection: Equatable {
+        var takeID: UUID
+        /// Indices into the take's words.
+        var words: ClosedRange<Int>
+        /// What removing them takes out, in seconds of the recording.
+        var cut: ClosedRange<Double>
+        var text: String
+    }
+
+    /// Removes the selected words (from the cleaned copy and exports; the
+    /// recording is untouched).
+    func removeSelectedWords() {
+        guard let selection = wordSelection, let take = takes.first(where: { $0.id == selection.takeID }) else { return }
+        let cut = TakeCut(start: selection.cut.lowerBound, end: selection.cut.upperBound,
+                          sampleRate: CleanRenderer.sampleRate, kind: .words)
+        wordSelection = nil
+        setCuts((take.cuts ?? []) + [cut], for: take)
+    }
+
+    /// Puts back whatever cut covers `seconds`.
+    func restoreCut(at seconds: Double, for take: Take) {
+        let left = (take.cuts ?? []).filter { !($0.startSeconds...$0.endSeconds).contains(seconds) }
+        setCuts(left, for: take)
+    }
+
+    /// Keeps a suggested cut, so it isn't suggested again.
+    func keepSuggestion(_ id: String, for take: Take) {
+        do {
+            try store.setKeptSuggestions(take, to: (take.keptSuggestions ?? []) + [id])
+        } catch {
+            fail(error)
+        }
+        reloadTakes()
+    }
+
     /// Takes being searched for where the voice starts and ends.
     private(set) var trimming: Set<UUID> = []
 

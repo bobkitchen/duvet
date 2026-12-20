@@ -135,6 +135,17 @@ public struct TakeStore: Sendable {
         return current
     }
 
+    /// Saves which suggested cuts the person chose to keep.
+    @discardableResult
+    public func setKeptSuggestions(_ take: Take, to ids: [String]?) throws -> Take {
+        var index = try loadIndex()
+        guard var current = index[take.fileName] else { throw StoreError.takeNotFound }
+        current.keptSuggestions = (ids?.isEmpty ?? true) ? nil : ids
+        index[current.fileName] = current
+        try saveIndex(index)
+        return current
+    }
+
     /// Saves the sounds found in a take and their Keep/Remove choices.
     @discardableResult
     public func setSounds(_ take: Take, to sounds: [SoundEvent]?) throws -> Take {

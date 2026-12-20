@@ -9,6 +9,8 @@ public struct TakeCut: Codable, Sendable, Equatable, Hashable {
         case retake
         /// "Um", "uh" and the like.
         case filler
+        /// Words the person selected and removed.
+        case words
     }
 
     public var startFrame: Int64
@@ -227,5 +229,21 @@ public enum EditSuggestions {
     /// Lower case, without punctuation, so "President," matches "president".
     static func normalize(_ text: String) -> String {
         String(text.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || $0 == "'" })
+    }
+}
+
+extension EditSuggestions {
+    /// The stretch to take out when `words[selection]` are removed: from
+    /// halfway into the gap before the first to halfway into the gap after
+    /// the last, so the pause left behind is the average of the two.
+    public static func cutRange(removing selection: ClosedRange<Int>, of words: [WordCheck.Word]) -> ClosedRange<Double> {
+        let first = selection.lowerBound, last = selection.upperBound
+        let start = first > 0
+            ? (words[first - 1].end + words[first].start) / 2
+            : max(0, words[first].start - 0.05)
+        let end = last + 1 < words.count
+            ? (words[last].end + words[last + 1].start) / 2
+            : words[last].end + 0.05
+        return start...max(start, end)
     }
 }

@@ -107,3 +107,16 @@ struct RecordingReportTests {
         #expect(abs((pace?.wordsPerMinute ?? 0) - 4 / 3.4 * 60) < 1e-9)
     }
 }
+
+@Suite("Removing words")
+struct RemovingWordsTests {
+    @Test func cutsHalfOfEachGap() {
+        let words = [0.0, 1.0, 2.0].map { WordCheck.Word(text: "w", start: $0, end: $0 + 0.6) }
+        let middle = EditSuggestions.cutRange(removing: 1...1, of: words)
+        #expect(abs(middle.lowerBound - 0.8) < 1e-9 && abs(middle.upperBound - 1.8) < 1e-9)
+        let first = EditSuggestions.cutRange(removing: 0...0, of: words)
+        #expect(first.lowerBound == 0 && abs(first.upperBound - 0.8) < 1e-9)
+        let last = EditSuggestions.cutRange(removing: 1...2, of: words)
+        #expect(abs(last.upperBound - 2.65) < 1e-9)
+    }
+}

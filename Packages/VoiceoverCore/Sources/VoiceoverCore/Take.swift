@@ -54,6 +54,9 @@ public struct Take: Identifiable, Codable, Sendable, Equatable {
     /// file; nil if none. Like the trim, they apply to the cleaned copy and
     /// exports, never the recording.
     public var cuts: [TakeCut]?
+    /// Suggested cuts the person chose to keep (`EditSuggestions.Suggestion.id`),
+    /// so they aren't suggested again.
+    public var keptSuggestions: [String]?
 
     /// The sounds set to Remove.
     public var soundsToRemove: [SoundEvent] { (sounds ?? []).filter(\.remove) }

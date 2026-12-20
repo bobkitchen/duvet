@@ -13,6 +13,8 @@ struct TrimSection: View {
     /// The kept range, Trim Silence and so on underneath; off when the Edit
     /// tab shows them (`TrimControls`).
     var showsControls = true
+    /// The Edit tab: words can be selected and removed.
+    var editing = false
 
     /// The handles while being dragged, in seconds; nil when not dragging.
     @State private var dragging: ClosedRange<Double>?
@@ -44,7 +46,7 @@ struct TrimSection: View {
             VStack(spacing: 3) {
                 strip
                 ruler
-                WordLane(take: take, duration: duration, kept: kept)
+                WordLane(take: take, duration: duration, kept: kept, editing: editing)
             }
             if showsControls {
             HStack(spacing: 8) {
@@ -219,8 +221,11 @@ struct TrimSection: View {
             context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: size.height)), with: .color(veil))
             context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: 2)), with: .color(Color.flatWarn))
         }
-        let rate = CleanRenderer.sampleRate
-        for suggestion in transcripts.suggestions(for: take) where !cuts.contains(suggestion.cut(sampleRate: rate)) {
+        if let selection = model.wordSelection, selection.takeID == take.id {
+            let left = x(selection.cut.lowerBound, size.width), right = max(left + 1, x(selection.cut.upperBound, size.width))
+            context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: size.height)), with: .color(Color.flatInk.opacity(0.12)))
+        }
+        for suggestion in transcripts.pendingSuggestions(for: take) {
             let left = x(suggestion.start, size.width), right = max(left + 1, x(suggestion.end, size.width))
             context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: size.height)), with: .color(Color.flatWarn.opacity(0.08)))
             context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: 2)), with: .color(Color.flatWarn.opacity(0.5)))
@@ -395,8 +400,11 @@ private struct WordLane: View {
     let take: Take
     let duration: Double
     let kept: ClosedRange<Double>
+    var editing = false
 
     @State private var width: CGFloat = 0
+    /// The word a drag started on.
+    @State private var anchor: Int?
 
     private static let font = NSFont.systemFont(ofSize: 12)
     private static let rowHeight: CGFloat = 17
@@ -425,9 +433,10 @@ private struct WordLane: View {
         let height = (placed.map(\.rect.maxY).max() ?? Self.rowHeight)
         let time = model.playhead(for: take)
         let cuts = (take.cuts ?? []).map(\.seconds)
-        let suggested = transcripts.suggestions(for: take).map { $0.start...$0.end }
+        let suggested = transcripts.pendingSuggestions(for: take).map { $0.start...$0.end }
+        let selected = model.wordSelection.flatMap { $0.takeID == take.id ? $0.words : nil }
         return Canvas { context, _ in
-            for item in placed {
+            for (index, item) in placed.enumerated() {
                 let middle = (item.word.start + item.word.end) / 2
                 let isCut = cuts.contains { $0.contains(middle) }
                 let isSuggested = !isCut && suggested.contains { $0.contains(middle) }
@@ -439,7 +448,17 @@ private struct WordLane: View {
                     context.fill(Path(roundedRect: item.rect.insetBy(dx: -3, dy: 0), cornerRadius: 4),
                                  with: .color(Color.flatInk.opacity(0.1)))
                 }
-                if isSuggested { color = .flatWarn }
+                if isSuggested {
+                    color = .flatWarn
+                    if editing {
+                        context.fill(Path(roundedRect: item.rect.insetBy(dx: -2, dy: 1), cornerRadius: 3),
+                                     with: .color(Color.flatWarn.opacity(0.12)))
+                    }
+                }
+                if let selected, selected.contains(index) {
+                    context.fill(Path(roundedRect: item.rect.insetBy(dx: -3, dy: 0), cornerRadius: 3),
+                                 with: .color(Color.flatInk.opacity(0.16)))
+                }
                 let text = Text(item.word.text)
                     .font(.system(size: 12))
                     .strikethrough(isCut)
@@ -451,15 +470,56 @@ private struct WordLane: View {
         .frame(height: height)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .contentShape(.rect)
-        .gesture(SpatialTapGesture().onEnded { value in
-            let hit = placed.first { $0.rect.insetBy(dx: -3, dy: 0).contains(value.location) }
-            if let hit { model.play(take, at: hit.word.start) }
-        })
+        .gesture(DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                if anchor == nil { anchor = Self.index(at: value.startLocation, in: placed) }
+                guard editing, let anchor, hypot(value.translation.width, value.translation.height) > 3,
+                      let current = Self.index(at: value.location, in: placed, nearest: true) else { return }
+                select(min(anchor, current)...max(anchor, current), of: words)
+            }
+            .onEnded { value in
+                defer { anchor = nil }
+                guard hypot(value.translation.width, value.translation.height) <= 3 else { return }
+                guard let index = Self.index(at: value.location, in: placed) else {
+                    if editing { model.wordSelection = nil }
+                    return
+                }
+                let word = words[index]
+                guard editing else { return model.play(take, at: word.start) }
+                let middle = (word.start + word.end) / 2
+                if cuts.contains(where: { $0.contains(middle) }) {
+                    model.restoreCut(at: middle, for: take)
+                } else if NSEvent.modifierFlags.contains(.shift), let selected {
+                    select(min(selected.lowerBound, index)...max(selected.upperBound, index), of: words)
+                } else {
+                    select(index...index, of: words)
+                }
+            })
         .padding(.top, 4)
         .accessibilityElement()
         .accessibilityLabel("Words")
         .accessibilityValue(words.map(\.text).joined(separator: " "))
-        .help("Click a word to play from it")
+        .help(editing
+              ? "Click or drag across words to select them, then press Delete to remove them. Click a crossed-out word to put it back."
+              : "Click a word to play from it")
+    }
+
+    private func select(_ range: ClosedRange<Int>, of words: [WordCheck.Word]) {
+        model.wordSelection = RecorderModel.WordSelection(
+            takeID: take.id, words: range,
+            cut: EditSuggestions.cutRange(removing: range, of: words),
+            text: words[range].map(\.text).joined(separator: " "))
+    }
+
+    /// The word under `point`; with `nearest`, the closest word on that line
+    /// (or the nearest line), for drags that run past the words.
+    static func index(at point: CGPoint, in placed: [Placed], nearest: Bool = false) -> Int? {
+        if let hit = placed.firstIndex(where: { $0.rect.insetBy(dx: -3, dy: 0).contains(point) }) { return hit }
+        guard nearest, !placed.isEmpty else { return nil }
+        let rows = Set(placed.map(\.rect.midY))
+        let row = rows.min { abs($0 - point.y) < abs($1 - point.y) }!
+        return placed.indices.filter { placed[$0].rect.midY == row }
+            .min { abs(placed[$0].rect.midX - point.x) < abs(placed[$1].rect.midX - point.x) }
     }
 
     /// Wraps the words into lines across the full width, like a paragraph.
@@ -482,8 +542,9 @@ private struct WordLane: View {
     }
 }
 
-/// The trim's kept range and its buttons, for the Edit tab.
-struct TrimControls: View {
+/// The trim's kept range, with Whole Take and Trim Silence, as a small menu
+/// for the Edit tab. The handles on the waveform do the rest.
+struct TrimMenu: View {
     @Environment(RecorderModel.self) private var model
     let take: Take
 
@@ -491,35 +552,31 @@ struct TrimControls: View {
         let rate = CleanRenderer.sampleRate
         let duration = max(take.duration ?? 0, 0.01)
         let earliest = min(Double(take.contentStartFrame) / rate, duration)
-        guard let trim = take.trim else { return "Whole take · \(TrimSection.exact(duration - earliest))" }
+        guard let trim = take.trim else { return "Keeping the whole take" }
         let lower = max(earliest, min(trim.startSeconds, duration))
         let upper = max(lower, min(trim.endSeconds, duration))
-        return "\(TrimSection.exact(lower)) – \(TrimSection.exact(upper)) · \(String(format: "%.3f", upper - lower)) s"
+        return "Keeping \(TrimSection.format(lower)) – \(TrimSection.format(upper))"
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text(summary)
-                .font(.system(size: 12))
-                .monospacedDigit()
-                .lineLimit(1)
-                .foregroundStyle(Color.flatInk2)
-                .help("Start – end of the part kept, and its length. Drag the handles on the waveform to change it.")
-            Spacer()
+        HStack(spacing: 6) {
             if model.trimming.contains(take.id) {
                 ProgressView().controlSize(.mini)
             }
-            Button("Whole Take") { model.setTrim(nil, for: take) }
-                .buttonStyle(.flatQuiet)
-                .font(.system(size: 12, weight: .medium))
-                .disabled(take.trim == nil)
-                .help("Keep all of the take again")
-            Button("Trim Silence") { Task { await model.trimSilence(take) } }
-                .buttonStyle(.flatQuiet)
-                .font(.system(size: 12, weight: .medium))
-                .disabled(model.trimming.contains(take.id))
-                .help("Cut the quiet before the first word and after the last, keeping a moment either side")
+            Menu {
+                Text(summary)
+                Divider()
+                Button("Trim Silence") { Task { await model.trimSilence(take) } }
+                    .disabled(model.trimming.contains(take.id))
+                Button("Whole Take") { model.setTrim(nil, for: take) }
+                    .disabled(take.trim == nil)
+            } label: {
+                Text(take.trim == nil ? "Trim" : "Trimmed")
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .font(.system(size: 12, weight: .medium))
+            .help("\(summary). Drag the handles at either end of the waveform, or trim the silence for you.")
         }
-        .padding(.vertical, 4)
     }
 }
