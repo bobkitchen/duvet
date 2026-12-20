@@ -67,6 +67,9 @@ targets:
         ENABLE_APP_SANDBOX: YES
         ENABLE_HARDENED_RUNTIME: YES
         COMBINE_HIDPI_IMAGES: YES
+        # macOS 26's Dock reads the icon from the asset catalog (CFBundleIconName);
+        # Voiceover.icns stays as the fallback for Finder and older systems.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
 
   # A tiny stdio relay: an assistant launches it, and it passes MCP messages to
   # and from the running app over a socket in the shared app group container.
