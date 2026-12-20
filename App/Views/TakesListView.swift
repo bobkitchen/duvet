@@ -111,20 +111,18 @@ private struct TakeRow: View {
     private var isPlayingCleaned: Bool { model.player.playingID == take.cleanedPlaybackID }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Text(take.duration.map { RecordPrompt.format($0) } ?? "–")
-                .font(.flatMeta)
-                .monospacedDigit()
-                .foregroundStyle(Color.flatInk2)
-                .frame(width: 40, alignment: .trailing)
-                .padding(.top, 1)
-
+        HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(take.name)
                     .font(.flatHeading)
                     .foregroundStyle(Color.flatInk)
                     .lineLimit(1)
                 statusLine
+                Text(detailText)
+                    .font(.flatMeta)
+                    .monospacedDigit()
+                    .foregroundStyle(Color.flatInk3)
+                    .lineLimit(1)
                 Waveform(
                     bars: waveforms.overview(for: url), isSelected: isSelected,
                     kept: take.trim.map { $0.startSeconds...$0.endSeconds }, duration: take.duration
@@ -167,6 +165,13 @@ private struct TakeRow: View {
                 .foregroundStyle(Color.flatInk2)
                 .lineLimit(1)
         }
+        .help(statusText)
+    }
+
+    /// Length and when it was recorded.
+    private var detailText: String {
+        let length = take.duration.map { RecordPrompt.format($0) } ?? "–"
+        return "\(length) · \(take.createdAt.formatted(.dateTime.month(.abbreviated).day().hour().minute()))"
     }
 
     private var statusColor: Color {
@@ -186,7 +191,6 @@ private struct TakeRow: View {
         } else {
             parts.append("Not cleaned")
         }
-        parts.append(take.createdAt.formatted(date: .abbreviated, time: .shortened))
         if take.isImported {
             parts.append("Imported")
         } else if take.roomTone?.isUsable == false {
@@ -252,8 +256,9 @@ private struct TakeRow: View {
             if cleaned { model.toggleCleanedPlayback(take) } else { model.togglePlayback(take) }
         } label: {
             Label(playing ? "Stop" : "Play", systemImage: playing ? "stop.fill" : "play.fill")
-                .labelStyle(.titleAndIcon)
+                .labelStyle(.iconOnly)
                 .imageScale(.small)
+                .frame(width: 16)
         }
         .help(playing ? "Stop" : (cleaned ? "Play the cleaned version" : "Play the recording"))
         .accessibilityLabel(playing ? "Stop" : (cleaned ? "Play cleaned \(take.name)" : "Play \(take.name)"))

@@ -32,6 +32,9 @@ private struct TakeCleaningPanel: View {
 
     private var style: CleanOptions.Style { options.wrappedValue.style }
 
+    /// Wide enough to put Style and Mix beside Sounds and Adjust.
+    @State private var isWide = false
+
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
@@ -52,6 +55,38 @@ private struct TakeCleaningPanel: View {
                     }
                     TrimSection(take: take)
 
+                    if isWide {
+                        HStack(alignment: .top, spacing: 32) {
+                            VStack(alignment: .leading, spacing: 0) { styleAndMix }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 0) { soundsAndAdjust }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    } else {
+                        styleAndMix
+                        soundsAndAdjust
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 18)
+                .padding(.bottom, 12)
+                .disabled(model.cleaning.contains(take.id))
+                .onGeometryChange(for: Bool.self) { $0.size.width >= 720 } action: { isWide = $0 }
+            }
+            .onChange(of: options.wrappedValue) { model.updateMixPreview(take) }
+            .onChange(of: take.trim) { model.updateMixPreview(take) }
+            .onDisappear { model.stopMixPreview(take) }
+
+            Hairline()
+            ActionArea(take: take, compare: compare)
+                .padding(.horizontal, 20)
+                .padding(.top, 14)
+                .padding(.bottom, 16)
+        }
+    }
+
+    @ViewBuilder
+    private var styleAndMix: some View {
                     SectionHeader("Style")
                     VStack(spacing: 2) {
                         ForEach(CleanOptions.Style.allCases, id: \.self) { choice in
@@ -76,7 +111,10 @@ private struct TakeCleaningPanel: View {
                         }
                         MixSection(take: take, mix: options.mix)
                     }
+    }
 
+    @ViewBuilder
+    private var soundsAndAdjust: some View {
                     SectionHeader("Sounds")
                     SoundsSection(take: take, removeClicks: options.removeClicks)
 
@@ -90,22 +128,6 @@ private struct TakeCleaningPanel: View {
                                 : "Put Strength, Background noise, Room boom, “s” sounds and Loudness back to how they start")
                     }
                     adjustments
-                }
-                .padding(.horizontal, 20)
-                .padding(.top, 18)
-                .padding(.bottom, 12)
-                .disabled(model.cleaning.contains(take.id))
-            }
-            .onChange(of: options.wrappedValue) { model.updateMixPreview(take) }
-            .onChange(of: take.trim) { model.updateMixPreview(take) }
-            .onDisappear { model.stopMixPreview(take) }
-
-            Hairline()
-            ActionArea(take: take, compare: compare)
-                .padding(.horizontal, 20)
-                .padding(.top, 14)
-                .padding(.bottom, 16)
-        }
     }
 
     private var header: some View {
@@ -330,8 +352,11 @@ private struct ActionArea: View {
             } else if model.isCleaned(take) {
                 cleanedState
             } else {
-                status(Text("Not cleaned yet").fontWeight(.semibold).foregroundStyle(Color.flatInk), dot: .flatInk3.opacity(0.6))
-                cleanButton("Clean Take")
+                actionRow {
+                    status(Text("Not cleaned yet").fontWeight(.semibold).foregroundStyle(Color.flatInk), dot: .flatInk3.opacity(0.6))
+                } buttons: {
+                    cleanButton("Clean Take")
+                }
             }
             if modelMissing, !model.cleaning.contains(take.id) {
                 Text("Download the \(options.style.fileLabel) model above to clean with this style.")
@@ -345,53 +370,72 @@ private struct ActionArea: View {
     private var cleanedState: some View {
         let style = model.cleanedStyles[take.fileName] ?? .natural
         if model.cleanedWithOtherSettings(take) {
-            status(
-                Text("\(Text(model.changeLabel(take)).fontWeight(.semibold).foregroundStyle(Color.flatInk)) since it was cleaned as \(style.fileLabel)"),
-                dot: .flatWarn
-            )
-            cleanButton("Clean Again")
-            Button("Undo Changes") { model.revertOptions(for: take) }
-                .buttonStyle(.flatQuiet)
-                .font(.system(size: 12, weight: .medium))
-                .frame(maxWidth: .infinity)
-        } else {
-            status(Text("\(Text("Cleaned as \(style.fileLabel)").fontWeight(.semibold).foregroundStyle(Color.flatInk))\(wordCheckText)"), dot: .flatGood)
-            wordCheckAction
-            HStack(spacing: 8) {
-                Button {
-                    model.toggleCleanedPlayback(take)
-                } label: {
-                    Label(isPlayingCleaned ? "Stop" : "Play Cleaned", systemImage: isPlayingCleaned ? "stop.fill" : "play.fill")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.flatProminent)
-                Button {
-                    compare()
-                } label: {
-                    Label("Compare", systemImage: "arrow.left.arrow.right")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.flat)
-                .help("Switch between before and after, at the same loudness")
+            actionRow {
+                status(
+                    Text("\(Text(model.changeLabel(take)).fontWeight(.semibold).foregroundStyle(Color.flatInk)) since it was cleaned as \(style.fileLabel)"),
+                    dot: .flatWarn
+                )
+            } buttons: {
+                Button("Undo Changes") { model.revertOptions(for: take) }
+                    .buttonStyle(.flatQuiet)
+                    .font(.system(size: 12, weight: .medium))
+                cleanButton("Clean Again")
             }
-            .controlSize(.large)
-            .disabled(model.isTakeInProgress)
-            HStack(spacing: 8) {
-                ShareLink(item: model.shareURL(for: take)) {
-                    Label("Share", systemImage: "square.and.arrow.up")
-                        .frame(maxWidth: .infinity)
+        } else {
+            actionRow {
+                VStack(alignment: .leading, spacing: 6) {
+                    status(Text("\(Text("Cleaned as \(style.fileLabel)").fontWeight(.semibold).foregroundStyle(Color.flatInk))\(wordCheckText)"), dot: .flatGood)
+                    wordCheckAction
                 }
-                .help("Send the cleaned M4A by Mail, Messages or AirDrop")
+            } buttons: {
+                Group {
+                    Button {
+                        model.toggleCleanedPlayback(take)
+                    } label: {
+                        Label(isPlayingCleaned ? "Stop" : "Play Cleaned", systemImage: isPlayingCleaned ? "stop.fill" : "play.fill")
+                            .frame(minWidth: 120)
+                    }
+                    .buttonStyle(.flatProminent)
+                    Button {
+                        compare()
+                    } label: {
+                        Label("Compare", systemImage: "arrow.left.arrow.right")
+                            .frame(minWidth: 96)
+                    }
+                    .buttonStyle(.flat)
+                    .help("Switch between before and after, at the same loudness")
+                }
+                .disabled(model.isTakeInProgress)
                 Button {
                     model.exporting = take
                 } label: {
                     Label("Export…", systemImage: "square.and.arrow.down")
-                        .frame(maxWidth: .infinity)
+                        .frame(minWidth: 96)
                 }
-                .help("Save as M4A, a WAV for an editor, or another format")
+                .buttonStyle(.flat)
+                .help("Save as M4A, a WAV for an editor, or another format. To send it by Mail or Messages, use Share in the take's … menu.")
             }
-            .buttonStyle(.flat)
-            .controlSize(.large)
+        }
+    }
+
+    /// The status on the left and the buttons on the right, on one line when
+    /// they fit; otherwise the buttons go under the status.
+    private func actionRow<Status: View, Buttons: View>(
+        @ViewBuilder status: () -> Status,
+        @ViewBuilder buttons: () -> Buttons
+    ) -> some View {
+        let status = status()
+        let buttons = HStack(spacing: 8) { buttons() }.controlSize(.large)
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 16) {
+                status
+                Spacer(minLength: 0)
+                buttons
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                status
+                buttons
+            }
         }
     }
 
@@ -436,7 +480,7 @@ private struct ActionArea: View {
                 Text(title)
                 Text("⌘↩").opacity(0.55)
             }
-            .frame(maxWidth: .infinity)
+            .frame(minWidth: 140)
         }
         .buttonStyle(.flatProminent)
         .controlSize(.large)
