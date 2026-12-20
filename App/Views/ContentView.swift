@@ -57,6 +57,9 @@ struct ContentView: View {
             }
             .sharedBackgroundVisibility(.hidden)
 
+            // Keeps the microphone and output menus from touching.
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+
             ToolbarItem(placement: .primaryAction) {
                 OutputMenu()
             }

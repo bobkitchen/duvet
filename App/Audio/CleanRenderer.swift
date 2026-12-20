@@ -172,6 +172,18 @@ enum CleanRenderer {
         return Preview(source: source, trim: take.trim, prepared: prepared, analysis: analysis)
     }
 
+    /// Only what the faders take away (the echo and noise not kept), at the
+    /// level it would have in the cleaned copy.
+    static func renderRemoved(_ preview: Preview, options: CleanOptions) -> [Float]? {
+        guard let analysis = preview.analysis, let prepared = preview.prepared.samples,
+              analysis.count == prepared.count else { return nil }
+        var removed = VoiceSplit.mix(analysis, gains: options.mix.removedGains)
+        let workingLUFS = preview.prepared.inputLUFS + preview.prepared.gainDB
+        let gain = Float(pow(10, (options.loudness.lufs - workingLUFS) / 20))
+        for i in removed.indices { removed[i] = max(-1, min(1, removed[i] * gain)) }
+        return removed
+    }
+
     /// The take cleaned with `options`, as `process` would make it.
     static func renderPreview(_ preview: Preview, options: CleanOptions) throws -> [Float] {
         let gains = options.mix.gains

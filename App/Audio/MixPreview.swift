@@ -14,6 +14,8 @@ final class MixPreview {
         var source: URL
         var take: Take
         var options: CleanOptions
+        /// Play only what the faders take away.
+        var removed = false
     }
 
     enum State: Equatable {
@@ -101,6 +103,9 @@ final class MixPreview {
             let result = await Task.detached(priority: .userInitiated) {
                 Result { () throws -> (CleanRenderer.Preview, [Float]) in
                     let preview = try kept ?? CleanRenderer.preparePreview(source: job.source, take: job.take, options: job.options)
+                    if job.removed, let removed = CleanRenderer.renderRemoved(preview, options: job.options) {
+                        return (preview, removed)
+                    }
                     return (preview, try CleanRenderer.renderPreview(preview, options: job.options))
                 }
             }.value

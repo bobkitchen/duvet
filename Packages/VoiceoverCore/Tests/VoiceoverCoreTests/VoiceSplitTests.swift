@@ -149,6 +149,7 @@ struct VoiceSplitTests {
 
     @Test func linkMovesEchoAndNoiseTogether() {
         var mix = CleanOptions.Mix()
+        mix.linked = true
         mix.setLevel(-12, for: .echo)
         #expect(mix.echo.levelDB == -12 && mix.noise.levelDB == -12)
         mix.linked = false
@@ -169,7 +170,6 @@ struct VoiceSplitTests {
         var o = CleanOptions()
         o.style = .clean
         o.mix.setLevel(-18, for: .echo)
-        o.mix.voice.solo = true
         let back = try JSONDecoder().decode(CleanOptions.self, from: JSONEncoder().encode(o))
         #expect(back == o)
 
@@ -181,8 +181,9 @@ struct VoiceSplitTests {
         #expect(try JSONDecoder().decode(CleanOptions.self, from: Data(natural.utf8)).mix == CleanOptions.Mix())
         let partial = #"{"voice":{"levelDB":-3},"echo":{"levelDB":-200,"muted":true}}"#
         let mix = try JSONDecoder().decode(CleanOptions.Mix.self, from: Data(partial.utf8))
-        #expect(mix.voice.levelDB == -3 && mix.echo.levelDB == CleanOptions.Mix.offDB && mix.echo.muted)
-        #expect(mix.noise == CleanOptions.Mix().noise && mix.linked)
+        // An old muted part reads as off, unmuted.
+        #expect(mix.voice.levelDB == -3 && mix.echo.levelDB == CleanOptions.Mix.offDB && !mix.echo.muted)
+        #expect(mix.noise == CleanOptions.Mix().noise && !mix.linked)
     }
 
     @Test func cleanStyleRunsTheSplitUnlessEveryFaderIsFull() {

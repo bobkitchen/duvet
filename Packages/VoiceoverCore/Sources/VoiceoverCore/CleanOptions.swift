@@ -149,9 +149,9 @@ public struct CleanOptions: Codable, Sendable, Equatable {
 }
 
 extension CleanOptions {
-    /// Levels for the three parts of `VoiceSplit`, like a small mixer: each
-    /// has a level in dB, Mute and Solo; Link moves Room echo and Background
-    /// noise together.
+    /// Levels for the three parts of `VoiceSplit`: one slider each. Mute,
+    /// Solo and Link are no longer offered; settings saved with them are
+    /// folded into plain levels when read, so nothing hidden changes a take.
     public struct Mix: Codable, Sendable, Equatable {
         public struct Fader: Codable, Sendable, Equatable {
             /// 0 at most; `Mix.offDB` or lower is off.
@@ -182,8 +182,9 @@ extension CleanOptions {
         public var voice = Fader(levelDB: 0)
         public var echo = Fader(levelDB: defaultReductionDB)
         public var noise = Fader(levelDB: defaultReductionDB)
-        /// Room echo and Background noise move together.
-        public var linked = true
+        /// Room echo and Background noise move together. Off, and no longer
+        /// offered: each slider does what its label says.
+        public var linked = false
 
         public init() {}
 
@@ -205,7 +206,15 @@ extension CleanOptions {
             voice = (try? c.decode(Fader.self, forKey: .voice)) ?? d.voice
             echo = (try? c.decode(Fader.self, forKey: .echo)) ?? d.echo
             noise = (try? c.decode(Fader.self, forKey: .noise)) ?? d.noise
-            linked = (try? c.decode(Bool.self, forKey: .linked)) ?? d.linked
+            linked = false
+            // Fold the old Mute and Solo into levels. A muted part is off;
+            // while parts were soloed only those played, but solo was for
+            // listening, so it's dropped.
+            for part in VoiceSplit.Part.allCases {
+                if self[part].muted { self[part].levelDB = Self.offDB }
+                self[part].muted = false
+                self[part].solo = false
+            }
         }
 
         public subscript(part: VoiceSplit.Part) -> Fader {
@@ -265,6 +274,13 @@ extension CleanOptions {
         }
 
         public var isUnity: Bool { gains == .unity }
+
+        /// What the faders take away: none of the voice, and the share of
+        /// echo and noise that isn't kept. For hearing what's removed.
+        public var removedGains: VoiceSplit.Gains {
+            let kept = renderGains
+            return VoiceSplit.Gains(voice: 0, echo: 1 - kept.echo, noise: 1 - kept.noise)
+        }
 
         /// "0 dB", "-24 dB", "off", "muted", in plain ASCII for metadata.
         public func summary(for part: VoiceSplit.Part) -> String {

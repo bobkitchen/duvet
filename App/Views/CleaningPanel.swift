@@ -72,7 +72,7 @@ private struct TakeCleaningPanel: View {
                                 .buttonStyle(.flatQuiet)
                                 .font(.system(size: 12, weight: .medium))
                                 .disabled(options.wrappedValue.mix == CleanOptions.Mix())
-                                .help("Voice at 0 dB, Room echo and Background noise at −24 dB, linked")
+                                .help("Voice all the way up, Room echo and Background noise at −24 dB")
                         }
                         MixSection(take: take, mix: options.mix)
                     }
