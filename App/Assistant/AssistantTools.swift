@@ -414,7 +414,7 @@ final class AssistantTools {
                 "studio": Self.modelText(model.studioModel.state),
             ],
             takes: model.takes.count,
-            assistantsConnected: hub.clients.map(\.name)
+            assistantsConnected: hub.connectedNames
         )
     }
 

@@ -42,7 +42,13 @@ enum AssistantServer {
             capabilities: [
                 .tools(listChanged: false),
                 .resources(subscribe: true, listChanged: true),
-            ])
+            ],
+            // Runs on initialize and on every stateless request: names the
+            // connection after its client straight away.
+            admissionCheck: { [weak hub = tools.hub] context in
+                let name = context.clientInfo?.name
+                await MainActor.run { hub?.identify(connectionID, as: name) }
+            })
         await tools.register(on: server, connectionID: connectionID)
         return server
     }

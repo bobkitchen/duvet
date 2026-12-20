@@ -76,9 +76,9 @@ struct AssistantSettings: View {
     @State private var copied: String?
     @State private var installing = false
     @State private var installMessage: String?
+    @State private var showsOther = false
 
     private var relay: String { AssistantHub.relayURL.path }
-    private var claudeCode: String { "claude mcp add --scope user voiceover -- \"\(relay)\"" }
 
     var body: some View {
         @Bindable var hub = hub
@@ -96,9 +96,9 @@ struct AssistantSettings: View {
                 status
             }
             Hairline()
-            SettingsSection("Claude app") {
+            SettingsSection("Claude") {
                 HStack(alignment: .center, spacing: 12) {
-                    Text("Adds Voiceover to Claude as an extension. Claude asks you to confirm, then it's ready.")
+                    Text("Adds Voiceover to Claude as an extension. It works in the Claude app's chats and its Code tab. Claude asks you to confirm, then it's ready.")
                         .font(.flatMeta).foregroundStyle(Color.flatInk2)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
@@ -112,18 +112,19 @@ struct AssistantSettings: View {
                 }
             }
             Hairline()
-            SettingsSection("Claude Code") {
-                Text("Run this once in Terminal, then ask Claude to, say, “clean my latest take and check how it sounds”.")
-                    .font(.flatMeta).foregroundStyle(Color.flatInk2)
-                    .fixedSize(horizontal: false, vertical: true)
-                snippet(claudeCode, id: "code")
+            DisclosureGroup(isExpanded: $showsOther) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Any other app that speaks MCP can run Voiceover's connector as a local (stdio) server:")
+                        .font(.flatMeta).foregroundStyle(Color.flatInk2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    snippet(relay, id: "path")
+                }
+                .padding(.top, 8)
+            } label: {
+                Text("Other apps").font(.flatHeading).foregroundStyle(Color.flatInk)
             }
-            Hairline()
-            SettingsSection("Other apps") {
-                Text("Any MCP client can run Voiceover's connector as a local (stdio) server:")
-                    .font(.flatMeta).foregroundStyle(Color.flatInk2)
-                snippet(relay, id: "path")
-            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
         }
         .padding(.vertical, 6)
     }
@@ -143,7 +144,7 @@ struct AssistantSettings: View {
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 Circle().fill(Color.flatGood).frame(width: 7, height: 7)
-                Text("Connected: " + hub.clients.map(\.name).joined(separator: ", ")
+                Text("Connected: " + hub.connectedNames.joined(separator: ", ")
                      + (hub.activity.map { " · \($0)…" } ?? ""))
                     .font(.flatMeta).foregroundStyle(Color.flatInk)
             }
@@ -222,7 +223,7 @@ struct AssistantChip: View {
         } label: {
             HStack(spacing: 6) {
                 Circle().fill(Color.flatGood).frame(width: 7, height: 7)
-                Text(hub.activity ?? hub.clients.first?.name ?? "Assistant")
+                Text(hub.activity ?? hub.connectedNames.first ?? "Assistant")
                     .lineLimit(1)
                     .frame(maxWidth: 220)
             }
@@ -234,7 +235,7 @@ struct AssistantChip: View {
             .contentShape(.rect(cornerRadius: 6))
         }
         .buttonStyle(.plain)
-        .help("\(hub.clients.map(\.name).joined(separator: ", ")) connected. Click for Assistants settings.")
-        .accessibilityLabel("Assistant connected: \(hub.clients.map(\.name).joined(separator: ", "))")
+        .help("\(hub.connectedNames.joined(separator: ", ")) connected. Click for Assistants settings.")
+        .accessibilityLabel("Assistant connected: \(hub.connectedNames.joined(separator: ", "))")
     }
 }
