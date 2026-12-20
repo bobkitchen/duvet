@@ -28,6 +28,14 @@ struct VoiceoverApp: App {
             }
         }
 
+        // The teleprompter, to place near the microphone.
+        Window("Script", id: ScriptWindow.id) {
+            ScriptWindow()
+                .environment(appDelegate.model)
+        }
+        .defaultSize(width: 720, height: 560)
+        .keyboardShortcut("t", modifiers: [.command, .shift])
+
         // A window rather than a sheet, so it never blocks quitting and the
         // main window stays usable beside it.
         Window("Compare", id: CompareWindow.id) {
@@ -47,7 +55,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = RecorderModel()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if CommandLine.arguments.contains(SelfTest.soundsArgument) {
+        if CommandLine.arguments.contains(SelfTest.scriptArgument) {
+            Task { await SelfTest.runScript(model: model) }
+        } else if CommandLine.arguments.contains(SelfTest.soundsArgument) {
             Task { await SelfTest.runSounds(model: model) }
         } else if CommandLine.arguments.contains(SelfTest.splitArgument) {
             Task { await SelfTest.runSplit(model: model) }

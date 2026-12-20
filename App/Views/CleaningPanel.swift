@@ -38,6 +38,11 @@ private struct TakeCleaningPanel: View {
                 VStack(alignment: .leading, spacing: 0) {
                     header
 
+                    if take.scriptCheck != nil || model.checkingScript.contains(take.id) {
+                        SectionHeader("Script")
+                        ScriptCheckSection(take: take)
+                    }
+
                     SectionHeader("Trim") {
                         Button("Whole Take") { model.setTrim(nil, for: take) }
                             .buttonStyle(.flatQuiet)

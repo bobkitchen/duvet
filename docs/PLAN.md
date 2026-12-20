@@ -155,6 +155,8 @@ Ground rules that hold for all of them:
 - **On-device model:** if the speech model isn't installed, the app asks to download it the first time a script is used.
 - **Tests:** alignment on recorded readings with ad-libs, restarts and skipped lines (this logic lives in `VoiceoverCore` and is tested there); name substitution; CSV import.
 
+**Status (built):** a Script window (Window menu, toolbar button, ⇧⌘T) with Write and Read modes. Write takes the script, names typed or imported from a CSV ("Name", "First Name" or "Full Name" column, or the first column), and a take name template. Read shows large text, size adjustable, with the current line a third of the way down. While a take records and the window is open, `LiveTranscriber` feeds the microphone tap into SpeechAnalyzer (volatile and final results), and `ScriptFollower` (VoiceoverCore) moves forward only: the next word alone, two agreeing words for a short skip, three for a line or more, within 40 words, and names match any heard word. Numbers ("40"/"forty") and contractions ("couldn't"/"could not") match. ↑/↓ or a click on a line moves it. A take read for someone is named from the template and the list moves on; after recording, `ScriptCheck` compares the take's transcript with the script and the Cleaning panel lists skipped and changed lines. The speech model downloads, with a status line, the first time Read mode opens with a script, rather than asking first. Checked with `--script-test`: the take played into live transcription at twice real time reaches the end, and a line that was never read is flagged as skipped. Not yet tried reading aloud live.
+
 ### M12 — Release
 - Developer ID signing and notarisation, GitHub Releases, Sparkle updates, Homebrew cask.
 - An app icon.

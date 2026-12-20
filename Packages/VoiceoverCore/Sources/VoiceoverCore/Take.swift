@@ -48,6 +48,8 @@ public struct Take: Identifiable, Codable, Sendable, Equatable {
     /// One-off sounds found in it, with Keep/Remove choices; nil until it
     /// has been checked. Removals apply to the cleaned copy and exports.
     public var sounds: [SoundEvent]?
+    /// Read from a script: which lines were skipped or changed, once checked.
+    public var scriptCheck: ScriptCheck.Result?
 
     /// The sounds set to Remove.
     public var soundsToRemove: [SoundEvent] { (sounds ?? []).filter(\.remove) }

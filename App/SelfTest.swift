@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import VoiceoverCore
 
@@ -297,6 +298,65 @@ enum SelfTest {
             NSApp.terminate(nil)
         } catch {
             report("SOUNDS-TEST FAILED \(error.localizedDescription)")
+            exit(1)
+        }
+    }
+
+    /// Hidden `--script-test` launch argument: reads the first take's own
+    /// words back as a script, with a line that was never said in the
+    /// middle, plays the take into live transcription at twice real time,
+    /// and reports where the teleprompter is, then the script check.
+    static let scriptArgument = "--script-test"
+
+    static func runScript(model: RecorderModel) async {
+        do {
+            guard let take = model.takes.last else { throw CocoaError(.fileNoSuchFile) }
+            let url = model.url(for: take)
+            let words = try await WordChecker.transcribe(url).map(\.text)
+            report("TAKE SAYS: " + words.joined(separator: " "))
+            let half = words.count / 2
+            let text = words[..<half].joined(separator: " ") + "\nThis line was never read aloud at all.\n" + words[half...].joined(separator: " ")
+            let lines = Script(text: text).lines(for: nil)
+            var follower = ScriptFollower(lines: lines)
+            nonisolated(unsafe) var settled = follower
+            nonisolated(unsafe) var heardCount = 0
+            nonisolated(unsafe) var lastLine = -1
+            nonisolated(unsafe) var allFinished: [String] = []
+            let started = Date()
+            let transcriber = try await LiveTranscriber.start { finished, tentative in
+                if finished.count > heardCount { settled.hear(Array(finished[heardCount...])); heardCount = finished.count }
+                allFinished = finished
+                var shown = settled
+                shown.hear(tentative)
+                follower = shown
+                if follower.currentLine != lastLine || follower.isFinished {
+                    lastLine = follower.currentLine
+                    report(String(format: "%.1f s  line %d%@  heard: %@", Date().timeIntervalSince(started), follower.currentLine + 1,
+                                  follower.isFinished ? " (finished)" : "", (finished + tentative).suffix(4).joined(separator: " ")))
+                }
+            }
+            let samples = try CleanRenderer.readMono(url)
+            let format = AVAudioFormat(standardFormatWithSampleRate: CleanRenderer.sampleRate, channels: 1)!
+            var position = 0
+            while position < samples.count {
+                let count = min(2048, samples.count - position)
+                let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count))!
+                buffer.frameLength = AVAudioFrameCount(count)
+                samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress! + position, count: count) }
+                transcriber.feed(buffer)
+                position += count
+                try await Task.sleep(for: .seconds(Double(count) / CleanRenderer.sampleRate / 2))
+            }
+            await transcriber.finish()
+            report("FOLLOWER finished: \(settled.isFinished), line \(settled.currentLine + 1) of \(lines.count)")
+            let check = ScriptCheck.compare(lines: lines, heard: allFinished)
+            report("LIVE CHECK: " + check.issues.map { "line \($0.line + 1) \($0.kind.rawValue)" }.joined(separator: ", "))
+            let offline = ScriptCheck.compare(lines: lines, heard: words)
+            report("FILE CHECK: " + offline.issues.map { "line \($0.line + 1) \($0.kind.rawValue) missing \($0.missing)" }.joined(separator: ", "))
+            report("SCRIPT-TEST OK")
+            NSApp.terminate(nil)
+        } catch {
+            report("SCRIPT-TEST FAILED \(error.localizedDescription)")
             exit(1)
         }
     }

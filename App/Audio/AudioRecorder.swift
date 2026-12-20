@@ -108,6 +108,12 @@ final class AudioRecorder {
         return stream
     }
 
+    /// Hands every microphone buffer to `listener` (on the audio thread)
+    /// until set back to nil: the teleprompter's live transcription.
+    func setSpeechListener(_ listener: (@Sendable (AVAudioPCMBuffer) -> Void)?) {
+        processor?.setSpeechListener(listener)
+    }
+
     /// Starts writing a new take to `url`. The engine must be running.
     func beginWriting(to url: URL) throws {
         guard let processor, isRunning else { throw RecorderError.notRunning }
@@ -181,6 +187,12 @@ final class TapProcessor: @unchecked Sendable {
     private let lock = NSLock()
     private var writer: TakeWriter?        // guarded by lock
     private var writtenFrames: Int64 = 0   // guarded by lock
+    private var speech: (@Sendable (AVAudioPCMBuffer) -> Void)?  // guarded by lock
+
+    func setSpeechListener(_ listener: (@Sendable (AVAudioPCMBuffer) -> Void)?) {
+        lock.lock(); defer { lock.unlock() }
+        speech = listener
+    }
 
     init(inputSampleRate: Double, levels: AsyncStream<LevelSample>.Continuation) {
         self.inputSampleRate = inputSampleRate
@@ -230,7 +242,9 @@ final class TapProcessor: @unchecked Sendable {
             writtenFrames = writer.framesWritten
         }
         let frames = writtenFrames
+        let speech = self.speech
         lock.unlock()
+        speech?(buffer)
 
         levels.yield(LevelSample(
             peak: peak,
