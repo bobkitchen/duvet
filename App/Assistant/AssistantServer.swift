@@ -5,7 +5,7 @@ import MCP
 /// resources and the instructions an assistant reads first.
 enum AssistantServer {
     static let instructions = """
-    Voiceover is a Mac app that records and cleans voice recordings (voiceovers, voice \
+    Duvet is a Mac app that records and cleans voice recordings (voiceovers, voice \
     messages, narration). You are connected to the running app: whatever you do appears in \
     its window as you do it, and the person may be using it at the same time.
 
@@ -36,8 +36,8 @@ enum AssistantServer {
     static func make(tools: AssistantTools, connectionID: UUID) async -> Server {
         let server = Server(
             info: Implementation(
-                name: "voiceover", version: Bundle.main.shortVersion, title: "Voiceover",
-                description: "Record, clean, trim and export voice recordings in Voiceover"),
+                name: "duvet", version: Bundle.main.shortVersion, title: "Duvet",
+                description: "Record, clean, trim and export voice recordings in Duvet"),
             instructions: instructions,
             capabilities: [
                 .tools(listChanged: false),

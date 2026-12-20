@@ -133,7 +133,7 @@ struct ContentView: View {
                 if model.permission == .denied {
                     Banner(
                         tint: .flatRecord,
-                        message: "Voiceover can't use the microphone. Allow it in System Settings ▸ Privacy & Security ▸ Microphone.",
+                        message: "Duvet can't use the microphone. Allow it in System Settings ▸ Privacy & Security ▸ Microphone.",
                         actionTitle: "Open System Settings",
                         action: { model.openPrivacySettings() }
                     )
@@ -141,7 +141,7 @@ struct ContentView: View {
                 if model.showsVoiceIsolationHint {
                     Banner(
                         tint: .flatWarn,
-                        message: "Voice Isolation is on. It can colour your voice and can't be undone later. Wide Spectrum or Standard records the natural sound; Voiceover cleans it afterwards.",
+                        message: "Voice Isolation is on. It can colour your voice and can't be undone later. Wide Spectrum or Standard records the natural sound; Duvet cleans it afterwards.",
                         actionTitle: "Change Mic Mode…",
                         action: { model.showMicModePicker() },
                         onClose: { model.dismissVoiceIsolationHint() }

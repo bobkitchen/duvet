@@ -6,7 +6,7 @@ struct VoiceoverApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        Window("Voiceover", id: "main") {
+        Window("Duvet", id: "main") {
             ContentView()
                 .environment(appDelegate.model)
                 .environment(appDelegate.assistants)
@@ -42,7 +42,7 @@ struct VoiceoverApp: App {
                 .environment(appDelegate.updater)
         }
 
-        Window("About Voiceover", id: AboutWindow.id) {
+        Window("About Duvet", id: AboutWindow.id) {
             AboutWindow()
         }
         .windowResizability(.contentSize)
@@ -105,6 +105,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct AboutCommand: View {
     @Environment(\.openWindow) private var openWindow
     var body: some View {
-        Button("About Voiceover") { openWindow(id: AboutWindow.id) }
+        Button("About Duvet") { openWindow(id: AboutWindow.id) }
     }
 }

@@ -4,7 +4,7 @@ import Network
 import Observation
 import VoiceoverCore
 
-/// Lets assistants such as Claude read and control Voiceover over MCP.
+/// Lets assistants such as Claude read and control Duvet over MCP.
 ///
 /// The app is the MCP server. It listens on a socket in the app group
 /// container it shares with `voiceover-mcp`, the relay an assistant launches;
@@ -12,7 +12,7 @@ import VoiceoverCore
 /// through the same model as the window, so the person sees it happen.
 ///
 /// Changes reach assistants as they happen: resource-updated notifications on
-/// `voiceover://state`, `voiceover://takes` and each take, and the `watch`
+/// `duvet://state`, `duvet://takes` and each take, and the `watch`
 /// tool, which waits for the next change and says what it was.
 @MainActor
 @Observable
@@ -192,9 +192,9 @@ final class AssistantHub {
         }
         if events.count > 200 { events.removeFirst(events.count - 200) }
 
-        var uris = ["voiceover://state"]
-        if changes.takesChanged { uris.append("voiceover://takes") }
-        uris += changes.changedTakes.map { "voiceover://takes/\($0.uuidString)" }
+        var uris = ["duvet://state"]
+        if changes.takesChanged { uris.append("duvet://takes") }
+        uris += changes.changedTakes.map { "duvet://takes/\($0.uuidString)" }
         for server in servers.values {
             for uri in uris {
                 Task { try? await server.notify(ResourceUpdatedNotification.message(uri: uri)) }

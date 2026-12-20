@@ -22,7 +22,7 @@ enum RecorderError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .noInputAvailable:
-            "No audio input is available. Check that a microphone is connected and that Voiceover may use it."
+            "No audio input is available. Check that a microphone is connected and that Duvet may use it."
         case .couldNotSelectDevice(let status):
             "The selected microphone could not be used (Core Audio error \(status))."
         case .notRunning:

@@ -59,7 +59,7 @@ targets:
       Release: Config/Signing.xcconfig
     settings:
       base:
-        PRODUCT_NAME: Voiceover
+        PRODUCT_NAME: Duvet
         PRODUCT_BUNDLE_IDENTIFIER: com.bobkitchen.voiceover
         INFOPLIST_FILE: App/Support/Info.plist
         GENERATE_INFOPLIST_FILE: NO

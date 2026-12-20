@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// About Voiceover: the version, and the notices for everything it's built
+/// About Duvet: the version, and the notices for everything it's built
 /// on, each with its full licence text.
 struct AboutWindow: View {
     static let id = "about"
@@ -39,7 +39,7 @@ struct AboutWindow: View {
                     .resizable()
                     .frame(width: 64, height: 64)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Voiceover").font(.system(size: 22, weight: .semibold)).foregroundStyle(Color.flatInk)
+                    Text("Duvet").font(.system(size: 22, weight: .semibold)).foregroundStyle(Color.flatInk)
                     Text(version).font(.flatMeta).foregroundStyle(Color.flatInk2)
                     HStack(spacing: 10) {
                         Text("© 2026 Bob Kitchen · MIT licence")

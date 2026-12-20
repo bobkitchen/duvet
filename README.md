@@ -1,4 +1,4 @@
-# Voiceover
+# Duvet
 
 A free, open-source Mac app that records voice messages and cleans them in one place: background noise out, room boom gone, level set, ready to send.
 
