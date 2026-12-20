@@ -2,17 +2,23 @@ import SwiftUI
 import VoiceoverCore
 
 /// Trim: the take's waveform with a handle at each end of the part that's
-/// kept. The recording is never cut; the trim applies to the cleaned copy,
-/// Compare and exports.
+/// kept, a playhead while it plays and its words underneath. The recording
+/// is never cut; the trim applies to the cleaned copy, Compare and exports.
+/// Drag a handle to trim; click or drag anywhere else to play from there.
 struct TrimSection: View {
     @Environment(RecorderModel.self) private var model
     @Environment(WaveformStore.self) private var waveforms
+    @Environment(TranscriptStore.self) private var transcripts
     let take: Take
 
     /// The handles while being dragged, in seconds; nil when not dragging.
     @State private var dragging: ClosedRange<Double>?
     @State private var draggingEnd: Bool?
+    /// True while a click or drag away from the handles moves the playhead.
+    @State private var scrubbing = false
     @State private var nearHandle = false
+    /// How close to a handle, in points, a drag must start to move it.
+    private let handleReach: CGFloat = 8
     @Environment(\.displayScale) private var displayScale
 
     private let minimumKept = 0.5
@@ -35,6 +41,7 @@ struct TrimSection: View {
             VStack(spacing: 3) {
                 strip
                 ruler
+                WordLane(take: take, duration: duration, kept: kept)
             }
             HStack(spacing: 8) {
                 Text(summary)
@@ -55,6 +62,7 @@ struct TrimSection: View {
             }
         }
         .task(id: url) { await waveforms.loadDetail(url) }
+        .task(id: take.id) { transcripts.load(id: take.id, url: url) }
     }
 
     private var summary: String {
@@ -78,6 +86,7 @@ struct TrimSection: View {
                 Canvas { context, size in
                     draw(context, size: size, startX: startX, endX: endX)
                 }
+                Playhead(take: take, duration: duration)
                 handle(at: startX, isEnd: false, width: width)
                 handle(at: endX, isEnd: true, width: width)
                 if dragging != nil {
@@ -89,12 +98,13 @@ struct TrimSection: View {
             .gesture(drag(width: width))
             .onContinuousHover { phase in
                 if case .active(let point) = phase {
-                    nearHandle = min(abs(point.x - startX), abs(point.x - endX)) <= 6
+                    nearHandle = min(abs(point.x - startX), abs(point.x - endX)) <= handleReach
                 } else {
                     nearHandle = false
                 }
             }
             .pointerStyle(nearHandle || dragging != nil ? .columnResize : nil)
+            .help("Drag a handle to trim. Click anywhere else to play from there.")
         }
         .frame(height: 96)
         .background(Color.flatInk.opacity(0.035), in: .rect(cornerRadius: 6))
@@ -260,10 +270,19 @@ struct TrimSection: View {
             .onChanged { value in
                 let time = seconds(value.location.x, width)
                 let current = dragging ?? saved
-                if draggingEnd == nil {
-                    // Move whichever handle is nearer where the drag began.
-                    let began = seconds(value.startLocation.x, width)
-                    draggingEnd = abs(began - current.upperBound) < abs(began - current.lowerBound)
+                if draggingEnd == nil, !scrubbing {
+                    // Near a handle: move it. Anywhere else: play from there.
+                    let toStart = abs(value.startLocation.x - x(current.lowerBound, width))
+                    let toEnd = abs(value.startLocation.x - x(current.upperBound, width))
+                    if min(toStart, toEnd) <= handleReach {
+                        draggingEnd = toEnd < toStart
+                    } else {
+                        scrubbing = true
+                    }
+                }
+                if scrubbing {
+                    model.play(take, at: time)
+                    return
                 }
                 if draggingEnd == true {
                     dragging = current.lowerBound...clampEnd(time, start: current.lowerBound)
@@ -275,6 +294,7 @@ struct TrimSection: View {
                 if let range = dragging { commit(range) }
                 dragging = nil
                 draggingEnd = nil
+                scrubbing = false
             }
     }
 
@@ -316,5 +336,124 @@ struct TrimSection: View {
     static func exact(_ seconds: Double) -> String {
         let ms = Int((max(0, seconds) * 1000).rounded())
         return String(format: "%d:%02d.%03d", ms / 60_000, (ms / 1000) % 60, ms % 1000)
+    }
+}
+
+/// The playhead over the waveform while the take plays, with the part still
+/// to come dimmed. Its own view, so only it redraws as the take plays.
+private struct Playhead: View {
+    @Environment(RecorderModel.self) private var model
+    let take: Take
+    let duration: Double
+
+    var body: some View {
+        if let time = model.playhead(for: take) {
+            GeometryReader { geometry in
+                let width = geometry.size.width
+                let x = min(max(CGFloat(time / duration) * width, 0), width)
+                ZStack(alignment: .topLeading) {
+                    Rectangle()
+                        .fill(Color.flatWindow.opacity(0.45))
+                        .frame(width: max(0, width - x))
+                        .offset(x: x)
+                    Rectangle()
+                        .fill(Color.flatRecord)
+                        .frame(width: 1.5)
+                        .offset(x: x - 0.75)
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+/// The take's words under the waveform, as text that reads in order. While
+/// it plays, the words already said turn dark and the word being said is
+/// bold; click a word to play from it.
+private struct WordLane: View {
+    @Environment(RecorderModel.self) private var model
+    @Environment(TranscriptStore.self) private var transcripts
+    let take: Take
+    let duration: Double
+    let kept: ClosedRange<Double>
+
+    @State private var width: CGFloat = 0
+
+    private static let font = NSFont.systemFont(ofSize: 12)
+    private static let rowHeight: CGFloat = 17
+
+    struct Placed {
+        var word: WordCheck.Word
+        var rect: CGRect
+    }
+
+    var body: some View {
+        switch transcripts.state(for: take.id) {
+        case .ready(let words) where !words.isEmpty:
+            lane(words)
+        case .transcribing:
+            Text("Transcribing…")
+                .font(.system(size: 12))
+                .foregroundStyle(Color.flatInk3)
+                .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .leading)
+        default:
+            EmptyView()
+        }
+    }
+
+    private func lane(_ words: [WordCheck.Word]) -> some View {
+        let placed = Self.layout(words, width: width)
+        let height = (placed.map(\.rect.maxY).max() ?? Self.rowHeight)
+        let time = model.playhead(for: take)
+        return Canvas { context, _ in
+            for item in placed {
+                let middle = (item.word.start + item.word.end) / 2
+                let cut = !kept.contains(middle)
+                var color = Color.flatInk2
+                if let time { color = item.word.start <= time ? .flatInk : .flatInk3 }
+                let current = time.map { item.word.start <= $0 && $0 < item.word.end } ?? false
+                if current {
+                    context.fill(Path(roundedRect: item.rect.insetBy(dx: -3, dy: 0), cornerRadius: 4),
+                                 with: .color(Color.flatInk.opacity(0.1)))
+                }
+                let text = Text(item.word.text)
+                    .font(.system(size: 12))
+                    .foregroundStyle(cut ? color.opacity(0.45) : color)
+                context.draw(text, at: CGPoint(x: item.rect.minX, y: item.rect.midY), anchor: .leading)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .contentShape(.rect)
+        .gesture(SpatialTapGesture().onEnded { value in
+            let hit = placed.first { $0.rect.insetBy(dx: -3, dy: 0).contains(value.location) }
+            if let hit { model.play(take, at: hit.word.start) }
+        })
+        .padding(.top, 4)
+        .accessibilityElement()
+        .accessibilityLabel("Words")
+        .accessibilityValue(words.map(\.text).joined(separator: " "))
+        .help("Click a word to play from it")
+    }
+
+    /// Wraps the words into lines across the full width, like a paragraph.
+    static func layout(_ words: [WordCheck.Word], width: CGFloat) -> [Placed] {
+        guard width > 0 else { return [] }
+        let space = ceil((" " as NSString).size(withAttributes: [.font: font]).width) + 1
+        var placed: [Placed] = []
+        var x: CGFloat = 0
+        var line = 0
+        for word in words {
+            let w = ceil((word.text as NSString).size(withAttributes: [.font: font]).width)
+            if x > 0, x + w > width {
+                line += 1
+                x = 0
+            }
+            placed.append(Placed(word: word, rect: CGRect(x: x, y: CGFloat(line) * rowHeight, width: w, height: rowHeight)))
+            x += w + space
+        }
+        return placed
     }
 }

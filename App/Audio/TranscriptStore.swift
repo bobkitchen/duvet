@@ -1,0 +1,83 @@
+import Foundation
+import Observation
+import VoiceoverCore
+
+/// The words of each take with their times, for the line of words under the
+/// waveform. Transcribed on this Mac (Apple's SpeechAnalyzer, as the word
+/// check uses) the first time a take is shown, then kept on disk.
+@MainActor
+@Observable
+final class TranscriptStore {
+    enum State: Equatable {
+        case transcribing
+        case ready([WordCheck.Word])
+        /// No words: the language isn't supported or transcription failed.
+        case unavailable
+    }
+
+    private(set) var states: [UUID: State] = [:]
+    /// One transcription at a time, newest request first.
+    @ObservationIgnored private var queue: [(id: UUID, url: URL)] = []
+    @ObservationIgnored private var running = false
+
+    private static let folder = URL.applicationSupportDirectory.appending(path: "Transcripts", directoryHint: .isDirectory)
+
+    func state(for id: UUID) -> State? { states[id] }
+
+    func words(for id: UUID) -> [WordCheck.Word] {
+        if case .ready(let words) = states[id] { return words }
+        return []
+    }
+
+    /// Loads the take's words from disk, or transcribes `url` if there are none.
+    func load(id: UUID, url: URL) {
+        guard states[id] == nil else { return }
+        if let saved = Self.read(id) {
+            states[id] = .ready(saved)
+            return
+        }
+        states[id] = .transcribing
+        queue.removeAll { $0.id == id }
+        queue.insert((id, url), at: 0)
+        runNext()
+    }
+
+    /// Forgets a take's words, e.g. when it's deleted.
+    func forget(_ id: UUID) {
+        states[id] = nil
+        try? FileManager.default.removeItem(at: Self.file(for: id))
+    }
+
+    private func runNext() {
+        guard !running, !queue.isEmpty else { return }
+        running = true
+        let next = queue.removeFirst()
+        Task {
+            do {
+                let words = try await WordChecker.transcribe(next.url)
+                states[next.id] = .ready(words)
+                Self.write(words, for: next.id)
+            } catch {
+                states[next.id] = .unavailable
+            }
+            running = false
+            runNext()
+        }
+    }
+
+    private static func file(for id: UUID) -> URL {
+        folder.appending(path: "\(id.uuidString).json")
+    }
+
+    private static func read(_ id: UUID) -> [WordCheck.Word]? {
+        guard let data = try? Data(contentsOf: file(for: id)) else { return nil }
+        return try? JSONDecoder().decode([WordCheck.Word].self, from: data)
+    }
+
+    private static func write(_ words: [WordCheck.Word], for id: UUID) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(words) {
+            try? data.write(to: file(for: id), options: .atomic)
+        }
+    }
+}
