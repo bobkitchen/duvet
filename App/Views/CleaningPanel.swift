@@ -72,6 +72,9 @@ private struct TakeCleaningPanel: View {
                         MixSection(take: take, mix: options.mix)
                     }
 
+                    SectionHeader("Sounds")
+                    SoundsSection(take: take, removeClicks: options.removeClicks)
+
                     SectionHeader("Adjust") {
                         Button("Defaults") { options.wrappedValue = adjustDefaults }
                             .buttonStyle(.flatQuiet)
@@ -173,10 +176,11 @@ private struct TakeCleaningPanel: View {
     }
 
     /// The starting settings for this style, keeping the Clean style's mix
-    /// (which has its own Defaults button).
+    /// (which has its own Defaults button) and the Sounds section's switch.
     private var adjustDefaults: CleanOptions {
         var defaults = CleanOptions(style: style)
         defaults.mix = options.wrappedValue.mix
+        defaults.removeClicks = options.wrappedValue.removeClicks
         return defaults
     }
 

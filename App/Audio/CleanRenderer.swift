@@ -1,4 +1,5 @@
 import AVFoundation
+import Synchronization
 import VoiceoverCore
 
 /// Renders cleaned copies of a take with the cleaning chain (noise removal
@@ -43,7 +44,8 @@ enum CleanRenderer {
         baseName: String,
         options: CleanOptions
     ) throws -> Output {
-        let (cleaned, report) = try process(source: source, take: take, options: options)
+        let outcomes = SoundOutcomes()
+        let (cleaned, report) = try process(source: source, take: take, options: options, soundOutcomes: outcomes)
 
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let wav = folder.appendingPathComponent(baseName + ".wav")
@@ -51,7 +53,15 @@ enum CleanRenderer {
         try write(cleaned, to: wav, settings: wavSettings)
         try write(cleaned, to: m4a, settings: aacSettings)
         // Which settings made these files, for "Clean Again" and comparing.
-        let info = CleanedInfo(options: options, report: report, trim: take.trim)
+        var info = CleanedInfo(options: options, report: report, trim: take.trim)
+        let removed = take.soundsToRemove
+        info.removedSounds = removed.map(\.id)
+        info.soundOutcomes = outcomes.value
+        // Listen again: a removed sound the classifier still hears is flagged.
+        if !removed.isEmpty {
+            let start = take.region(totalFrames: Int((try? AVAudioFile(forReading: source).length) ?? 0)).start
+            info.stillAudible = (try? SoundDetector.stillAudible(removed, cleaned: cleaned, start: start, sampleRate: sampleRate)) ?? []
+        }
         try info.encoded().write(to: folder.appendingPathComponent(baseName + ".json"), options: .atomic)
         return Output(wav: wav, m4a: m4a, report: report)
     }
@@ -83,7 +93,8 @@ enum CleanRenderer {
         source: URL,
         take: Take,
         options: CleanOptions,
-        mastering: Bool = true
+        mastering: Bool = true,
+        soundOutcomes: SoundOutcomes? = nil
     ) throws -> (samples: [Float], report: NaturalChain.Report) {
         var settings = options.chainSettings
         settings.mastering = mastering
@@ -105,8 +116,33 @@ enum CleanRenderer {
         }
         return try NaturalChain.render(
             region.chainInput(samples), sampleRate: sampleRate, startFrame: region.roomToneFrames, settings: settings,
-            denoiser: denoiser, restorer: restorer
+            denoiser: denoiser, restorer: restorer,
+            editor: soundEditor(take: take, region: region, style: options.style, outcomes: soundOutcomes)
         )
+    }
+
+    /// Takes out the take's sounds set to Remove, if any (see `SoundRemoval`).
+    static func soundEditor(take: Take, region: TakeRegion, style: CleanOptions.Style, outcomes: SoundOutcomes?) -> NaturalChain.Editor? {
+        // Sound places are in frames of the file; the chain's input is the
+        // room tone, then the file from `region.start`.
+        let targets = take.soundsToRemove.compactMap { event -> SoundRemoval.Target? in
+            let lower = max(Int(event.startFrame), region.start), upper = min(Int(event.endFrame), region.end)
+            guard upper > lower else { return nil }
+            let shift = region.roomToneFrames - region.start
+            return SoundRemoval.Target(id: event.id, range: (lower + shift)..<(upper + shift))
+        }
+        guard !targets.isEmpty else { return nil }
+        // The Clean style has the voice split at hand (cached); the others
+        // judge the voice by what noise removal kept.
+        let useSplit = style == .clean && CleanModel.isInstalled
+        return { denoised, original, voiceStart in
+            let masks = useSplit ? try VoiceSplitter.shared.analysis(for: original).masks : nil
+            let result = SoundRemoval.apply(
+                denoised, original: original, targets: targets, voiceStart: voiceStart, voiceMask: masks, sampleRate: sampleRate
+            )
+            outcomes?.value = result.outcomes
+            return result.samples
+        }
     }
 
     /// A take split and prepared for the Clean style's live preview, so a
@@ -277,6 +313,13 @@ struct CleanedInfo: Codable, Sendable, Equatable {
         return e
     }()
 
+    /// The sounds that were set to Remove when this copy was made.
+    var removedSounds: [UUID]? = nil
+    /// How each was taken out.
+    var soundOutcomes: [SoundRemoval.Outcome]? = nil
+    /// Removed sounds the classifier still heard in the cleaned copy.
+    var stillAudible: [UUID]? = nil
+
     func encoded() throws -> Data { try Self.encoder.encode(self) }
 
     static func decode(_ data: Data) throws -> CleanedInfo {
@@ -294,5 +337,15 @@ extension ExportStem {
         case .echo: stems.echo
         case .noise: stems.noise
         }
+    }
+}
+
+
+/// What the sound editor did, handed back from the cleaning thread.
+final class SoundOutcomes: Sendable {
+    private let state = Mutex<[SoundRemoval.Outcome]>([])
+    var value: [SoundRemoval.Outcome] {
+        get { state.withLock { $0 } }
+        set { state.withLock { $0 = newValue } }
     }
 }

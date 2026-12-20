@@ -204,6 +204,103 @@ enum SelfTest {
         }
     }
 
+    /// Hidden `--sounds-test` launch argument: mixes the recordings in
+    /// "Sounds Test" (dog.wav, horn.wav, knock.wav, phone.wav) into
+    /// "Sounds Test/voice.wav" at set times, finds them with the sound
+    /// classifier, cleans with each removed, listens again, checks the words
+    /// and quits. The takes list is not touched.
+    static let soundsArgument = "--sounds-test"
+
+    static func runSounds(model: RecorderModel) async {
+        let root = model.cleanedFolder.deletingLastPathComponent().appendingPathComponent("Sounds Test", isDirectory: true)
+        let rate = CleanRenderer.sampleRate
+        do {
+            let mixed = root.appendingPathComponent("in.wav")
+            let (take, placed) = try await Task.detached(priority: .userInitiated) { () throws -> (Take, [(String, Double)]) in
+                var voice = try CleanRenderer.readMono(root.appendingPathComponent("voice.wav"))
+                // Sound, where it goes (seconds), and its gain.
+                let plan: [(String, Double, Float)] = [("dog", 1.5, 0.5), ("horn", 4.5, 0.35), ("knock", 8.5, 0.6), ("phone", 12.5, 0.3)]
+                var placed: [(String, Double)] = []
+                for (name, at, gain) in plan {
+                    let sound = try CleanRenderer.readMono(root.appendingPathComponent(name + ".wav"))
+                    let peak = sound.map(abs).max() ?? 1
+                    let onset = sound.firstIndex { abs($0) > 0.1 * peak } ?? 0
+                    let start = Int(at * rate)
+                    for (k, v) in sound.enumerated() where start + k < voice.count { voice[start + k] += v / peak * gain }
+                    placed.append((name, Double(start + onset) / rate))
+                }
+                try CleanRenderer.write(voice, to: mixed, settings: CleanRenderer.wavSettings)
+                var take = Take(name: "Sounds Test", fileName: "in.wav", createdAt: .now, duration: Double(voice.count) / rate)
+                take.importedFrom = "in.wav"
+                take.roomTone = Silence.quietestStretch(voice, sampleRate: rate)
+                return (take, placed)
+            }.value
+            for (name, at) in placed { report(String(format: "PLACED %@ onset %.3f s", name, at)) }
+
+            let started = Date()
+            let found = try await Task.detached(priority: .userInitiated) { try SoundDetector.find(in: mixed, take: take) }.value
+            report(String(format: "FOUND %d in %.2f s", found.count, Date().timeIntervalSince(started)))
+            for event in found {
+                let nearest = placed.min { abs($0.1 - event.startSeconds) < abs($1.1 - event.startSeconds) }
+                let error = nearest.map { (event.startSeconds - $0.1) * 1000 } ?? .nan
+                report(String(format: "  %@ %.3f–%.3f s conf %.2f remove %@ · nearest %@ off by %.0f ms",
+                              event.title, event.startSeconds, event.endSeconds, event.confidence, event.remove ? "yes" : "no",
+                              nearest?.0 ?? "-", error))
+            }
+
+            let withSounds = { var t = take; t.sounds = found; return t }()
+            for style in [CleanOptions.Style.natural, .clean] {
+                if style == .clean && !CleanModel.isInstalled { continue }
+                let options = CleanOptions(style: style)
+                let out = root.appendingPathComponent("out-\(style.rawValue).wav")
+                let lines = try await Task.detached(priority: .userInitiated) { () throws -> [String] in
+                    var lines: [String] = []
+                    let start = Date()
+                    let outcomes = SoundOutcomes()
+                    let cleaned = try CleanRenderer.process(source: mixed, take: withSounds, options: options, soundOutcomes: outcomes).samples
+                    let seconds = Date().timeIntervalSince(start)
+                    try CleanRenderer.write(cleaned, to: out, settings: CleanRenderer.wavSettings)
+                    // Unmastered, so the levels compare: the mix with and
+                    // without removals, and the voice alone.
+                    let removed = try CleanRenderer.process(source: mixed, take: withSounds, options: options, mastering: false).samples
+                    let plain = try CleanRenderer.process(source: mixed, take: take, options: options, mastering: false).samples
+                    let voiceOnly = try CleanRenderer.process(source: root.appendingPathComponent("voice.wav"), take: take, options: options, mastering: false).samples
+                    lines.append(String(format: "%@ CLEAN with removals %.2f s", style.rawValue.uppercased(), seconds))
+                    let region = take.region(totalFrames: Int(take.duration! * rate))
+                    for event in withSounds.soundsToRemove {
+                        let lo = max(0, Int(event.startFrame) - region.start), hi = min(cleaned.count, Int(event.endFrame) - region.start)
+                        guard hi > lo else { continue }
+                        func rms(_ x: [Float]) -> Double { (x[lo..<hi].reduce(0.0) { $0 + Double($1) * Double($1) } / Double(hi - lo)).squareRoot() }
+                        // What's left of the sound: the cleaned mix minus the cleaned voice alone.
+                        let soundBefore = rms(zip(plain, voiceOnly).map { $0 - $1 })
+                        let soundAfter = rms(zip(removed, voiceOnly).map { $0 - $1 })
+                        let outcome = outcomes.value.first { $0.id == event.id }
+                        lines.append(String(format: "  %@ at %.2f: %@ (says %.1f dB), sound itself %.1f dB quieter, now %.1f dB under the voice",
+                                            event.title, event.startSeconds, outcome?.method.rawValue ?? "-", outcome?.reductionDB ?? .nan,
+                                            20 * log10(soundBefore / max(1e-9, soundAfter)),
+                                            20 * log10(rms(voiceOnly) / max(1e-9, soundAfter))))
+                    }
+                    let still = try SoundDetector.stillAudible(withSounds.soundsToRemove, cleaned: cleaned, start: region.start, sampleRate: rate)
+                    let names = withSounds.soundsToRemove.filter { still.contains($0.id) }.map(\.title)
+                    lines.append("  STILL AUDIBLE: " + (names.isEmpty ? "none" : names.joined(separator: ", ")))
+                    return lines
+                }.value
+                lines.forEach(report)
+                let region = take.region(totalFrames: Int(take.duration! * rate))
+                let words = try await WordChecker.check(
+                    original: mixed, startSeconds: Double(region.start) / rate,
+                    lengthSeconds: Double(region.voiceFrames) / rate, cleaned: out
+                )
+                report("  WORDS \(words.wordCount), differences \(words.differences.count)")
+            }
+            report("SOUNDS-TEST OK")
+            NSApp.terminate(nil)
+        } catch {
+            report("SOUNDS-TEST FAILED \(error.localizedDescription)")
+            exit(1)
+        }
+    }
+
     private static func report(_ line: String) {
         print(line)
         fflush(stdout)

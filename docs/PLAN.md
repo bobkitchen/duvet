@@ -143,6 +143,7 @@ Ground rules that hold for all of them:
 - **Saved:** detected sounds and the Keep/Remove choices are saved with the take; removals are applied to the cleaned copy and exports only.
 - **Tests:** mix real sounds into a known take at set times; check that each is found within 50 ms, how far it's reduced, and that the word check finds no changed words.
 - **Limit, stated in the app's help:** a loud sound right on top of a word can be reduced, not erased.
+- **Status: built, listening test pending.** On a 16 s mix of a real take with a dog bark and a knock in pauses and a car horn and a phone ring over words (`--sounds-test`): all four found in 0.2 s; three placed within 10–47 ms, the horn over words 136 ms early. In pauses the sounds become room tone, 25–31 dB down; over words the horn and the ring are 18 dB quieter (measured on the raw mix). The re-check hears none of them afterwards, and the word check finds no changed words, in both Natural and Clean. Mouth clicks: a high-frequency click filter with its own switch.
 
 ### M11 — Voice-driven teleprompter
 *Done when a script scrolls along as it's read, takes are named after the person they're for, and the app flags lines that were skipped.*

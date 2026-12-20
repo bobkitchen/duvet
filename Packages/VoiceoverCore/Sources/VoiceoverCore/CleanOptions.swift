@@ -59,6 +59,8 @@ public struct CleanOptions: Codable, Sendable, Equatable {
     /// The Clean style's Voice, Room echo and Background noise faders. The
     /// other styles ignore it (they use `reduceNoise`).
     public var mix = Mix()
+    /// Soften mouth clicks (lip smacks, tongue clicks).
+    public var removeClicks = false
 
     public init() {}
 
@@ -73,6 +75,7 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         reduceNoise = (try? c.decode(Amount.self, forKey: .reduceNoise)) ?? d.reduceNoise
         tameEsses = (try? c.decode(Bool.self, forKey: .tameEsses)) ?? d.tameEsses
         loudness = (try? c.decode(Loudness.self, forKey: .loudness)) ?? d.loudness
+        removeClicks = (try? c.decode(Bool.self, forKey: .removeClicks)) ?? d.removeClicks
         if let saved = try? c.decode(Mix.self, forKey: .mix) {
             mix = saved
         } else if style == .clean {
@@ -91,6 +94,7 @@ public struct CleanOptions: Codable, Sendable, Equatable {
             parts.append("noise \(reduceNoise.rawValue)")
         }
         parts.append(tameEsses ? "s sounds tamed" : "s sounds left")
+        if removeClicks { parts.append("mouth clicks softened") }
         parts.append("\(Int(loudness.lufs)) LUFS")
         return parts.joined(separator: ", ")
     }
@@ -139,6 +143,7 @@ public struct CleanOptions: Codable, Sendable, Equatable {
             s.noiseReductionDB = mix.isUnity ? NaturalChain.NoiseReduction.off : NaturalChain.NoiseReduction.high
         }
         s.targetLUFS = loudness.lufs
+        s.declick = removeClicks
         return s
     }
 }

@@ -99,6 +99,13 @@ struct TrimSection: View {
                 : (middle >= startX && middle <= endX ? Color.flatInk.opacity(0.7) : Color.flatInk3.opacity(0.3))
             context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(color))
         }
+        // One-off sounds: a mark under each, stronger if it will be removed.
+        for sound in take.sounds ?? [] {
+            let left = x(sound.startSeconds, size.width)
+            let right = max(left + 3, x(sound.endSeconds, size.width))
+            let mark = CGRect(x: left, y: size.height - 4, width: right - left, height: 3)
+            context.fill(Path(roundedRect: mark, cornerRadius: 1.5), with: .color(sound.remove ? Color.flatWarn : Color.flatInk3.opacity(0.5)))
+        }
         // Shade what's cut.
         let shade = Color.flatInk.opacity(0.06)
         if startX > 0 { context.fill(Path(CGRect(x: 0, y: 0, width: startX, height: size.height)), with: .color(shade)) }

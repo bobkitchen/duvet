@@ -124,6 +124,17 @@ public struct TakeStore: Sendable {
         return current
     }
 
+    /// Saves the sounds found in a take and their Keep/Remove choices.
+    @discardableResult
+    public func setSounds(_ take: Take, to sounds: [SoundEvent]?) throws -> Take {
+        var index = try loadIndex()
+        guard var current = index[take.fileName] else { throw StoreError.takeNotFound }
+        current.sounds = sounds
+        index[current.fileName] = current
+        try saveIndex(index)
+        return current
+    }
+
     // MARK: Renaming and deleting
 
     /// Renames a take and its file. The file keeps its date stamp, so Finder
