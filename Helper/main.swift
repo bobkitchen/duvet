@@ -93,7 +93,7 @@ guard let connection else {
 }
 
 // App → stdout.
-func receive() {
+@Sendable func receive() {
     connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { data, _, complete, error in
         if let data, !data.isEmpty { FileHandle.standardOutput.write(data) }
         if complete || error != nil { exit(0) }

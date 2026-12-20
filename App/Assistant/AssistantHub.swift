@@ -118,7 +118,7 @@ final class AssistantHub {
 
     private func accept(_ connection: NWConnection) {
         let id = UUID()
-        clients.append(Client(id: id, name: "An assistant"))
+        clients.append(Client(id: id, name: "Assistant"))
         let tools = self.tools
         Task { [weak self] in
             let server = await AssistantServer.make(tools: tools, connectionID: id)
@@ -140,16 +140,23 @@ final class AssistantHub {
     /// Names a connection after the client that's using it.
     func identify(_ id: UUID, as name: String?) {
         guard let name, !name.isEmpty, let index = clients.firstIndex(where: { $0.id == id }),
-              clients[index].name != name else { return }
+              clients[index].name != Self.friendlyName(name) else { return }
         clients[index].name = Self.friendlyName(name)
     }
 
-    private static func friendlyName(_ name: String) -> String {
-        switch name.lowercased() {
-        case "claude-ai", "claude desktop", "claude": "Claude"
-        case "claude-code", "claude code": "Claude Code"
-        default: name
-        }
+    /// Every Claude client (the app, its Code tab, Claude Code, its agent
+    /// sessions) is one "Claude" to the person.
+    static func friendlyName(_ name: String) -> String {
+        let lower = name.lowercased()
+        if lower.contains("claude") || lower.hasPrefix("local-agent-mode") { return "Claude" }
+        return name
+    }
+
+    /// The connected clients' names, each once: two Claude sessions show as
+    /// one Claude.
+    var connectedNames: [String] {
+        var seen = Set<String>()
+        return clients.map(\.name).filter { seen.insert($0).inserted }
     }
 
     // MARK: Activity

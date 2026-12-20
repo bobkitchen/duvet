@@ -4,9 +4,9 @@ import Sparkle
 /// Software updates through Sparkle, from the appcast attached to the
 /// latest GitHub release. Off in builds without an update key, so a
 /// development build never offers to replace itself.
-@MainActor
+@MainActor @Observable
 final class Updater {
-    private let controller: SPUStandardUpdaterController?
+    @ObservationIgnored private let controller: SPUStandardUpdaterController?
 
     init() {
         let key = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String ?? ""
@@ -21,4 +21,16 @@ final class Updater {
     var isAvailable: Bool { controller != nil }
 
     func checkForUpdates() { controller?.checkForUpdates(nil) }
+
+    var automaticallyChecks: Bool {
+        get {
+            access(keyPath: \.automaticallyChecks)
+            return controller?.updater.automaticallyChecksForUpdates ?? false
+        }
+        set {
+            withMutation(keyPath: \.automaticallyChecks) {
+                controller?.updater.automaticallyChecksForUpdates = newValue
+            }
+        }
+    }
 }
