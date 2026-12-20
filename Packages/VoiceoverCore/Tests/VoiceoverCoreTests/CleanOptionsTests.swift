@@ -117,3 +117,28 @@ import Testing
         #expect(mix.renderGains.voice == 0)
     }
 }
+
+@Suite struct SimpleMixTests {
+    @Test func oldSoloMuteAndLinkAreFoldedIntoLevels() throws {
+        let saved = #"{"voice":{"levelDB":0},"echo":{"levelDB":-24,"solo":true},"noise":{"levelDB":-10,"muted":true},"linked":true}"#
+        let mix = try JSONDecoder().decode(CleanOptions.Mix.self, from: Data(saved.utf8))
+        #expect(!mix.linked)
+        #expect(!mix.echo.solo && mix.echo.levelDB == -24)
+        #expect(!mix.noise.muted && mix.noise.levelDB == CleanOptions.Mix.offDB)
+        #expect(mix.gains.voice == 1)
+    }
+
+    @Test func slidersMoveOnlyThemselves() {
+        var mix = CleanOptions.Mix()
+        mix.setLevel(-40, for: .echo)
+        #expect(mix.echo.levelDB == -40 && mix.noise.levelDB == CleanOptions.Mix.defaultReductionDB)
+    }
+
+    @Test func removedIsWhatIsNotKept() {
+        var mix = CleanOptions.Mix()
+        mix.setLevel(CleanOptions.Mix.offDB, for: .noise)
+        mix.setLevel(0, for: .echo)
+        let removed = mix.removedGains
+        #expect(removed.voice == 0 && removed.noise == 1 && removed.echo == 0)
+    }
+}

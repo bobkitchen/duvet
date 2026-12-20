@@ -811,7 +811,16 @@ final class RecorderModel {
     /// the panel's settings.
     private func mixPreviewJob(for take: Take) -> MixPreview.Job {
         let take = takes.first { $0.id == take.id } ?? take
-        return MixPreview.Job(source: store.url(for: take), take: take, options: options(for: take))
+        return MixPreview.Job(source: store.url(for: take), take: take, options: options(for: take), removed: hearRemoved)
+    }
+
+    /// The preview plays only what the faders take away.
+    var hearRemoved = false {
+        didSet {
+            guard hearRemoved != oldValue, let id = mixPreview.takeID,
+                  let take = takes.first(where: { $0.id == id }) else { return }
+            mixPreview.update(mixPreviewJob(for: take))
+        }
     }
 
     func toggleMixPreview(_ take: Take) {

@@ -1,9 +1,9 @@
 import SwiftUI
 import VoiceoverCore
 
-/// The Clean style's mixer: Voice, Room echo and Background noise, each
-/// with a level, Mute and Solo, and a preview that plays the changes as the
-/// faders move.
+/// The Clean style's mix: how much of Voice, Room echo and Background noise
+/// to keep, one slider each, and a preview that plays changes as you make
+/// them, or only what's being taken away.
 struct MixSection: View {
     @Environment(RecorderModel.self) private var model
     let take: Take
@@ -15,23 +15,32 @@ struct MixSection: View {
                 FaderRow(part: part, mix: $mix)
                 Hairline()
             }
-            Toggle(isOn: $mix.linked) {
+            preview
+                .padding(.top, 10)
+            Toggle(isOn: hearRemoved) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Link echo and noise")
+                    Text("Hear what's removed")
                         .font(.flatLabel)
                         .foregroundStyle(Color.flatInk)
-                    Text("Moving one moves the other by as much")
+                    Text("The preview plays only the echo and noise being taken out")
                         .font(.flatMeta)
                         .foregroundStyle(Color.flatInk2)
                 }
             }
             .toggleStyle(.flatSwitch)
             .padding(.vertical, 10)
-            .help("Like Link on a mixer: Room echo and Background noise keep their difference as you move either.")
-            Hairline()
-            preview
-                .padding(.vertical, 10)
+            .help("Check you're only removing room and noise, not parts of your voice. Doesn't change the cleaned copy.")
         }
+    }
+
+    private var hearRemoved: Binding<Bool> {
+        Binding(
+            get: { model.hearRemoved },
+            set: { on in
+                model.hearRemoved = on
+                let player = model.mixPreview
+                if on, !(player.takeID == take.id && player.state != .idle) { model.toggleMixPreview(take) }
+            })
     }
 
     private var preview: some View {
@@ -61,10 +70,11 @@ struct MixSection: View {
         let player = model.mixPreview
         if !active, let error = player.errorMessage { return error }
         switch active ? player.state : .idle {
-        case .idle: return "Hear the mix before cleaning"
+        case .idle: return model.hearRemoved ? "Hear what the sliders take out" : "Hear the mix before cleaning"
         case .preparing: return "Splitting voice, echo and noise…"
         case .playing:
-            return "\(RecordPrompt.format(player.position)) of \(RecordPrompt.format(player.duration)) · move a fader to hear it"
+            return "\(RecordPrompt.format(player.position)) of \(RecordPrompt.format(player.duration))"
+                + (model.hearRemoved ? " · what's removed" : " · move a slider to hear it")
         }
     }
 }
@@ -78,17 +88,6 @@ private struct FaderRow: View {
     private var level: Binding<Double> {
         Binding(get: { mix[part].levelDB }, set: { mix.setLevel($0, for: part) })
     }
-
-    private var muted: Binding<Bool> {
-        Binding(get: { mix[part].muted }, set: { mix[part].muted = $0 })
-    }
-
-    private var solo: Binding<Bool> {
-        Binding(get: { mix[part].solo }, set: { mix[part].solo = $0 })
-    }
-
-    /// Dimmed while another part is soloed or this one is muted.
-    private var silenced: Bool { mix.gain(part) == 0 && fader.levelDB > CleanOptions.Mix.offDB }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -108,46 +107,20 @@ private struct FaderRow: View {
                     .monospacedDigit()
                     .foregroundStyle(Color.flatInk2)
                     .frame(minWidth: 48, alignment: .trailing)
-                ToggleChip(title: "M", isOn: muted)
-                    .help("Mute \(part.title.lowercased())")
-                    .accessibilityLabel("Mute \(part.title)")
-                ToggleChip(title: "S", isOn: solo)
-                    .help("Solo: hear only the soloed parts")
-                    .accessibilityLabel("Solo \(part.title)")
             }
             Slider(value: level, in: CleanOptions.Mix.offDB...0)
                 .controlSize(.small)
                 .accessibilityLabel(part.title)
                 .accessibilityValue(valueText)
-                .opacity(silenced ? 0.45 : 1)
         }
         .padding(.vertical, 10)
         .help(part.help)
     }
 
     private var valueText: String {
-        if fader.muted { return "Muted" }
         if fader.levelDB <= CleanOptions.Mix.offDB { return "Off" }
         let db = Int(fader.levelDB.rounded())
         return db == 0 ? "0 dB" : "−\(-db) dB"
-    }
-}
-
-/// A small square toggle like a mixer's M and S buttons.
-private struct ToggleChip: View {
-    let title: String
-    @Binding var isOn: Bool
-
-    var body: some View {
-        Button { isOn.toggle() } label: {
-            Text(title)
-                .font(.system(size: 11, weight: .semibold))
-                .frame(width: 22, height: 20)
-                .foregroundStyle(isOn ? Color.flatPrimaryText : Color.flatInk2)
-                .background(isOn ? Color.flatPrimary : Color.flatFill, in: RoundedRectangle(cornerRadius: 5))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
 
@@ -162,9 +135,9 @@ extension VoiceSplit.Part {
 
     var detail: String {
         switch self {
-        case .voice: "You, with the room and noise taken away"
-        case .echo: "The room's reflections after each word"
-        case .noise: "Hum, hiss, fans and traffic"
+        case .voice: "You, with the room and noise taken away. Usually all the way up."
+        case .echo: "The room's reflections after each word. Left removes it."
+        case .noise: "Hum, hiss, fans and traffic. Left removes it."
         }
     }
 

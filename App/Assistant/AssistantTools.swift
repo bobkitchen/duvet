@@ -125,8 +125,7 @@ final class AssistantTools {
              "loudness": ["type": "string", "enum": ["broadcast", "standard", "loud"], "description": "-23, -16 or -14 LUFS."],
              "voice_db": ["type": "number", "description": "Clean style: the voice fader, -60 (off) to 0."],
              "echo_db": ["type": "number", "description": "Clean style: the room echo fader, -60 (off) to 0."],
-             "noise_db": ["type": "number", "description": "Clean style: the background noise fader, -60 (off) to 0."],
-             "link_echo_noise": ["type": "boolean", "description": "Clean style: moving echo or noise moves the other by as much. Passing both echo_db and noise_db sets each exactly."]],
+             "noise_db": ["type": "number", "description": "Clean style: the background noise fader, -60 (off) to 0."]],
             [.idempotent]), arguments: CleaningArguments.self) { [self] args, context in
             await hub.identify(connectionID, as: context.clientInfo?.name)
             return try await json(setCleaning(args))
@@ -187,9 +186,9 @@ final class AssistantTools {
         }
 
         await server.addTool(tool("play", "Play",
-            "Plays a take on the Mac's speakers or headphones: the original, the cleaned copy, or a live preview of the clean style's mix. Playing something else stops what was playing.",
+            "Plays a take on the Mac's speakers or headphones: the original, the cleaned copy, a live preview of the clean style's mix, or only what the clean style's sliders remove. Playing something else stops what was playing.",
             ["take": take,
-             "what": ["type": "string", "enum": ["original", "cleaned", "preview"], "description": "Default cleaned if there is one."]]),
+             "what": ["type": "string", "enum": ["original", "cleaned", "preview", "removed"], "description": "Default cleaned if there is one."]]),
             arguments: PlayArguments.self) { [self] args, context in
             await hub.identify(connectionID, as: context.clientInfo?.name)
             return try await json(play(args))
@@ -274,7 +273,6 @@ final class AssistantTools {
         var voice_db: Double?
         var echo_db: Double?
         var noise_db: Double?
-        var link_echo_noise: Bool?
     }
     struct TrimArguments: Decodable, Sendable { var take: String?; var start: Double?; var end: Double?; var clear: Bool? }
     struct SoundArguments: Decodable, Sendable { var take: String?; var sounds: [Int]?; var remove: Bool }
@@ -496,9 +494,6 @@ final class AssistantTools {
             var voiceDB: Double
             var echoDB: Double
             var noiseDB: Double
-            var linked: Bool
-            var muted: [String]
-            var soloed: [String]
         }
 
         init(_ o: CleanOptions) {
@@ -512,10 +507,7 @@ final class AssistantTools {
             loudness = o.loudness.rawValue
             targetLUFS = o.loudness.lufs
             faders = o.style == .clean ? Faders(
-                voiceDB: o.mix.voice.levelDB, echoDB: o.mix.echo.levelDB, noiseDB: o.mix.noise.levelDB,
-                linked: o.mix.linked,
-                muted: VoiceSplit.Part.allCases.filter { o.mix[$0].muted }.map(\.rawValue),
-                soloed: VoiceSplit.Part.allCases.filter { o.mix[$0].solo }.map(\.rawValue)) : nil
+                voiceDB: o.mix.voice.levelDB, echoDB: o.mix.echo.levelDB, noiseDB: o.mix.noise.levelDB) : nil
         }
     }
 
@@ -679,19 +671,9 @@ final class AssistantTools {
         if let v = args.tame_esses { o.tameEsses = v }
         if let v = args.remove_clicks { o.removeClicks = v }
         if let v = args.loudness { o.loudness = v }
-        if let v = args.link_echo_noise { o.mix.linked = v }
         if let v = args.voice_db { o.mix.setLevel(v, for: .voice) }
-        if args.echo_db != nil && args.noise_db != nil {
-            // Both given: set each exactly, whatever the link.
-            let linked = o.mix.linked
-            o.mix.linked = false
-            o.mix.setLevel(args.echo_db!, for: .echo)
-            o.mix.setLevel(args.noise_db!, for: .noise)
-            o.mix.linked = linked
-        } else {
-            if let v = args.echo_db { o.mix.setLevel(v, for: .echo) }
-            if let v = args.noise_db { o.mix.setLevel(v, for: .noise) }
-        }
+        if let v = args.echo_db { o.mix.setLevel(v, for: .echo) }
+        if let v = args.noise_db { o.mix.setLevel(v, for: .noise) }
         model.setOptions(o, for: take)
         model.updateMixPreview(take)
         return Done(done: "Settings for “\(take.name)” are now: \(o.summary). Call clean to render them.", take: try takeDetail(take.id.uuidString))
@@ -801,12 +783,13 @@ final class AssistantTools {
         case "cleaned":
             guard model.isCleaned(take) else { throw ToolError.message("“\(take.name)” isn't cleaned yet.") }
             model.toggleCleanedPlayback(take)
-        case "preview":
+        case "preview", "removed":
             guard model.options(for: take).style == .clean else {
                 throw ToolError.message("The live preview is for the clean style. Set style clean first, or play the original or cleaned copy.")
             }
+            model.hearRemoved = what == "removed"
             model.toggleMixPreview(take)
-        default: throw ToolError.message("Play original, cleaned or preview.")
+        default: throw ToolError.message("Play original, cleaned, preview or removed.")
         }
         if let message = model.errorMessage { throw ToolError.message(message) }
         return Done(done: "Playing “\(take.name)” (\(what)).", take: nil)
