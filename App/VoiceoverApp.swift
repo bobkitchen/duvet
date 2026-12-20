@@ -78,6 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     lazy var assistants = AssistantHub(model: model)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        AppIconChoice.current.apply()
         if !CommandLine.arguments.contains(where: { $0.hasPrefix("--") && $0.hasSuffix("test") }) {
             assistants.start()
         }
