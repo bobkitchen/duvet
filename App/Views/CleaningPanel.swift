@@ -79,8 +79,6 @@ private struct TakeCleaningPanel: View {
 
             Hairline()
             ActionArea(take: take, compare: compare)
-                .frame(maxWidth: 560)
-                .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.horizontal, 20)
                 .padding(.top, 14)
                 .padding(.bottom, 16)
@@ -354,8 +352,11 @@ private struct ActionArea: View {
             } else if model.isCleaned(take) {
                 cleanedState
             } else {
-                status(Text("Not cleaned yet").fontWeight(.semibold).foregroundStyle(Color.flatInk), dot: .flatInk3.opacity(0.6))
-                cleanButton("Clean Take")
+                actionRow {
+                    status(Text("Not cleaned yet").fontWeight(.semibold).foregroundStyle(Color.flatInk), dot: .flatInk3.opacity(0.6))
+                } buttons: {
+                    cleanButton("Clean Take")
+                }
             }
             if modelMissing, !model.cleaning.contains(take.id) {
                 Text("Download the \(options.style.fileLabel) model above to clean with this style.")
@@ -369,53 +370,72 @@ private struct ActionArea: View {
     private var cleanedState: some View {
         let style = model.cleanedStyles[take.fileName] ?? .natural
         if model.cleanedWithOtherSettings(take) {
-            status(
-                Text("\(Text(model.changeLabel(take)).fontWeight(.semibold).foregroundStyle(Color.flatInk)) since it was cleaned as \(style.fileLabel)"),
-                dot: .flatWarn
-            )
-            cleanButton("Clean Again")
-            Button("Undo Changes") { model.revertOptions(for: take) }
-                .buttonStyle(.flatQuiet)
-                .font(.system(size: 12, weight: .medium))
-                .frame(maxWidth: .infinity)
-        } else {
-            status(Text("\(Text("Cleaned as \(style.fileLabel)").fontWeight(.semibold).foregroundStyle(Color.flatInk))\(wordCheckText)"), dot: .flatGood)
-            wordCheckAction
-            HStack(spacing: 8) {
-                Button {
-                    model.toggleCleanedPlayback(take)
-                } label: {
-                    Label(isPlayingCleaned ? "Stop" : "Play Cleaned", systemImage: isPlayingCleaned ? "stop.fill" : "play.fill")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.flatProminent)
-                Button {
-                    compare()
-                } label: {
-                    Label("Compare", systemImage: "arrow.left.arrow.right")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.flat)
-                .help("Switch between before and after, at the same loudness")
+            actionRow {
+                status(
+                    Text("\(Text(model.changeLabel(take)).fontWeight(.semibold).foregroundStyle(Color.flatInk)) since it was cleaned as \(style.fileLabel)"),
+                    dot: .flatWarn
+                )
+            } buttons: {
+                Button("Undo Changes") { model.revertOptions(for: take) }
+                    .buttonStyle(.flatQuiet)
+                    .font(.system(size: 12, weight: .medium))
+                cleanButton("Clean Again")
             }
-            .controlSize(.large)
-            .disabled(model.isTakeInProgress)
-            HStack(spacing: 8) {
-                ShareLink(item: model.shareURL(for: take)) {
-                    Label("Share", systemImage: "square.and.arrow.up")
-                        .frame(maxWidth: .infinity)
+        } else {
+            actionRow {
+                VStack(alignment: .leading, spacing: 6) {
+                    status(Text("\(Text("Cleaned as \(style.fileLabel)").fontWeight(.semibold).foregroundStyle(Color.flatInk))\(wordCheckText)"), dot: .flatGood)
+                    wordCheckAction
                 }
-                .help("Send the cleaned M4A by Mail, Messages or AirDrop")
+            } buttons: {
+                Group {
+                    Button {
+                        model.toggleCleanedPlayback(take)
+                    } label: {
+                        Label(isPlayingCleaned ? "Stop" : "Play Cleaned", systemImage: isPlayingCleaned ? "stop.fill" : "play.fill")
+                            .frame(minWidth: 120)
+                    }
+                    .buttonStyle(.flatProminent)
+                    Button {
+                        compare()
+                    } label: {
+                        Label("Compare", systemImage: "arrow.left.arrow.right")
+                            .frame(minWidth: 96)
+                    }
+                    .buttonStyle(.flat)
+                    .help("Switch between before and after, at the same loudness")
+                }
+                .disabled(model.isTakeInProgress)
                 Button {
                     model.exporting = take
                 } label: {
                     Label("Export…", systemImage: "square.and.arrow.down")
-                        .frame(maxWidth: .infinity)
+                        .frame(minWidth: 96)
                 }
-                .help("Save as M4A, a WAV for an editor, or another format")
+                .buttonStyle(.flat)
+                .help("Save as M4A, a WAV for an editor, or another format. To send it by Mail or Messages, use Share in the take's … menu.")
             }
-            .buttonStyle(.flat)
-            .controlSize(.large)
+        }
+    }
+
+    /// The status on the left and the buttons on the right, on one line when
+    /// they fit; otherwise the buttons go under the status.
+    private func actionRow<Status: View, Buttons: View>(
+        @ViewBuilder status: () -> Status,
+        @ViewBuilder buttons: () -> Buttons
+    ) -> some View {
+        let status = status()
+        let buttons = HStack(spacing: 8) { buttons() }.controlSize(.large)
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 16) {
+                status
+                Spacer(minLength: 0)
+                buttons
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                status
+                buttons
+            }
         }
     }
 
@@ -460,7 +480,7 @@ private struct ActionArea: View {
                 Text(title)
                 Text("⌘↩").opacity(0.55)
             }
-            .frame(maxWidth: .infinity)
+            .frame(minWidth: 140)
         }
         .buttonStyle(.flatProminent)
         .controlSize(.large)
