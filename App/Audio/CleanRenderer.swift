@@ -99,7 +99,7 @@ enum CleanRenderer {
         let denoiser: NaturalChain.Denoiser?
         if options.style == .clean {
             guard CleanModel.isInstalled else { throw RenderError.modelMissing(.clean) }
-            denoiser = try reuseDenoiser()
+            denoiser = VoiceSplitter.shared.denoiser(mix: options.mix)
         } else {
             denoiser = NoiseRemover.makeDenoiser()
         }
@@ -109,21 +109,78 @@ enum CleanRenderer {
         )
     }
 
-    /// Channel 1 of the file at 48 kHz, resampling if it's at another rate
-    /// (a file dropped into the takes folder by hand, say).
-    /// RE-USE on the GPU, in NVIDIA's overlapping 5 s windows, with the
-    /// attenuation limit keeping some of the original underneath.
-    static func reuseDenoiser() throws -> NaturalChain.Denoiser {
-        let engine = try ReuseEngine(weightsURL: CleanModel.weightsURL)
-        let model: ReUse.Model = { magnitude, phase, frames, bins in
-            try engine.run(magnitude: magnitude, phase: phase, frames: frames, bins: bins)
-        }
-        return { samples, attenuationLimitDB in
-            let enhanced = try ReUse.enhance(samples, sampleRate: sampleRate, model: model)
-            return ReUse.limit(enhanced, original: samples, attenuationLimitDB: attenuationLimitDB)
+    /// A take split and prepared for the Clean style's live preview, so a
+    /// fader move only re-mixes and runs the filters after the denoiser.
+    struct Preview: Sendable {
+        let source: URL
+        let trim: TakeTrim?
+        let prepared: NaturalChain.Prepared
+        let analysis: VoiceSplit.Analysis?
+
+        func matches(source: URL, take: Take, options: CleanOptions) -> Bool {
+            self.source == source && trim == take.trim && prepared.matches(options.chainSettings)
         }
     }
 
+    /// Reads, prepares and splits the take (a few seconds the first time,
+    /// instant once split).
+    static func preparePreview(source: URL, take: Take, options: CleanOptions) throws -> Preview {
+        let samples = try readMono(source)
+        let region = take.region(totalFrames: samples.count)
+        guard region.voiceFrames > 0 else { throw RenderError.empty }
+        guard CleanModel.isInstalled else { throw RenderError.modelMissing(.clean) }
+        let prepared = NaturalChain.prepare(
+            region.chainInput(samples), sampleRate: sampleRate, startFrame: region.roomToneFrames, settings: options.chainSettings
+        )
+        let analysis = try prepared.samples.map { try VoiceSplitter.shared.analysis(for: $0) }
+        return Preview(source: source, trim: take.trim, prepared: prepared, analysis: analysis)
+    }
+
+    /// The take cleaned with `options`, as `process` would make it.
+    static func renderPreview(_ preview: Preview, options: CleanOptions) throws -> [Float] {
+        let gains = options.mix.gains
+        let analysis = preview.analysis
+        let denoiser: NaturalChain.Denoiser = { samples, _ in
+            guard let analysis, analysis.count == samples.count else { return samples }
+            return VoiceSplit.mix(analysis, gains: gains)
+        }
+        return try NaturalChain.render(preview.prepared, settings: options.chainSettings, denoiser: denoiser).samples
+    }
+
+    /// The take's voice, echo and noise (see `VoiceSplit`), and the
+    /// original they sum back to: its trimmed part, without room tone,
+    /// before any processing. All four are the same length and
+    /// sample-aligned.
+    static func stems(source: URL, take: Take, options: CleanOptions) throws -> Stems {
+        let samples = try readMono(source)
+        let region = take.region(totalFrames: samples.count)
+        guard region.voiceFrames > 0 else { throw RenderError.empty }
+        guard CleanModel.isInstalled else { throw RenderError.modelMissing(.clean) }
+        let input = region.chainInput(samples)
+        let skip = region.roomToneFrames
+        guard let chainInput = NaturalChain.denoiserInput(
+            input, sampleRate: sampleRate, startFrame: skip, settings: options.chainSettings
+        ) else { throw RenderError.empty }
+        // The masks come from the audio the denoisers see (shared with
+        // Clean-style renders); applied to the untouched take, its parts
+        // add back up to it exactly.
+        let masks = try VoiceSplitter.shared.analysis(for: chainInput).masks
+        let parts = VoiceSplit.parts(of: input, masks: masks)
+        func voiceOnly(_ x: [Float]) -> [Float] { Array(x[skip...]) }
+        return Stems(original: voiceOnly(input), voice: voiceOnly(parts.voice), echo: voiceOnly(parts.echo), noise: voiceOnly(parts.noise))
+    }
+
+    struct Stems: Sendable {
+        var original: [Float]
+        var voice: [Float]
+        var echo: [Float]
+        var noise: [Float]
+
+
+    }
+
+    /// Channel 1 of the file at 48 kHz, resampling if it's at another rate
+    /// (a file dropped into the takes folder by hand, say).
     static func readMono(_ url: URL) throws -> [Float] {
         let file = try AVAudioFile(forReading: url)
         let format = file.processingFormat
@@ -226,5 +283,16 @@ struct CleanedInfo: Codable, Sendable, Equatable {
         let d = JSONDecoder()
         d.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
         return try d.decode(CleanedInfo.self, from: data)
+    }
+}
+
+extension ExportStem {
+    func samples(in stems: CleanRenderer.Stems) -> [Float] {
+        switch self {
+        case .original: stems.original
+        case .voice: stems.voice
+        case .echo: stems.echo
+        case .noise: stems.noise
+        }
     }
 }

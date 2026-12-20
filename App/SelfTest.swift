@@ -111,6 +111,99 @@ enum SelfTest {
         NSApp.terminate(nil)
     }
 
+    /// Hidden `--split-test` launch argument: splits "Split Test/in.wav"
+    /// beside the takes into voice, echo and noise, times the first clean
+    /// and a fader change, checks the stems add back up to the original,
+    /// exports them into "Split Test/out" and quits. The takes list is not
+    /// touched.
+    static let splitArgument = "--split-test"
+
+    static func runSplit(model: RecorderModel) async {
+        let root = model.cleanedFolder.deletingLastPathComponent().appendingPathComponent("Split Test", isDirectory: true)
+        let source = root.appendingPathComponent("in.wav")
+        let output = root.appendingPathComponent("out", isDirectory: true)
+        do {
+            let result = try await Task.detached(priority: .userInitiated) { () throws -> [String] in
+                var lines: [String] = []
+                func time<T>(_ body: () throws -> T) rethrows -> (T, Double) {
+                    let start = Date()
+                    let value = try body()
+                    return (value, Date().timeIntervalSince(start))
+                }
+                let samples = try CleanRenderer.readMono(source)
+                let rate = CleanRenderer.sampleRate
+                var take = Take(name: "Split Test", fileName: "in.wav", createdAt: .now)
+                take.importedFrom = "in.wav"
+                take.roomTone = Silence.quietestStretch(samples, sampleRate: rate)
+                lines.append(String(format: "SOURCE %.2f s, quiet stretch %@", Double(samples.count) / rate,
+                                    take.roomTone.map { String(format: "%.2f s", $0.durationSeconds) } ?? "none"))
+
+                var options = CleanOptions(style: .clean)
+                let (first, firstSeconds) = try time { try CleanRenderer.process(source: source, take: take, options: options) }
+                lines.append(String(format: "FIRST CLEAN %.2f s (split and mix), %.1f LUFS", firstSeconds, first.report.outputLUFS))
+                lines.append("SPLIT STEPS " + VoiceSplitter.shared.lastTimings)
+                for (label, change) in [
+                    ("echo -40 linked", { (o: inout CleanOptions) in o.mix.setLevel(-40, for: .echo) }),
+                    ("noise muted", { (o: inout CleanOptions) in o.mix.noise.muted = true }),
+                    ("voice solo", { (o: inout CleanOptions) in o.mix.voice.solo = true }),
+                ] {
+                    change(&options)
+                    let (again, seconds) = try time { try CleanRenderer.process(source: source, take: take, options: options) }
+                    lines.append(String(format: "FADER %@ re-render %.3f s, %.1f LUFS", label, seconds, again.report.outputLUFS))
+                }
+                let preview = try CleanRenderer.preparePreview(source: source, take: take, options: options)
+                for (label, change) in [
+                    ("echo -10", { (o: inout CleanOptions) in o.mix.voice.solo = false; o.mix.setLevel(-10, for: .echo) }),
+                    ("noise off", { (o: inout CleanOptions) in o.mix.noise.muted = false; o.mix.setLevel(-60, for: .noise) }),
+                ] {
+                    change(&options)
+                    let (fast, seconds) = try time { try CleanRenderer.renderPreview(preview, options: options) }
+                    let (full, _) = try time { try CleanRenderer.process(source: source, take: take, options: options) }
+                    let diff = zip(fast, full.samples).map { abs($0 - $1) }.max() ?? 0
+                    lines.append(String(format: "PREVIEW %@ re-mix %.3f s, max difference from a full clean %.2e, lengths %d %d",
+                                        label, seconds, diff, fast.count, full.samples.count))
+                }
+                let region = take.region(totalFrames: samples.count)
+                if let input = NaturalChain.denoiserInput(region.chainInput(samples), sampleRate: rate, startFrame: region.roomToneFrames) {
+                    let analysis = try VoiceSplitter.shared.analysis(for: input)
+                    let (_, mixSeconds) = time { VoiceSplit.mix(analysis, gains: CleanOptions.Mix().gains) }
+                    lines.append(String(format: "MIX ONLY %.3f s", mixSeconds))
+                }
+
+                let (stems, stemSeconds) = try time { try CleanRenderer.stems(source: source, take: take, options: options) }
+                let counts = ExportStem.allCases.map { $0.samples(in: stems).count }
+                var worst: Float = 0, peak: Float = 0
+                for i in stems.original.indices {
+                    worst = max(worst, abs(stems.original[i] - stems.voice[i] - stems.echo[i] - stems.noise[i]))
+                    peak = max(peak, abs(stems.original[i]))
+                }
+                lines.append(String(format: "STEMS %.2f s, lengths %@, sum error %.1f dB below peak", stemSeconds,
+                                    "\(counts)", 20 * log10(Double(peak) / Double(max(worst, 1e-30)))))
+                for stem in ExportStem.allCases {
+                    let x = stem.samples(in: stems)
+                    let rms = (x.reduce(0) { $0 + Double($1 * $1) } / Double(max(x.count, 1))).squareRoot()
+                    lines.append(String(format: "STEM %@ rms %.1f dBFS", stem.rawValue, 20 * log10(rms + 1e-30)))
+                }
+
+                try? FileManager.default.removeItem(at: output)
+                try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+                var settings = ExportSettings(); settings.preset = .editor; settings.parts = [.stems, .unmastered]
+                let job = Exporter.Job(
+                    takeName: "Split Test", createdAt: .now, original: source, take: take, cleaned: nil,
+                    style: .clean, options: CleanOptions(style: .clean), settings: settings, folder: output
+                )
+                for url in try Exporter.run(job) { lines.append("EXPORTED \(url.lastPathComponent)") }
+                return lines
+            }.value
+            result.forEach(report)
+            report("SPLIT-TEST OK")
+            NSApp.terminate(nil)
+        } catch {
+            report("SPLIT-TEST FAILED \(error.localizedDescription)")
+            exit(1)
+        }
+    }
+
     private static func report(_ line: String) {
         print(line)
         fflush(stdout)

@@ -47,7 +47,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = RecorderModel()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if CommandLine.arguments.contains(SelfTest.importArgument) {
+        if CommandLine.arguments.contains(SelfTest.splitArgument) {
+            Task { await SelfTest.runSplit(model: model) }
+        } else if CommandLine.arguments.contains(SelfTest.importArgument) {
             Task { await SelfTest.runImport(model: model) }
         } else if CommandLine.arguments.contains(SelfTest.exportArgument) {
             Task { await SelfTest.runExport(model: model) }

@@ -61,12 +61,25 @@ private struct TakeCleaningPanel: View {
                             .padding(.top, 8)
                     }
 
+                    if style == .clean, model.cleanModel.isReady {
+                        SectionHeader("Mix") {
+                            Button("Defaults") { options.wrappedValue.mix = CleanOptions.Mix() }
+                                .buttonStyle(.flatQuiet)
+                                .font(.system(size: 12, weight: .medium))
+                                .disabled(options.wrappedValue.mix == CleanOptions.Mix())
+                                .help("Voice at 0 dB, Room echo and Background noise at −24 dB, linked")
+                        }
+                        MixSection(take: take, mix: options.mix)
+                    }
+
                     SectionHeader("Adjust") {
-                        Button("Defaults") { options.wrappedValue = CleanOptions(style: style) }
+                        Button("Defaults") { options.wrappedValue = adjustDefaults }
                             .buttonStyle(.flatQuiet)
                             .font(.system(size: 12, weight: .medium))
-                            .disabled(options.wrappedValue == CleanOptions(style: style))
-                            .help("Put Strength, Background noise, Room boom, “s” sounds and Loudness back to how they start")
+                            .disabled(options.wrappedValue == adjustDefaults)
+                            .help(style == .clean
+                                ? "Put Strength, Room boom, “s” sounds and Loudness back to how they start"
+                                : "Put Strength, Background noise, Room boom, “s” sounds and Loudness back to how they start")
                     }
                     adjustments
                 }
@@ -75,6 +88,9 @@ private struct TakeCleaningPanel: View {
                 .padding(.bottom, 12)
                 .disabled(model.cleaning.contains(take.id))
             }
+            .onChange(of: options.wrappedValue) { model.updateMixPreview(take) }
+            .onChange(of: take.trim) { model.updateMixPreview(take) }
+            .onDisappear { model.stopMixPreview(take) }
 
             Hairline()
             ActionArea(take: take, compare: compare)
@@ -119,13 +135,9 @@ private struct TakeCleaningPanel: View {
             ) {
                 FlatSegmentedPicker(label: "Strength", selection: options.strength, options: CleanOptions.Strength.allCases) { $0.title }
             }
-            Hairline()
-            Setting(
-                "Background noise",
-                detail: style == .clean ? "Hum, hiss, traffic and echo" : "Hum, hiss, fans and traffic",
-                help: "How far background sound is pulled down: Low by 12 dB, Medium by 24 dB, High removes all it can but can sound processed. Off leaves it."
-            ) {
-                FlatSegmentedPicker(label: "Background noise", selection: options.reduceNoise, options: CleanOptions.Amount.allCases) { $0.title }
+            if style != .clean {
+                Hairline()
+                backgroundNoise
             }
             Hairline()
             Setting(
@@ -157,6 +169,24 @@ private struct TakeCleaningPanel: View {
             ) {
                 FlatSegmentedPicker(label: "Loudness", selection: options.loudness, options: CleanOptions.Loudness.allCases) { $0.title }
             }
+        }
+    }
+
+    /// The starting settings for this style, keeping the Clean style's mix
+    /// (which has its own Defaults button).
+    private var adjustDefaults: CleanOptions {
+        var defaults = CleanOptions(style: style)
+        defaults.mix = options.wrappedValue.mix
+        return defaults
+    }
+
+    private var backgroundNoise: some View {
+        Setting(
+            "Background noise",
+            detail: "Hum, hiss, fans and traffic",
+            help: "How far background sound is pulled down: Low by 12 dB, Medium by 24 dB, High removes all it can but can sound processed. Off leaves it."
+        ) {
+            FlatSegmentedPicker(label: "Background noise", selection: options.reduceNoise, options: CleanOptions.Amount.allCases) { $0.title }
         }
     }
 
