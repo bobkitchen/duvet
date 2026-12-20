@@ -9,6 +9,7 @@ struct VoiceoverApp: App {
         Window("Voiceover", id: "main") {
             ContentView()
                 .environment(appDelegate.model)
+                .environment(appDelegate.assistants)
         }
         .defaultSize(width: 1000, height: 700)
         .windowResizability(.contentMinSize)
@@ -23,6 +24,7 @@ struct VoiceoverApp: App {
             CommandGroup(after: .newItem) {
                 Button("Open Takes Folder") { appDelegate.model.openTakesFolder() }
                     .keyboardShortcut("o", modifiers: [.command, .shift])
+                AssistantCommand()
             }
             CommandGroup(replacing: .importExport) {
                 Button("Import…") { appDelegate.model.chooseFilesToImport() }
@@ -33,6 +35,15 @@ struct VoiceoverApp: App {
                     .disabled(appDelegate.model.selectedTake == nil || appDelegate.model.isTakeInProgress)
             }
         }
+
+        Window("Connect an Assistant", id: AssistantWindow.id) {
+            AssistantWindow()
+                .environment(appDelegate.assistants)
+                .tint(.flatInk)
+        }
+        .windowResizability(.contentSize)
+        .restorationBehavior(.disabled)
+        .defaultPosition(.center)
 
         Window("About Voiceover", id: AboutWindow.id) {
             AboutWindow()
@@ -67,8 +78,12 @@ struct VoiceoverApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = RecorderModel()
     let updater = Updater()
+    lazy var assistants = AssistantHub(model: model)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if !CommandLine.arguments.contains(where: { $0.hasPrefix("--") && $0.hasSuffix("test") }) {
+            assistants.start()
+        }
         if CommandLine.arguments.contains(SelfTest.scriptArgument) {
             Task { await SelfTest.runScript(model: model) }
         } else if CommandLine.arguments.contains(SelfTest.soundsArgument) {
@@ -85,11 +100,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        assistants.stop()
         model.finishForQuit()
     }
 }
 
-private struct AboutCommand: View {
+private struct AssistantCommand: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("Connect an Assistant…") { openWindow(id: AssistantWindow.id) }
+    }
+}
+
+struct AboutCommand: View {
     @Environment(\.openWindow) private var openWindow
     var body: some View {
         Button("About Voiceover") { openWindow(id: AboutWindow.id) }

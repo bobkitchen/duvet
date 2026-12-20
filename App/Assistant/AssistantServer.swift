@@ -1,0 +1,55 @@
+import Foundation
+import MCP
+
+/// Builds the MCP server one connection talks to: its tools, its live
+/// resources and the instructions an assistant reads first.
+enum AssistantServer {
+    static let instructions = """
+    Voiceover is a Mac app that records and cleans voice recordings (voiceovers, voice \
+    messages, narration). You are connected to the running app: whatever you do appears in \
+    its window as you do it, and the person may be using it at the same time.
+
+    Ideas:
+    - A take is one recording. Its file is never changed: cleaning writes a separate cleaned \
+    copy, and a trim only applies to that copy and exports. A recorded take starts with about \
+    3 seconds of room tone (silence the app learns the noise from).
+    - Styles: natural = filters only, fast, the voice stays exactly as recorded; clean = an AI \
+    model splits the sound into voice, room echo and background noise, set by three faders \
+    (voice_db, echo_db, noise_db from -60 = off to 0 = untouched; echo and noise default to \
+    -24); studio = rebuilds the voice to sound studio-recorded, slowest, and checks the words \
+    afterwards because a rebuilt word can come out wrong.
+    - Loudness targets: broadcast -23 LUFS, standard -16 (podcasts, the default), loud -14.
+    - One-off sounds (a cough, a click, a door) can be found and marked for removal.
+
+    A good way to work:
+    1. get_state, then list_takes (or get_take for one take).
+    2. Inspect before changing anything: measure for numbers, view_audio for a spectrogram \
+    and waveform you can see, listen for the sound itself when your client accepts audio.
+    3. set_cleaning, then clean (it waits until done and reports the result).
+    4. Check the cleaned copy the same way (version "cleaned") and adjust if needed.
+    5. export when the person is happy.
+    Use watch to follow what the person does in the app in real time, and look_at_app to see \
+    the window. Don't record, rename or export unless asked. Takes are named in quotes in \
+    replies; refer to them by name or id. Times are in seconds.
+    """
+
+    static func make(tools: AssistantTools, connectionID: UUID) async -> Server {
+        let server = Server(
+            info: Implementation(
+                name: "voiceover", version: Bundle.main.shortVersion, title: "Voiceover",
+                description: "Record, clean, trim and export voice recordings in Voiceover"),
+            instructions: instructions,
+            capabilities: [
+                .tools(listChanged: false),
+                .resources(subscribe: true, listChanged: true),
+            ])
+        await tools.register(on: server, connectionID: connectionID)
+        return server
+    }
+}
+
+extension Bundle {
+    var shortVersion: String {
+        object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+    }
+}

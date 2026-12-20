@@ -95,9 +95,9 @@ final class VoiceSplitter: Sendable {
     }
 
     /// A denoiser for `NaturalChain.render` that mixes the split at the
-    /// faders' levels.
+    /// faders' levels, for the cleaned copy: solo is ignored.
     func denoiser(mix: CleanOptions.Mix) -> NaturalChain.Denoiser {
-        let gains = mix.gains
+        let gains = mix.renderGains
         return { [self] samples, _ in
             VoiceSplit.mix(try analysis(for: samples), gains: gains)
         }

@@ -1,0 +1,300 @@
+import Foundation
+import MCP
+import Network
+import Observation
+import VoiceoverCore
+
+/// Lets assistants such as Claude read and control Voiceover over MCP.
+///
+/// The app is the MCP server. It listens on a socket in the app group
+/// container it shares with `voiceover-mcp`, the relay an assistant launches;
+/// each connection gets its own `Server`. Everything an assistant does goes
+/// through the same model as the window, so the person sees it happen.
+///
+/// Changes reach assistants as they happen: resource-updated notifications on
+/// `voiceover://state`, `voiceover://takes` and each take, and the `watch`
+/// tool, which waits for the next change and says what it was.
+@MainActor
+@Observable
+final class AssistantHub {
+    struct Client: Identifiable, Equatable {
+        let id: UUID
+        var name: String
+    }
+
+    struct Event: Codable, Sendable, Equatable {
+        var version: Int
+        var time: Date
+        var text: String
+    }
+
+    static let enabledKey = "assistantsEnabled"
+
+    var isEnabled: Bool = UserDefaults.standard.object(forKey: AssistantHub.enabledKey) as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(isEnabled, forKey: Self.enabledKey)
+            if isEnabled { start() } else { stop() }
+        }
+    }
+
+    /// Assistants connected now.
+    private(set) var clients: [Client] = []
+    /// What an assistant is doing, e.g. "Cleaning “Take 1”", while it does it.
+    private(set) var activity: String?
+    private(set) var listenerError: String?
+
+    /// Goes up by one with every change an assistant can see.
+    private(set) var version = 0
+    /// The latest changes, oldest first.
+    private(set) var events: [Event] = []
+
+    let model: RecorderModel
+    @ObservationIgnored lazy var tools = AssistantTools(hub: self, model: model)
+
+    @ObservationIgnored private var listener: NWListener?
+    @ObservationIgnored private var servers: [UUID: Server] = [:]
+    @ObservationIgnored private var watcher: Task<Void, Never>?
+    @ObservationIgnored private var last: AssistantSnapshot?
+    @ObservationIgnored private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+
+    init(model: RecorderModel) {
+        self.model = model
+    }
+
+    /// The socket's path, in the container shared with `voiceover-mcp`.
+    static var socketURL: URL? {
+        guard let group = Bundle.main.object(forInfoDictionaryKey: "VOAppGroup") as? String,
+              let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
+        else { return nil }
+        return container.appendingPathComponent("mcp.sock")
+    }
+
+    /// The relay to give an assistant: inside this app.
+    static var relayURL: URL {
+        Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/voiceover-mcp")
+    }
+
+    // MARK: Listening
+
+    func start() {
+        guard isEnabled, listener == nil else { return }
+        guard let url = Self.socketURL else {
+            listenerError = "The shared container isn't available."
+            return
+        }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: url)
+        do {
+            let parameters = NWParameters(tls: nil, tcp: NWProtocolTCP.Options())
+            parameters.requiredLocalEndpoint = .unix(path: url.path)
+            let listener = try NWListener(using: parameters)
+            listener.newConnectionHandler = { [weak self] connection in
+                Task { @MainActor in self?.accept(connection) }
+            }
+            listener.stateUpdateHandler = { [weak self] state in
+                Task { @MainActor in
+                    if case .failed(let error) = state { self?.listenerError = error.localizedDescription }
+                }
+            }
+            listener.start(queue: .main)
+            self.listener = listener
+            listenerError = nil
+        } catch {
+            listenerError = error.localizedDescription
+        }
+        startWatching()
+    }
+
+    func stop() {
+        listener?.cancel()
+        listener = nil
+        for server in servers.values { Task { await server.stop() } }
+        servers = [:]
+        clients = []
+        watcher?.cancel()
+        watcher = nil
+        if let url = Self.socketURL { try? FileManager.default.removeItem(at: url) }
+    }
+
+    private func accept(_ connection: NWConnection) {
+        let id = UUID()
+        clients.append(Client(id: id, name: "An assistant"))
+        let tools = self.tools
+        Task { [weak self] in
+            let server = await AssistantServer.make(tools: tools, connectionID: id)
+            self?.servers[id] = server
+            do {
+                try await server.start(transport: NetworkTransport(connection: connection))
+                try await server.waitUntilFinished()
+            } catch {}
+            self?.disconnected(id)
+        }
+    }
+
+    private func disconnected(_ id: UUID) {
+        servers[id] = nil
+        clients.removeAll { $0.id == id }
+        if clients.isEmpty { activity = nil }
+    }
+
+    /// Names a connection after the client that's using it.
+    func identify(_ id: UUID, as name: String?) {
+        guard let name, !name.isEmpty, let index = clients.firstIndex(where: { $0.id == id }),
+              clients[index].name != name else { return }
+        clients[index].name = Self.friendlyName(name)
+    }
+
+    private static func friendlyName(_ name: String) -> String {
+        switch name.lowercased() {
+        case "claude-ai", "claude desktop", "claude": "Claude"
+        case "claude-code", "claude code": "Claude Code"
+        default: name
+        }
+    }
+
+    // MARK: Activity
+
+    /// Shows what an assistant is doing for as long as `work` runs.
+    func doing<T>(_ text: String, _ work: () async throws -> T) async rethrows -> T {
+        activity = text
+        defer { if activity == text { activity = nil } }
+        return try await work()
+    }
+
+    // MARK: Watching for changes
+
+    private func startWatching() {
+        guard watcher == nil else { return }
+        last = AssistantSnapshot(model: model)
+        watcher = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                self?.checkForChanges()
+            }
+        }
+    }
+
+    private func checkForChanges() {
+        let now = AssistantSnapshot(model: model)
+        guard let before = last, now != before else { return }
+        last = now
+        let changes = now.changes(since: before)
+        version += 1
+        for text in changes.events {
+            events.append(Event(version: version, time: .now, text: text))
+        }
+        if events.count > 200 { events.removeFirst(events.count - 200) }
+
+        var uris = ["voiceover://state"]
+        if changes.takesChanged { uris.append("voiceover://takes") }
+        uris += changes.changedTakes.map { "voiceover://takes/\($0.uuidString)" }
+        for server in servers.values {
+            for uri in uris {
+                Task { try? await server.notify(ResourceUpdatedNotification.message(uri: uri)) }
+            }
+        }
+        for waiter in waiters.values { waiter.resume() }
+        waiters = [:]
+    }
+
+    /// Waits until something changes after `version`, or `seconds` pass.
+    func waitForChange(after version: Int, seconds: Double) async {
+        guard self.version <= version else { return }
+        let id = UUID()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            waiters[id] = continuation
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(seconds))
+                self?.timeOut(id)
+            }
+        }
+    }
+
+    private func timeOut(_ id: UUID) {
+        waiters.removeValue(forKey: id)?.resume()
+    }
+
+    func events(after version: Int) -> [Event] {
+        events.filter { $0.version > version }
+    }
+}
+
+/// What assistants can see, compared every quarter second to find changes.
+struct AssistantSnapshot: Equatable {
+    var phase: String
+    var takes: [UUID: TakeState]
+    var order: [UUID]
+    var selected: UUID?
+    var playing: String?
+    var busy: [String]
+    var error: String?
+
+    struct TakeState: Equatable {
+        var name: String
+        var trim: TakeTrim?
+        var sounds: [SoundEvent]?
+        var options: CleanOptions
+        var cleaned: Bool
+        var cleanedStyle: String?
+    }
+
+    @MainActor
+    init(model: RecorderModel) {
+        phase = AssistantTools.phaseText(model.phase)
+        var takes: [UUID: TakeState] = [:]
+        for take in model.takes {
+            takes[take.id] = TakeState(
+                name: take.name, trim: take.trim, sounds: take.sounds,
+                options: model.options(for: take), cleaned: model.isCleaned(take),
+                cleanedStyle: model.isCleaned(take) ? model.appliedOptions(for: take).style.rawValue : nil
+            )
+        }
+        self.takes = takes
+        order = model.takes.map(\.id)
+        selected = model.selectedTakeID
+        playing = AssistantTools.playbackText(model)
+        busy = AssistantTools.busyText(model)
+        error = model.errorMessage
+    }
+
+    struct Changes {
+        var events: [String] = []
+        var takesChanged = false
+        var changedTakes: [UUID] = []
+    }
+
+    func changes(since old: AssistantSnapshot) -> Changes {
+        var out = Changes()
+        if phase != old.phase { out.events.append("Recorder: \(phase)") }
+        for id in order where old.takes[id] == nil {
+            out.events.append("New take: “\(takes[id]?.name ?? "")”")
+            out.takesChanged = true
+        }
+        for id in old.order where takes[id] == nil {
+            out.events.append("Take removed: “\(old.takes[id]?.name ?? "")”")
+            out.takesChanged = true
+        }
+        for id in order {
+            guard let new = takes[id], let before = old.takes[id], new != before else { continue }
+            out.changedTakes.append(id)
+            out.takesChanged = true
+            let name = "“\(new.name)”"
+            if new.name != before.name { out.events.append("“\(before.name)” renamed \(name)") }
+            if new.trim != before.trim { out.events.append("Trim changed on \(name)") }
+            if new.sounds != before.sounds { out.events.append("One-off sounds changed on \(name)") }
+            if new.options != before.options { out.events.append("Cleaning settings changed on \(name): \(new.options.summary)") }
+            if new.cleaned != before.cleaned || new.cleanedStyle != before.cleanedStyle {
+                out.events.append(new.cleaned ? "\(name) cleaned as \(new.cleanedStyle ?? "")" : "\(name) no longer cleaned")
+            }
+        }
+        if selected != old.selected {
+            let name = selected.flatMap { takes[$0]?.name }
+            out.events.append(name.map { "Selected “\($0)”" } ?? "No take selected")
+        }
+        if playing != old.playing { out.events.append(playing.map { "Playing \($0)" } ?? "Playback stopped") }
+        for job in busy where !old.busy.contains(job) { out.events.append("Started: \(job)") }
+        for job in old.busy where !busy.contains(job) { out.events.append("Finished: \(job)") }
+        if error != old.error, let error { out.events.append("Message shown: \(error)") }
+        return out
+    }
+}

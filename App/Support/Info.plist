@@ -28,15 +28,17 @@
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 Bob Kitchen. MIT License. Free and open source.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Voiceover records your voice messages from the microphone you choose. Recordings stay on this Mac.</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUEnableInstallerLauncherService</key>
+	<true/>
 	<key>SUFeedURL</key>
 	<string>https://github.com/bobkitchen/voiceover/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>$(SPARKLE_PUBLIC_KEY)</string>
-	<key>SUEnableInstallerLauncherService</key>
-	<true/>
-	<key>SUEnableAutomaticChecks</key>
-	<true/>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Voiceover records your voice messages from the microphone you choose. Recordings stay on this Mac.</string>
+	<key>VOAppGroup</key>
+	<string>$(TeamIdentifierPrefix)voiceover</string>
 </dict>
 </plist>

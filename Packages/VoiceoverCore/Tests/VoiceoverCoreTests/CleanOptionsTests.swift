@@ -97,3 +97,23 @@ import Testing
         #expect(Loudness.matchingGainDB(original: [Float](repeating: 0, count: 48_000), reference: louder, sampleRate: 48_000) == 0)
     }
 }
+
+@Suite struct RenderGainsTests {
+    @Test func soloNeverSilencesTheCleanedCopy() {
+        var mix = CleanOptions.Mix()
+        mix.echo.levelDB = CleanOptions.Mix.offDB
+        mix.noise.levelDB = CleanOptions.Mix.offDB
+        mix.echo.solo = true
+        mix.noise.solo = true
+        // Listening: only the soloed parts, both off, so silence.
+        #expect(mix.gains == VoiceSplit.Gains(voice: 0, echo: 0, noise: 0))
+        // The file: solo ignored, so the voice is there.
+        #expect(mix.renderGains == VoiceSplit.Gains(voice: 1, echo: 0, noise: 0))
+    }
+
+    @Test func muteStillCountsInTheCleanedCopy() {
+        var mix = CleanOptions.Mix()
+        mix.voice.muted = true
+        #expect(mix.renderGains.voice == 0)
+    }
+}
