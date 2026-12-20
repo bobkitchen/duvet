@@ -79,13 +79,6 @@ struct ContentView: View {
             }
             .sharedBackgroundVisibility(.hidden)
 
-            if model.isTakeInProgress {
-                ToolbarItem(placement: .primaryAction) {
-                    RecordingPill()
-                }
-                .sharedBackgroundVisibility(.hidden)
-            }
-
             if !assistants.clients.isEmpty {
                 ToolbarItem(placement: .primaryAction) {
                     AssistantChip()
