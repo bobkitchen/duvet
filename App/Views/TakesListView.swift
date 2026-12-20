@@ -33,7 +33,7 @@ struct TakesListView: View {
                 Button("Show in Finder", systemImage: "folder") { model.openTakesFolder() }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.flatQuiet)
-                    .help("Open the takes folder (~/Music/Voiceover)")
+                    .help("Open the takes folder (~/Music/Duvet)")
             }
             .padding(.leading, 22)
             .padding(.trailing, 16)
@@ -44,7 +44,7 @@ struct TakesListView: View {
                 ContentUnavailableView(
                     "No takes yet",
                     systemImage: "waveform",
-                    description: Text("Your recordings will appear here and in Music ▸ Voiceover. You can also drop in audio or video files.")
+                    description: Text("Your recordings will appear here and in Music ▸ Duvet. You can also drop in audio or video files.")
                 )
                 .foregroundStyle(Color.flatInk2)
                 .frame(maxHeight: .infinity)

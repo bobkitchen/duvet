@@ -8,7 +8,7 @@
 	<!-- Microphone (also the hardened-runtime audio-input exception) -->
 	<key>com.apple.security.device.audio-input</key>
 	<true/>
-	<!-- Takes are saved in ~/Music/Voiceover -->
+	<!-- Takes are saved in ~/Music/Duvet -->
 	<key>com.apple.security.assets.music.read-write</key>
 	<true/>
 	<!-- Export… writes into a folder the person chooses -->

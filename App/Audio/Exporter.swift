@@ -111,9 +111,9 @@ enum Exporter {
             taken.insert(name)
             let url = job.folder.appendingPathComponent(name)
             let rate = Int(CleanRenderer.sampleRate)
-            var history = "A=PCM,F=\(rate),W=32F,M=mono,T=Voiceover recording\r\n"
+            var history = "A=PCM,F=\(rate),W=32F,M=mono,T=Duvet recording\r\n"
             if stem != .original {
-                history += "A=PCM,F=\(rate),W=24,M=mono,T=Voiceover voice, echo and noise split: \(stem.rawValue)\r\n"
+                history += "A=PCM,F=\(rate),W=24,M=mono,T=Duvet voice, echo and noise split: \(stem.rawValue)\r\n"
             }
             let broadcast = BroadcastInfo(
                 description: "\(job.takeName) - \(stem.label)",
@@ -164,19 +164,19 @@ enum Exporter {
     private static func broadcastInfo(job: Job, part: ExportPart, info: CleanedInfo?, encoding: PCMEncoding) -> BroadcastInfo {
         let rate = Int(CleanRenderer.sampleRate)
         let width = encoding.isFloat ? "32F" : "\(encoding.bits)"
-        var history = "A=PCM,F=\(rate),W=32F,M=mono,T=Voiceover recording\r\n"
+        var history = "A=PCM,F=\(rate),W=32F,M=mono,T=Duvet recording\r\n"
         switch part {
         case .original:
             break
         case .cleaned:
             let summary = info?.options.summary ?? job.options.summary
-            history += "A=PCM,F=\(rate),W=\(width),M=mono,T=Voiceover clean: \(summary)\r\n"
+            history += "A=PCM,F=\(rate),W=\(width),M=mono,T=Duvet clean: \(summary)\r\n"
         case .unmastered:
-            history += "A=PCM,F=\(rate),W=\(width),M=mono,T=Voiceover clean, unmastered: \(job.options.summary)\r\n"
+            history += "A=PCM,F=\(rate),W=\(width),M=mono,T=Duvet clean, unmastered: \(job.options.summary)\r\n"
         case .stems:
             break
         }
-        if part == .original { history += "A=PCM,F=\(rate),W=\(width),M=mono,T=Voiceover export\r\n" }
+        if part == .original { history += "A=PCM,F=\(rate),W=\(width),M=mono,T=Duvet export\r\n" }
         return BroadcastInfo(
             description: "\(job.takeName) - \(part.label(style: job.style))",
             originatorReference: String(job.original.deletingPathExtension().lastPathComponent.prefix(32)),

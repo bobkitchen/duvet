@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 /// One-click setup for Claude Desktop: a Desktop Extension (.mcpb) that runs
-/// this copy of Voiceover's connector, opened in Claude so it offers to
+/// this copy of Duvet's connector, opened in Claude so it offers to
 /// install it. Made on the spot, so it points at wherever the app is.
 enum ClaudeDesktopExtension {
     static let bundleID = "com.anthropic.claudefordesktop"
@@ -45,11 +45,11 @@ enum ClaudeDesktopExtension {
 
         var manifest: [String: Any] = [
             "manifest_version": "0.3",
-            "name": "voiceover",
-            "display_name": "Voiceover",
+            "name": "duvet",
+            "display_name": "Duvet",
             "version": Bundle.main.shortVersion,
-            "description": "See, hear and control Voiceover: clean, trim and export your voice recordings.",
-            "long_description": "Lets Claude see what Voiceover is doing, look at and listen to your takes, measure them, and use the same controls you do: cleaning, trim, one-off sounds, playback and export. Voiceover opens itself when Claude needs it.",
+            "description": "See, hear and control Duvet: clean, trim and export your voice recordings.",
+            "long_description": "Lets Claude see what Duvet is doing, look at and listen to your takes, measure them, and use the same controls you do: cleaning, trim, one-off sounds, playback and export. Duvet opens itself when Claude needs it.",
             "author": ["name": "Bob Kitchen", "url": "https://github.com/bobkitchen/voiceover"],
             "homepage": "https://github.com/bobkitchen/voiceover",
             "license": "MIT",
@@ -68,7 +68,7 @@ enum ClaudeDesktopExtension {
         entries.insert(ZipWriter.Entry(name: "manifest.json", data: json), at: 0)
 
         // manifest.json must sit at the top of the archive.
-        let output = work.appendingPathComponent("Voiceover.mcpb")
+        let output = work.appendingPathComponent("Duvet.mcpb")
         try ZipWriter.write(entries, to: output)
         guard fm.fileExists(atPath: output.path) else { throw Failure.couldNotPackage }
         return output

@@ -1,8 +1,8 @@
-// voiceover-mcp: the bridge between an assistant and Voiceover.
+// voiceover-mcp: the bridge between an assistant and Duvet.
 //
 // An MCP client (Claude Desktop, Claude Code, Codex, Cursor…) launches this
 // tool and speaks MCP over its stdin and stdout, one JSON message per line.
-// The tool opens Voiceover if it isn't running, connects to the socket the app
+// The tool opens Duvet if it isn't running, connects to the socket the app
 // listens on in their shared app group container, and passes every line both
 // ways unchanged. The app is the MCP server; this is only a pipe.
 
@@ -26,7 +26,7 @@ guard let group = Bundle.main.object(forInfoDictionaryKey: "VOAppGroup") as? Str
 else { fail("the shared app group container isn't available") }
 let socketPath = container.appendingPathComponent("mcp.sock").path
 
-/// Voiceover's bundle: the app this tool sits inside, or the installed one.
+/// Duvet's bundle: the app this tool sits inside, or the installed one.
 func appURL() -> URL? {
     let own = Bundle.main.bundleURL.resolvingSymlinksInPath()
     var url = own
@@ -38,13 +38,13 @@ func appURL() -> URL? {
 }
 
 func openApp() {
-    guard let url = appURL() else { fail("Voiceover isn't installed") }
+    guard let url = appURL() else { fail("Duvet isn't installed") }
     let configuration = NSWorkspace.OpenConfiguration()
     configuration.activates = false
     configuration.addsToRecentItems = false
     let done = DispatchSemaphore(value: 0)
     NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, error in
-        if let error { log("couldn't open Voiceover: \(error.localizedDescription)") }
+        if let error { log("couldn't open Duvet: \(error.localizedDescription)") }
         done.signal()
     }
     _ = done.wait(timeout: .now() + 15)
@@ -89,7 +89,7 @@ if connection == nil {
     }
 }
 guard let connection else {
-    fail("Voiceover didn't answer. Open it, and check Settings ▸ Assistants is on.")
+    fail("Duvet didn't answer. Open it, and check Settings ▸ Assistants is on.")
 }
 
 // App → stdout.

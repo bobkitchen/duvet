@@ -117,7 +117,9 @@ final class RecorderModel {
 
     init() {
         let music = FileManager.default.urls(for: .musicDirectory, in: .userDomainMask)[0]
-        store = TakeStore(folder: music.appendingPathComponent("Voiceover", isDirectory: true))
+        let folder = music.appendingPathComponent("Duvet", isDirectory: true)
+        Self.moveTakesFromOldName(music.appendingPathComponent("Voiceover", isDirectory: true), to: folder)
+        store = TakeStore(folder: folder)
         selectedDeviceUID = UserDefaults.standard.string(forKey: Self.deviceDefaultsKey)
         selectedOutputUID = UserDefaults.standard.string(forKey: Self.outputDefaultsKey)
 
@@ -126,6 +128,18 @@ final class RecorderModel {
         }
         AudioDevices.observeChanges { [weak self] in
             Task { @MainActor in self?.refreshDevices() }
+        }
+    }
+
+    /// The app was called Voiceover, and kept its takes in Music/Voiceover.
+    /// Move that folder to the new name once, so nothing is left behind.
+    private static func moveTakesFromOldName(_ old: URL, to new: URL) {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: old.path), !fm.fileExists(atPath: new.path) else { return }
+        do {
+            try fm.moveItem(at: old, to: new)
+        } catch {
+            NSLog("Duvet: couldn't move %@ to %@: %@", old.path, new.path, error.localizedDescription)
         }
     }
 

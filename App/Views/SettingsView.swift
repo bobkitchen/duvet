@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Voiceover ▸ Settings… (⌘,): General and Assistants.
+/// Duvet ▸ Settings… (⌘,): General and Assistants.
 struct SettingsView: View {
     enum Pane: String { case general, assistants }
 
@@ -70,7 +70,7 @@ private struct GeneralSettings: View {
 // MARK: - Assistants
 
 /// Connect Claude (or any MCP client) so it can see, hear and control
-/// Voiceover.
+/// Duvet.
 struct AssistantSettings: View {
     @Environment(AssistantHub.self) private var hub
     @State private var copied: String?
@@ -87,7 +87,7 @@ struct AssistantSettings: View {
                 Toggle(isOn: $hub.isEnabled) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Let assistants connect").font(.flatLabel).foregroundStyle(Color.flatInk)
-                        Text("Claude, or any app that speaks MCP, can see what Voiceover is doing, look at and listen to your takes, and use the same controls you do.")
+                        Text("Claude, or any app that speaks MCP, can see what Duvet is doing, look at and listen to your takes, and use the same controls you do.")
                             .font(.flatMeta).foregroundStyle(Color.flatInk2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -98,7 +98,7 @@ struct AssistantSettings: View {
             Hairline()
             SettingsSection("Claude") {
                 HStack(alignment: .center, spacing: 12) {
-                    Text("Adds Voiceover to Claude as an extension. It works in the Claude app's chats and its Code tab. Claude asks you to confirm, then it's ready.")
+                    Text("Adds Duvet to Claude as an extension. It works in the Claude app's chats and its Code tab. Claude asks you to confirm, then it's ready.")
                         .font(.flatMeta).foregroundStyle(Color.flatInk2)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
@@ -114,7 +114,7 @@ struct AssistantSettings: View {
             Hairline()
             DisclosureGroup(isExpanded: $showsOther) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Any other app that speaks MCP can run Voiceover's connector as a local (stdio) server:")
+                    Text("Any other app that speaks MCP can run Duvet's connector as a local (stdio) server:")
                         .font(.flatMeta).foregroundStyle(Color.flatInk2)
                         .fixedSize(horizontal: false, vertical: true)
                     snippet(relay, id: "path")
@@ -139,7 +139,7 @@ struct AssistantSettings: View {
                 Text(error).font(.flatMeta).foregroundStyle(Color.flatWarn)
             } else if hub.clients.isEmpty {
                 Circle().fill(Color.flatInk3).frame(width: 7, height: 7)
-                Text("No assistant connected. Set one up below; it opens Voiceover when it needs it.")
+                Text("No assistant connected. Set one up below; it opens Duvet when it needs it.")
                     .font(.flatMeta).foregroundStyle(Color.flatInk2)
                     .fixedSize(horizontal: false, vertical: true)
             } else {

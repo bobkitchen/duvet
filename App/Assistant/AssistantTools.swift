@@ -73,7 +73,7 @@ final class AssistantTools {
         // Seeing and hearing
 
         await server.addTool(tool("look_at_app", "Look at the app",
-            "A picture of Voiceover's main window as the person sees it now.",
+            "A picture of Duvet's main window as the person sees it now.",
             [:], [.readOnly]), arguments: NoArguments.self) { [self] _, context in
             await hub.identify(connectionID, as: context.clientInfo?.name)
             return try await lookAtApp()
@@ -216,7 +216,7 @@ final class AssistantTools {
         }
 
         await server.addTool(tool("export", "Export",
-            "Writes the take's export files into Music/Voiceover/Exports, as the Export window would, and returns their paths. Presets: send (an M4A to send someone), editor (WAV files for an editor, with the original), or custom with your own format.",
+            "Writes the take's export files into Music/Duvet/Exports, as the Export window would, and returns their paths. Presets: send (an M4A to send someone), editor (WAV files for an editor, with the original), or custom with your own format.",
             ["take": take,
              "preset": ["type": "string", "enum": ["send", "editor"]],
              "format": ["type": "string", "enum": .array(ExportFormat.allCases.map { Value.string($0.rawValue) })]]),
@@ -234,17 +234,17 @@ final class AssistantTools {
         await server.setHandler(for: SubscribeToResource.self) { _, _ in .init() }
         await server.setHandler(for: UnsubscribeFromResource.self) { _, _ in .init() }
         await server.addResource(Resource(
-            name: "state", uri: "voiceover://state", title: "Voiceover state",
+            name: "state", uri: "duvet://state", title: "Duvet state",
             description: "What the app is doing now. Updates live.", mimeType: "application/json")) { [self] _ in
-            [.text(try await jsonText(state()), uri: "voiceover://state", mimeType: "application/json")]
+            [.text(try await jsonText(state()), uri: "duvet://state", mimeType: "application/json")]
         }
         await server.addResource(Resource(
-            name: "takes", uri: "voiceover://takes", title: "Takes",
+            name: "takes", uri: "duvet://takes", title: "Takes",
             description: "Every take. Updates live.", mimeType: "application/json")) { [self] _ in
-            [.text(try await jsonText(takeList()), uri: "voiceover://takes", mimeType: "application/json")]
+            [.text(try await jsonText(takeList()), uri: "duvet://takes", mimeType: "application/json")]
         }
         _ = try? await server.addResourceTemplate(Resource.Template(
-            uriTemplate: "voiceover://takes/{id}", name: "take", title: "A take",
+            uriTemplate: "duvet://takes/{id}", name: "take", title: "A take",
             description: "One take in detail. Updates live.", mimeType: "application/json")) { [self] uri, variables, _ in
             [.text(try await jsonText(takeDetail(variables["id"])), uri: uri, mimeType: "application/json")]
         }
@@ -600,7 +600,7 @@ final class AssistantTools {
         guard let png = await AssistantMedia.mainWindowPNG() else {
             throw ToolError.message("The main window isn't open.")
         }
-        return CallTool.Result(content: [.image(png, mimeType: "image/png"), .text("Voiceover's main window, now.")])
+        return CallTool.Result(content: [.image(png, mimeType: "image/png"), .text("Duvet's main window, now.")])
     }
 
     func viewAudio(_ args: ViewArguments) async throws -> CallTool.Result {
