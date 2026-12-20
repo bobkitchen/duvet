@@ -35,14 +35,13 @@ enum ClaudeDesktopExtension {
     static func make() throws -> URL {
         let fm = FileManager.default
         let work = fm.temporaryDirectory.appendingPathComponent("voiceover-extension-\(UUID().uuidString)", isDirectory: true)
-        let folder = work.appendingPathComponent("Voiceover", isDirectory: true)
-        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        try fm.createDirectory(at: work, withIntermediateDirectories: true)
 
-        // The connector is copied in because the format asks for an entry
+        // The connector is included because the format asks for an entry
         // point, but Claude runs the app's own copy: it starts the app and
         // shares its sandbox group, wherever the app lives.
         let relay = AssistantHub.relayURL
-        try fm.copyItem(at: relay, to: folder.appendingPathComponent("voiceover-mcp"))
+        var entries = [ZipWriter.Entry(name: "voiceover-mcp", data: try Data(contentsOf: relay), executable: true)]
 
         var manifest: [String: Any] = [
             "manifest_version": "0.3",
@@ -62,20 +61,15 @@ enum ClaudeDesktopExtension {
             "compatibility": ["platforms": ["darwin"]],
         ]
         if let png = iconPNG() {
-            try png.write(to: folder.appendingPathComponent("icon.png"))
+            entries.append(ZipWriter.Entry(name: "icon.png", data: png))
             manifest["icon"] = "icon.png"
         }
         let json = try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-        try json.write(to: folder.appendingPathComponent("manifest.json"))
+        entries.insert(ZipWriter.Entry(name: "manifest.json", data: json), at: 0)
 
-        // A coordinated read "for uploading" hands back the folder zipped.
+        // manifest.json must sit at the top of the archive.
         let output = work.appendingPathComponent("Voiceover.mcpb")
-        var coordinationError: NSError?
-        var copyError: Error?
-        NSFileCoordinator().coordinate(readingItemAt: folder, options: .forUploading, error: &coordinationError) { zipped in
-            do { try fm.copyItem(at: zipped, to: output) } catch { copyError = error }
-        }
-        if let error = coordinationError ?? copyError { throw error }
+        try ZipWriter.write(entries, to: output)
         guard fm.fileExists(atPath: output.path) else { throw Failure.couldNotPackage }
         return output
     }
