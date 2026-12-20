@@ -70,6 +70,11 @@ struct SoundTests {
         let take = noise(Int(4 * rate), level: 0.01)
         #expect(SoundFinder.events(windows: windows("dog_bark", from: 0, to: 2, confidence: 0.1), samples: take, sampleRate: rate).isEmpty)
         #expect(SoundFinder.events(windows: windows("speech", from: 0, to: 2), samples: take, sampleRate: rate).isEmpty)
+        // Speech can score a door at 0.33; a real one scores 0.9 or more.
+        #expect(SoundFinder.events(windows: windows("door", from: 0, to: 2, confidence: 0.33), samples: take, sampleRate: rate).isEmpty)
+        // One window alone isn't enough.
+        let single = [ClassifierWindow(start: 1, duration: 1, confidences: ["knock": 0.9])]
+        #expect(SoundFinder.events(windows: single, samples: take, sampleRate: rate).isEmpty)
     }
 
     @Test func laughterIsKeptByDefaultAndSeparateHitsStaySeparate() {
