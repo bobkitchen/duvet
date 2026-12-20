@@ -12,6 +12,8 @@ struct TrimSection: View {
     /// The handles while being dragged, in seconds; nil when not dragging.
     @State private var dragging: ClosedRange<Double>?
     @State private var draggingEnd: Bool?
+    @State private var nearHandle = false
+    @Environment(\.displayScale) private var displayScale
 
     private let minimumKept = 0.5
     private let step = 0.1
@@ -33,7 +35,9 @@ struct TrimSection: View {
             strip
             HStack(spacing: 8) {
                 Text(summary)
-                    .font(.flatMeta)
+                    .font(.system(size: 11))
+                    .lineLimit(1)
+                    .help("Start – end of the part kept, and its length")
                     .monospacedDigit()
                     .foregroundStyle(Color.flatInk2)
                 Spacer()
@@ -47,16 +51,16 @@ struct TrimSection: View {
                     .help("Cut the quiet before the first word and after the last, keeping a moment either side")
             }
         }
-        .task(id: url) { await waveforms.load(url) }
+        .task(id: url) { await waveforms.loadDetail(url) }
     }
 
     private var summary: String {
         let range = kept
         let length = range.upperBound - range.lowerBound
         if take.trim == nil && dragging == nil {
-            return "Whole take · \(Self.format(length))"
+            return "Whole take · \(Self.exact(length))"
         }
-        return "\(Self.format(range.lowerBound)) – \(Self.format(range.upperBound)) · \(String(format: "%.1f", length)) s kept"
+        return "\(Self.exact(range.lowerBound)) – \(Self.exact(range.upperBound)) · \(String(format: "%.3f", length)) s"
     }
 
     // MARK: Strip
@@ -67,75 +71,148 @@ struct TrimSection: View {
             let range = kept
             let startX = x(range.lowerBound, width)
             let endX = x(range.upperBound, width)
-            ZStack(alignment: .leading) {
+            ZStack(alignment: .topLeading) {
                 Canvas { context, size in
                     draw(context, size: size, startX: startX, endX: endX)
                 }
                 handle(at: startX, isEnd: false, width: width)
                 handle(at: endX, isEnd: true, width: width)
+                if dragging != nil {
+                    timecode(range.lowerBound, at: startX, isEnd: false, active: draggingEnd == false, width: width)
+                    timecode(range.upperBound, at: endX, isEnd: true, active: draggingEnd == true, width: width)
+                }
             }
             .contentShape(.rect)
             .gesture(drag(width: width))
+            .onContinuousHover { phase in
+                if case .active(let point) = phase {
+                    nearHandle = min(abs(point.x - startX), abs(point.x - endX)) <= 6
+                } else {
+                    nearHandle = false
+                }
+            }
+            .pointerStyle(nearHandle || dragging != nil ? .columnResize : nil)
         }
-        .frame(height: 44)
-        .background(Color.flatInk.opacity(0.04), in: .rect(cornerRadius: 6))
+        .frame(height: 56)
+        .background(Color.flatInk.opacity(0.035), in: .rect(cornerRadius: 6))
+        .clipShape(.rect(cornerRadius: 6))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Trim")
     }
 
+    /// The waveform, one column per screen pixel: each column spans the lowest
+    /// to the highest sample in its slice of time, so it follows the real wave.
     private func draw(_ context: GraphicsContext, size: CGSize, startX: CGFloat, endX: CGFloat) {
-        guard let bars = waveforms.overview(for: url), !bars.isEmpty else { return }
-        let perBar = max(WaveformStore.secondsPerBar, duration / Double(WaveformStore.maxBars))
-        let earliestX = x(earliest, size.width)
-        for (index, value) in bars.enumerated() {
-            let left = x(Double(index) * perBar, size.width)
-            let right = x(Double(index + 1) * perBar, size.width)
-            let barWidth = max(1, (right - left) * 0.6)
-            let height = max(2, CGFloat(value) * (size.height - 10))
-            let rect = CGRect(x: left, y: (size.height - height) / 2, width: barWidth, height: height)
-            let middle = left + barWidth / 2
-            let color: Color = middle < earliestX
-                ? Color.flatInk3.opacity(0.2)                                  // room tone
-                : (middle >= startX && middle <= endX ? Color.flatInk.opacity(0.7) : Color.flatInk3.opacity(0.3))
-            context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(color))
+        let middle = size.height / 2
+        let reach = middle - 4
+        // Centre line.
+        context.fill(Path(CGRect(x: 0, y: middle - 0.25, width: size.width, height: 0.5)),
+                     with: .color(Color.flatInk.opacity(0.12)))
+        guard let wave = waveforms.detail(for: url), wave.count > 0, size.width > 0 else { return }
+
+        let column = 1 / max(displayScale, 1)
+        let columns = Int((size.width / column).rounded(.up))
+        var shape = Path()
+        var tops: [CGPoint] = []
+        var bottoms: [CGPoint] = []
+        tops.reserveCapacity(columns + 1)
+        bottoms.reserveCapacity(columns + 1)
+        for i in 0...columns {
+            let px = min(CGFloat(i) * column, size.width)
+            let from = seconds(px - column / 2, size.width)
+            let to = max(from + wave.secondsPerBucket, seconds(px + column / 2, size.width))
+            let (low, high) = wave.range(from: from, to: to) ?? (0, 0)
+            // Keep at least a hairline so silence still reads as the line.
+            let top = middle - max(CGFloat(high) * reach, column / 2)
+            let bottom = middle - min(CGFloat(low) * reach, -column / 2)
+            tops.append(CGPoint(x: px, y: top))
+            bottoms.append(CGPoint(x: px, y: bottom))
         }
-        // One-off sounds: a mark under each, stronger if it will be removed.
+        shape.move(to: tops[0])
+        for point in tops.dropFirst() { shape.addLine(to: point) }
+        for point in bottoms.reversed() { shape.addLine(to: point) }
+        shape.closeSubpath()
+
+        // Room tone, the parts cut away, and the part kept, each in its own ink.
+        let earliestX = x(earliest, size.width)
+        func fill(_ rect: CGRect, _ color: Color) {
+            guard rect.width > 0 else { return }
+            var layer = context
+            layer.clip(to: Path(rect))
+            layer.fill(shape, with: .color(color))
+        }
+        fill(CGRect(x: 0, y: 0, width: earliestX, height: size.height), Color.flatInk3.opacity(0.22))
+        fill(CGRect(x: earliestX, y: 0, width: max(0, startX - earliestX), height: size.height), Color.flatInk3.opacity(0.38))
+        fill(CGRect(x: startX, y: 0, width: endX - startX, height: size.height), Color.flatInk.opacity(0.82))
+        fill(CGRect(x: endX, y: 0, width: size.width - endX, height: size.height), Color.flatInk3.opacity(0.38))
+
+        // One-off sounds: a fine mark along the bottom, stronger if it will be removed.
         for sound in take.sounds ?? [] {
             let left = x(sound.startSeconds, size.width)
-            let right = max(left + 3, x(sound.endSeconds, size.width))
-            let mark = CGRect(x: left, y: size.height - 4, width: right - left, height: 3)
-            context.fill(Path(roundedRect: mark, cornerRadius: 1.5), with: .color(sound.remove ? Color.flatWarn : Color.flatInk3.opacity(0.5)))
+            let right = max(left + 2, x(sound.endSeconds, size.width))
+            let mark = CGRect(x: left, y: size.height - 2.5, width: right - left, height: 1.5)
+            context.fill(Path(mark), with: .color(sound.remove ? Color.flatWarn : Color.flatInk3.opacity(0.5)))
         }
-        // Shade what's cut.
-        let shade = Color.flatInk.opacity(0.06)
-        if startX > 0 { context.fill(Path(CGRect(x: 0, y: 0, width: startX, height: size.height)), with: .color(shade)) }
+        // Veil what's cut.
+        let veil = Color.flatWindow.opacity(0.45)
+        if startX > 0 { context.fill(Path(CGRect(x: 0, y: 0, width: startX, height: size.height)), with: .color(veil)) }
         if endX < size.width {
-            context.fill(Path(CGRect(x: endX, y: 0, width: size.width - endX, height: size.height)), with: .color(shade))
+            context.fill(Path(CGRect(x: endX, y: 0, width: size.width - endX, height: size.height)), with: .color(veil))
         }
     }
 
+    /// A hairline at the exact point, with a small tab at the top that faces
+    /// into the part kept.
     private func handle(at position: CGFloat, isEnd: Bool, width: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: 1.5)
+        let line: CGFloat = 1
+        let tab = CGSize(width: 7, height: 9)
+        let x = min(max(position, line / 2), width - line / 2)
+        return ZStack(alignment: isEnd ? .topTrailing : .topLeading) {
+            Rectangle()
+                .fill(Color.flatInk)
+                .frame(width: line)
+                .frame(maxWidth: .infinity, alignment: isEnd ? .trailing : .leading)
+            UnevenRoundedRectangle(
+                bottomLeadingRadius: isEnd ? 3 : 0,
+                bottomTrailingRadius: isEnd ? 0 : 3
+            )
             .fill(Color.flatInk)
-            .frame(width: 3)
-            .overlay(alignment: isEnd ? .topTrailing : .topLeading) {
-                Capsule().fill(Color.flatInk).frame(width: 9, height: 5)
-                    .offset(x: isEnd ? 3 : -3)
+            .frame(width: tab.width, height: tab.height)
+        }
+        .frame(width: tab.width)
+        .offset(x: isEnd ? x + line / 2 - tab.width : x - line / 2)
+        .allowsHitTesting(false)
+        .accessibilityElement()
+        .accessibilityLabel(isEnd ? "Trim end" : "Trim start")
+        .accessibilityValue(Self.exact(isEnd ? kept.upperBound : kept.lowerBound))
+        .accessibilityAdjustableAction { direction in
+            let delta = direction == .increment ? step : -step
+            var range = saved
+            if isEnd {
+                range = range.lowerBound...clampEnd(range.upperBound + delta, start: range.lowerBound)
+            } else {
+                range = clampStart(range.lowerBound + delta, end: range.upperBound)...range.upperBound
             }
-            .offset(x: min(max(position - 1.5, 0), width - 3))
-            .accessibilityElement()
-            .accessibilityLabel(isEnd ? "Trim end" : "Trim start")
-            .accessibilityValue(Self.format(isEnd ? kept.upperBound : kept.lowerBound))
-            .accessibilityAdjustableAction { direction in
-                let delta = direction == .increment ? step : -step
-                var range = saved
-                if isEnd {
-                    range = range.lowerBound...clampEnd(range.upperBound + delta, start: range.lowerBound)
-                } else {
-                    range = clampStart(range.lowerBound + delta, end: range.upperBound)...range.upperBound
-                }
-                commit(range)
-            }
+            commit(range)
+        }
+    }
+
+    /// The handle's exact time while dragging, beside it on the side kept.
+    private func timecode(_ time: Double, at position: CGFloat, isEnd: Bool, active: Bool, width: CGFloat) -> some View {
+        let label = Self.exact(time)
+        let labelWidth: CGFloat = 66
+        let gap: CGFloat = 10
+        let wanted = isEnd ? position - gap - labelWidth : position + gap
+        return Text(label)
+            .font(.system(size: 10.5, weight: active ? .semibold : .regular).monospacedDigit())
+            .foregroundStyle(active ? Color.flatInk : Color.flatInk2)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background(Color.flatWindow.opacity(0.92), in: .rect(cornerRadius: 3))
+            .frame(width: labelWidth, alignment: isEnd ? .trailing : .leading)
+            .offset(x: min(max(wanted, 2), width - labelWidth - 2), y: 2)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     // MARK: Dragging
@@ -191,9 +268,15 @@ struct TrimSection: View {
         return Double(min(max(x, 0), width) / width) * duration
     }
 
-    /// "0:04.3".
+    /// "0:04.3", for labels elsewhere.
     static func format(_ seconds: Double) -> String {
         let tenths = Int((max(0, seconds) * 10).rounded())
         return String(format: "%d:%02d.%d", tenths / 600, (tenths / 10) % 60, tenths % 10)
+    }
+
+    /// "0:04.327", to the millisecond, for the trim.
+    static func exact(_ seconds: Double) -> String {
+        let ms = Int((max(0, seconds) * 1000).rounded())
+        return String(format: "%d:%02d.%03d", ms / 60_000, (ms / 1000) % 60, ms % 1000)
     }
 }
