@@ -7,7 +7,9 @@ struct ContentView: View {
     @Environment(AssistantHub.self) private var assistants
     @AppStorage("showsCleaningPanel") private var showsCleaningPanel = true
     @State private var waveforms = WaveformStore()
+    @State private var transcripts = TranscriptStore()
     @State private var dropTargeted = false
+    @State private var spaceMonitor: Any?
     @Environment(\.openWindow) private var openWindow
 
     /// The recording rail's width while the editor is showing.
@@ -112,7 +114,17 @@ struct ContentView: View {
         }
         .tint(.flatInk)
         .environment(waveforms)
-        .onAppear { model.refresh() }
+        .environment(transcripts)
+        .onAppear {
+            model.refresh()
+            spaceMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [model] event in
+                Self.handleSpace(event, model: model) ? nil : event
+            }
+        }
+        .onDisappear {
+            if let spaceMonitor { NSEvent.removeMonitor(spaceMonitor) }
+            spaceMonitor = nil
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refresh()
         }
@@ -369,5 +381,21 @@ struct Banner: View {
         }
         .padding(12)
         .background(Color.flatFill, in: .rect(cornerRadius: 8))
+    }
+}
+
+extension ContentView {
+    /// Space plays or pauses the selected take, unless the main window isn't
+    /// in front or a text field is being typed in.
+    @MainActor
+    static func handleSpace(_ event: NSEvent, model: RecorderModel) -> Bool {
+        guard event.keyCode == 49, !event.isARepeat,
+              event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock).isEmpty,
+              let window = event.window, window.isKeyWindow, window.attachedSheet == nil,
+              window.identifier?.rawValue.hasPrefix("main") == true || window.title == "Duvet",
+              !(window.firstResponder is NSText)
+        else { return false }
+        model.togglePlayPause()
+        return true
     }
 }

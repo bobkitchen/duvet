@@ -959,6 +959,64 @@ final class RecorderModel {
         store.url(for: take)
     }
 
+    /// Where the part kept for cleaning starts in the recording, in seconds:
+    /// after the room tone and any trim. `trim` defaults to the take's own.
+    private func keptStart(of take: Take, trim: TakeTrim?) -> Double {
+        let earliest = Double(take.contentStartFrame) / CleanRenderer.sampleRate
+        return max(earliest, trim?.startSeconds ?? 0)
+    }
+
+    /// Where the cleaned copy starts in the recording, in seconds.
+    func cleanedStart(of take: Take) -> Double {
+        keptStart(of: take, trim: (cleanedInfo[take.fileName] ?? nil)?.trim)
+    }
+
+    /// The playhead in seconds along the recording while any version of
+    /// `take` plays (the recording, its cleaned copy or the mix preview).
+    func playhead(for take: Take) -> Double? {
+        if player.playingID == take.id { return player.position }
+        if player.playingID == take.cleanedPlaybackID { return cleanedStart(of: take) + player.position }
+        if mixPreview.state == .playing, mixPreview.takeID == take.id {
+            return keptStart(of: take, trim: take.trim) + mixPreview.position
+        }
+        return nil
+    }
+
+    /// Space bar: pauses or resumes the selected take, or starts it (the
+    /// cleaned copy if there is one).
+    func togglePlayPause() {
+        guard let take = selectedTake, !isTakeInProgress else { return }
+        if mixPreview.state != .idle, mixPreview.takeID == take.id {
+            mixPreview.stop()
+            return
+        }
+        if player.playingID == take.id || player.playingID == take.cleanedPlaybackID {
+            if player.isPaused { player.resume() } else { player.pause() }
+            return
+        }
+        if isCleaned(take) { toggleCleanedPlayback(take) } else { togglePlayback(take) }
+    }
+
+    /// Plays `take` from `seconds` along the recording: the version already
+    /// playing, or else the cleaned copy if there is one.
+    func play(_ take: Take, at seconds: Double) {
+        do {
+            if player.playingID == take.id {
+                try player.play(id: take.id, url: store.url(for: take), from: seconds)
+                return
+            }
+            mixPreview.stop()
+            let start = cleanedStart(of: take)
+            if isCleaned(take), seconds >= start {
+                try player.play(id: take.cleanedPlaybackID, url: cleanedURL(for: take), from: seconds - start)
+            } else {
+                try player.play(id: take.id, url: store.url(for: take), from: seconds)
+            }
+        } catch {
+            fail(error)
+        }
+    }
+
     func togglePlayback(_ take: Take) {
         do {
             mixPreview.stop()
