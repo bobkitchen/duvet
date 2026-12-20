@@ -7,7 +7,7 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         /// Filters and noise removal only: the voice itself isn't re-synthesised.
         case natural
         /// Natural with NVIDIA's RE-USE removing the noise in place of
-        /// DeepFilterNet. Needs the Clean model, downloaded on first use.
+        /// DeepFilterNet. Shown as "Deep". Needs its model, downloaded on first use.
         case clean
         /// Natural plus Sidon, which re-creates the voice as if recorded in a
         /// studio. Needs the Studio model, downloaded on first use.
@@ -17,7 +17,7 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         public var fileLabel: String {
             switch self {
             case .natural: "Natural"
-            case .clean: "Clean"
+            case .clean: "Deep"
             case .studio: "Studio"
             }
         }

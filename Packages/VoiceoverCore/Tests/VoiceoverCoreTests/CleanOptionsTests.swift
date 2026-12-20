@@ -57,7 +57,7 @@ import Testing
         expected.noiseReductionDB = NaturalChain.NoiseReduction.high
         #expect(clean.chainSettings == expected)
         #expect(clean.chainSettings.restoreMix == 0)
-        #expect(clean.style.fileLabel == "Clean")
+        #expect(clean.style.fileLabel == "Deep")
         let back = try JSONDecoder().decode(CleanOptions.self, from: JSONEncoder().encode(clean))
         #expect(back.style == .clean)
     }

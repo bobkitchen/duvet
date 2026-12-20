@@ -109,11 +109,11 @@ struct ContentView: View {
                 Button {
                     showsCleaningPanel.toggle()
                 } label: {
-                    Label(showsCleaningPanel ? "Hide Cleaning Panel" : "Show Cleaning Panel", systemImage: "sidebar.trailing")
+                    Label(showsCleaningPanel ? "Hide Editor" : "Show Editor", systemImage: "sidebar.trailing")
                         .labelStyle(.iconOnly)
                 }
                 .buttonStyle(.flatQuiet)
-                .help(showsCleaningPanel ? "Hide the Cleaning panel" : "Show the Cleaning panel: how the selected take is cleaned")
+                .help(showsCleaningPanel ? "Hide the Editor" : "Show the Editor: trim, style and mix for the selected take")
             }
             .sharedBackgroundVisibility(.hidden)
         }

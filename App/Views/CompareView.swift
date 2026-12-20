@@ -85,7 +85,7 @@ struct CompareView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
-                .help("Switch between the original and the cleaned copy without losing your place (B or A)")
+                .help("Switch between the original and the cleaned take without losing your place (B or A)")
 
                 // Hidden shortcuts for the toggle.
                 Button("Before") { player.showsBefore = true }

@@ -19,7 +19,7 @@ struct AboutWindow: View {
              licence: "MIT", file: "DeepFilterNet"),
         Part(name: "Sidon v0.1", detail: "Studio voice restoration, downloaded when first used. © 2025 sarulab-speech; built on Meta's w2v-BERT 2.0 (MIT). Core ML conversion by aufklarer (MIT).",
              licence: "MIT", file: "Sidon"),
-        Part(name: "NVIDIA RE-USE", detail: "Clean style, downloaded when first used. © NVIDIA Corporation.",
+        Part(name: "NVIDIA RE-USE", detail: "Deep style, downloaded when first used. © NVIDIA Corporation.",
              licence: "OpenMDW 1.1", file: "RE-USE-LICENSE"),
         Part(name: "Sparkle", detail: "Software updates. © Andy Matuschak and the Sparkle Project, with bsdiff, sais-lite and ed25519.",
              licence: "MIT and others", file: "Sparkle"),

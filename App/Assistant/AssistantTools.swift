@@ -123,9 +123,9 @@ final class AssistantTools {
              "tame_esses": ["type": "boolean"],
              "remove_clicks": ["type": "boolean", "description": "Soften mouth clicks."],
              "loudness": ["type": "string", "enum": ["broadcast", "standard", "loud"], "description": "-23, -16 or -14 LUFS."],
-             "voice_db": ["type": "number", "description": "Clean style: the voice fader, -60 (off) to 0."],
-             "echo_db": ["type": "number", "description": "Clean style: the room echo fader, -60 (off) to 0."],
-             "noise_db": ["type": "number", "description": "Clean style: the background noise fader, -60 (off) to 0."]],
+             "voice_db": ["type": "number", "description": "Deep style (clean): the voice fader, -60 (off) to 0."],
+             "echo_db": ["type": "number", "description": "Deep style (clean): the room echo fader, -60 (off) to 0."],
+             "noise_db": ["type": "number", "description": "Deep style (clean): the background noise fader, -60 (off) to 0."]],
             [.idempotent]), arguments: CleaningArguments.self) { [self] args, context in
             await hub.identify(connectionID, as: context.clientInfo?.name)
             return try await json(setCleaning(args))

@@ -23,9 +23,9 @@ final class ReuseEngine: @unchecked Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .noGPU: "This Mac has no usable GPU for the Clean style."
-            case .missingWeight(let name): "The Clean model is incomplete (\(name))."
-            case .kernel(let message): "The Clean model couldn't start: \(message)"
+            case .noGPU: "This Mac has no usable GPU for the Deep style."
+            case .missingWeight(let name): "The Deep model is incomplete (\(name))."
+            case .kernel(let message): "The Deep model couldn't start: \(message)"
             }
         }
     }

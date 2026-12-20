@@ -28,7 +28,7 @@ enum CleanRenderer {
         }
 
         static func modelMissingMessage(_ style: CleanOptions.Style) -> String {
-            "The \(style.fileLabel) style needs its model. Download it in Cleaning Settings, or choose Natural."
+            "The \(style.fileLabel) style needs its model. Download it in the Editor's Style section, or choose Natural."
         }
     }
 
