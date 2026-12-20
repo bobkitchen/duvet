@@ -57,6 +57,9 @@ public enum ExportPart: String, Codable, Sendable, CaseIterable {
     /// Cleaned without compression, de-essing or the loudness step, for an
     /// editor to finish.
     case unmastered
+    /// The take split into voice, echo and noise, with the original they
+    /// sum back to: four sample-aligned 48 kHz 24-bit WAVs.
+    case stems
 
     /// The part of the file name after the take's name.
     public func label(style: CleanOptions.Style) -> String {
@@ -64,8 +67,26 @@ public enum ExportPart: String, Codable, Sendable, CaseIterable {
         case .cleaned: "Cleaned (\(style.fileLabel))"
         case .original: "Original"
         case .unmastered: "Unmastered (\(style.fileLabel))"
+        case .stems: "Stems"
         }
     }
+}
+
+/// The four files of the stems export.
+public enum ExportStem: String, Codable, Sendable, CaseIterable {
+    case original, voice, echo, noise
+
+    public var label: String {
+        switch self {
+        case .original: "Stem 1 Original"
+        case .voice: "Stem 2 Voice"
+        case .echo: "Stem 3 Echo"
+        case .noise: "Stem 4 Noise"
+        }
+    }
+
+    /// Stems are always WAV at this sample format, whatever else is chosen.
+    public static let encoding = PCMEncoding.int24
 }
 
 /// The choices in the Export sheet. Saved as JSON, so new fields need
@@ -142,6 +163,12 @@ public enum ExportNaming {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let name = safe.isEmpty ? "Take" : safe
         return "\(name) – \(part.label(style: style)).\(fileExtension)"
+    }
+
+    /// "Take 3 – Stem 2 Voice.wav".
+    public static func stemFileName(takeName: String, stem: ExportStem) -> String {
+        fileName(takeName: takeName, part: .stems, style: .clean, fileExtension: "wav")
+            .replacingOccurrences(of: "– Stems.wav", with: "– \(stem.label).wav")
     }
 
     /// `name`, or "name 2", "name 3"… if a name in `existing` is taken

@@ -135,7 +135,7 @@ final class ComparePlayer {
     }
 
     /// Points the engine's output unit at a device; nil leaves the system default.
-    private static func route(_ engine: AVAudioEngine, to deviceID: AudioDeviceID?) {
+    static func route(_ engine: AVAudioEngine, to deviceID: AudioDeviceID?) {
         guard var id = deviceID ?? AudioDevices.defaultOutputDeviceID(),
               let unit = engine.outputNode.audioUnit else { return }
         AudioUnitSetProperty(

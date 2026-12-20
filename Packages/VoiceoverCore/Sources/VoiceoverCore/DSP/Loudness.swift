@@ -120,23 +120,57 @@ enum TruePeak {
         return row
     }
 
+    /// The largest of each sample and the three points between it and the
+    /// next, 4× oversampled. Runs in chunks on all cores; each output
+    /// depends only on the input, so the result is the same either way.
     static func perSample(_ x: [Float]) -> [Float] {
         let n = x.count
         var out = [Float](repeating: 0, count: n)
-        for i in 0..<n {
-            var peak = abs(x[i])
-            for row in taps {
-                var acc = 0.0
-                for j in 0..<row.count {
-                    let k = i + j - halfWidth + 1
-                    if k >= 0 && k < n { acc += row[j] * Double(x[k]) }
+        guard n > 0 else { return out }
+        let rows = taps.flatMap { $0 }
+        let width = 2 * halfWidth
+        let chunk = 65_536
+        let chunks = (n + chunk - 1) / chunk
+        x.withUnsafeBufferPointer { input in
+            out.withUnsafeMutableBufferPointer { output in
+                let output = SendablePointer(output.baseAddress!)
+                let input = SendableConstPointer(input.baseAddress!)
+                DispatchQueue.concurrentPerform(iterations: chunks) { c in
+                    let lo = c * chunk, hi = min(n, lo + chunk)
+                    for i in lo..<hi {
+                        var peak = abs(input[i])
+                        for p in 0..<3 {
+                            var acc = 0.0
+                            for j in 0..<width {
+                                let k = i + j - halfWidth + 1
+                                if k >= 0 && k < n { acc += rows[p * width + j] * Double(input[k]) }
+                            }
+                            peak = max(peak, Float(abs(acc)))
+                        }
+                        output[i] = peak
+                    }
                 }
-                peak = max(peak, Float(abs(acc)))
             }
-            out[i] = peak
         }
         return out
     }
+}
+
+/// Raw pointers handed to `concurrentPerform`, where each iteration
+/// touches its own range.
+struct SendablePointer<T>: @unchecked Sendable {
+    let base: UnsafeMutablePointer<T>
+    init(_ base: UnsafeMutablePointer<T>) { self.base = base }
+    subscript(i: Int) -> T {
+        get { base[i] }
+        nonmutating set { base[i] = newValue }
+    }
+}
+
+struct SendableConstPointer<T>: @unchecked Sendable {
+    let base: UnsafePointer<T>
+    init(_ base: UnsafePointer<T>) { self.base = base }
+    subscript(i: Int) -> T { base[i] }
 }
 
 /// Running sums of squares for fast block means.

@@ -56,6 +56,9 @@ public struct CleanOptions: Codable, Sendable, Equatable {
     public var reduceNoise: Amount = .medium
     public var tameEsses = true
     public var loudness: Loudness = .standard
+    /// The Clean style's Voice, Room echo and Background noise faders. The
+    /// other styles ignore it (they use `reduceNoise`).
+    public var mix = Mix()
 
     public init() {}
 
@@ -70,13 +73,23 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         reduceNoise = (try? c.decode(Amount.self, forKey: .reduceNoise)) ?? d.reduceNoise
         tameEsses = (try? c.decode(Bool.self, forKey: .tameEsses)) ?? d.tameEsses
         loudness = (try? c.decode(Loudness.self, forKey: .loudness)) ?? d.loudness
+        if let saved = try? c.decode(Mix.self, forKey: .mix) {
+            mix = saved
+        } else if style == .clean {
+            // Saved before the faders: carry the old noise setting over.
+            mix = Mix(reduction: reduceNoise)
+        }
     }
 
     /// One plain-ASCII line describing these choices, for file metadata
     /// such as a Broadcast WAV's coding history.
     public var summary: String {
-        var parts = ["\(style.fileLabel) style", "\(strength.rawValue) strength",
-                     "boom \(reduceBoom.rawValue)", "noise \(reduceNoise.rawValue)"]
+        var parts = ["\(style.fileLabel) style", "\(strength.rawValue) strength", "boom \(reduceBoom.rawValue)"]
+        if style == .clean {
+            parts.append(contentsOf: VoiceSplit.Part.allCases.map { "\($0.rawValue) \(mix.summary(for: $0))" })
+        } else {
+            parts.append("noise \(reduceNoise.rawValue)")
+        }
         parts.append(tameEsses ? "s sounds tamed" : "s sounds left")
         parts.append("\(Int(loudness.lufs)) LUFS")
         return parts.joined(separator: ", ")
@@ -120,8 +133,133 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         case .medium: s.noiseReductionDB = NaturalChain.NoiseReduction.medium
         case .high: s.noiseReductionDB = NaturalChain.NoiseReduction.high
         }
+        if style == .clean {
+            // The split runs unless every fader is at 0 dB, which would give
+            // back the original anyway. Its own gains replace this amount.
+            s.noiseReductionDB = mix.isUnity ? NaturalChain.NoiseReduction.off : NaturalChain.NoiseReduction.high
+        }
         s.targetLUFS = loudness.lufs
         return s
+    }
+}
+
+extension CleanOptions {
+    /// Levels for the three parts of `VoiceSplit`, like a small mixer: each
+    /// has a level in dB, Mute and Solo; Link moves Room echo and Background
+    /// noise together.
+    public struct Mix: Codable, Sendable, Equatable {
+        public struct Fader: Codable, Sendable, Equatable {
+            /// 0 at most; `Mix.offDB` or lower is off.
+            public var levelDB: Double
+            public var muted = false
+            public var solo = false
+
+            public init(levelDB: Double, muted: Bool = false, solo: Bool = false) {
+                self.levelDB = levelDB
+                self.muted = muted
+                self.solo = solo
+            }
+
+            public init(from decoder: any Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                levelDB = Mix.clamp((try? c.decode(Double.self, forKey: .levelDB)) ?? 0)
+                muted = (try? c.decode(Bool.self, forKey: .muted)) ?? false
+                solo = (try? c.decode(Bool.self, forKey: .solo)) ?? false
+            }
+        }
+
+        /// The bottom of a fader: off, as if −∞ dB.
+        public static let offDB = -60.0
+        /// Where Room echo and Background noise start: as much as the old
+        /// Medium noise setting removed.
+        public static let defaultReductionDB = -24.0
+
+        public var voice = Fader(levelDB: 0)
+        public var echo = Fader(levelDB: defaultReductionDB)
+        public var noise = Fader(levelDB: defaultReductionDB)
+        /// Room echo and Background noise move together.
+        public var linked = true
+
+        public init() {}
+
+        /// The faders matching the noise setting from before the split.
+        public init(reduction: Amount) {
+            let db: Double = switch reduction {
+            case .off: 0
+            case .low: -12
+            case .medium: Self.defaultReductionDB
+            case .high: Self.offDB
+            }
+            echo.levelDB = db
+            noise.levelDB = db
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let d = Mix()
+            voice = (try? c.decode(Fader.self, forKey: .voice)) ?? d.voice
+            echo = (try? c.decode(Fader.self, forKey: .echo)) ?? d.echo
+            noise = (try? c.decode(Fader.self, forKey: .noise)) ?? d.noise
+            linked = (try? c.decode(Bool.self, forKey: .linked)) ?? d.linked
+        }
+
+        public subscript(part: VoiceSplit.Part) -> Fader {
+            get {
+                switch part {
+                case .voice: voice
+                case .echo: echo
+                case .noise: noise
+                }
+            }
+            set {
+                switch part {
+                case .voice: voice = newValue
+                case .echo: echo = newValue
+                case .noise: noise = newValue
+                }
+            }
+        }
+
+        static func clamp(_ db: Double) -> Double {
+            db.isNaN ? 0 : min(0, max(offDB, db))
+        }
+
+        /// Sets a level. With Link on, moving Room echo or Background noise
+        /// moves the other by as much, each stopping at the ends.
+        public mutating func setLevel(_ db: Double, for part: VoiceSplit.Part) {
+            let new = Self.clamp(db)
+            if linked, part != .voice {
+                let delta = new - self[part].levelDB
+                let other: VoiceSplit.Part = part == .echo ? .noise : .echo
+                self[other].levelDB = Self.clamp(self[other].levelDB + delta)
+            }
+            self[part].levelDB = new
+        }
+
+        /// The linear gain a part gets, with Mute and Solo applied: while
+        /// any part is soloed, only soloed parts play.
+        public func gain(_ part: VoiceSplit.Part) -> Float {
+            let fader = self[part]
+            let soloing = VoiceSplit.Part.allCases.contains { self[$0].solo }
+            if fader.muted || (soloing && !fader.solo) || fader.levelDB <= Self.offDB { return 0 }
+            return Float(pow(10, fader.levelDB / 20))
+        }
+
+        public var gains: VoiceSplit.Gains {
+            VoiceSplit.Gains(voice: gain(.voice), echo: gain(.echo), noise: gain(.noise))
+        }
+
+        /// Every part at full level: the split would change nothing.
+        public var isUnity: Bool { gains == .unity }
+
+        /// "0 dB", "-24 dB", "off", "muted", in plain ASCII for metadata.
+        public func summary(for part: VoiceSplit.Part) -> String {
+            let fader = self[part]
+            if fader.muted { return "muted" }
+            if fader.levelDB <= Self.offDB { return "off" }
+            let db = Int(fader.levelDB.rounded())
+            return (fader.solo ? "solo " : "") + "\(db) dB"
+        }
     }
 }
 

@@ -76,6 +76,14 @@ struct ExportSheet: View {
                             isOn: partBinding(.unmastered)
                         )
                         PartToggle(
+                            title: "Stems",
+                            detail: model.cleanModel.isReady
+                                ? "Original, voice, echo and noise as four matching 24-bit WAVs, for the editor to mix"
+                                : "Needs the Clean model: download it in the Clean style",
+                            isOn: partBinding(.stems)
+                        )
+                        .disabled(!model.cleanModel.isReady)
+                        PartToggle(
                             title: "Settings file (.json)",
                             detail: "The cleaning settings and levels, beside each cleaned file",
                             isOn: $model.exportSettings.settingsFile

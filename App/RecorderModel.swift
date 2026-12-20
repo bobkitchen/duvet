@@ -86,6 +86,8 @@ final class RecorderModel {
     }
 
     let player = TakePlayer()
+    /// Plays the Clean style's mix while its faders move.
+    let mixPreview = MixPreview()
     /// The Studio style's downloadable model.
     let studioModel = DownloadedModel(StudioModel.spec)
     let cleanModel = DownloadedModel(CleanModel.spec)
@@ -143,6 +145,7 @@ final class RecorderModel {
     private func applyOutputDevice() {
         let device = activeOutputDevice
         player.outputDeviceUID = device?.uid
+        mixPreview.outputDeviceID = device?.id
         if let device, device.name != selectedOutputName {
             selectedOutputName = device.name
             UserDefaults.standard.set(device.name, forKey: Self.outputNameDefaultsKey)
@@ -207,6 +210,7 @@ final class RecorderModel {
     }
 
     private func startTake() async {
+        mixPreview.stop()
         errorMessage = nil
         guard await requestPermission(), phase == .idle else { return }
         player.stop()
@@ -674,6 +678,31 @@ final class RecorderModel {
         if options.style == .studio { await checkWords(take) }
     }
 
+    // MARK: Mix preview
+
+    /// What the Clean style's preview plays for `take`: its latest trim and
+    /// the panel's settings.
+    private func mixPreviewJob(for take: Take) -> MixPreview.Job {
+        let take = takes.first { $0.id == take.id } ?? take
+        return MixPreview.Job(source: store.url(for: take), take: take, options: options(for: take))
+    }
+
+    func toggleMixPreview(_ take: Take) {
+        player.stop()
+        mixPreview.toggle(mixPreviewJob(for: take))
+    }
+
+    /// Call when the take's settings or trim change.
+    func updateMixPreview(_ take: Take) {
+        guard mixPreview.takeID == take.id else { return }
+        let job = mixPreviewJob(for: take)
+        if job.options.style == .clean { mixPreview.update(job) } else { mixPreview.stop() }
+    }
+
+    func stopMixPreview(_ take: Take) {
+        if mixPreview.takeID == take.id { mixPreview.stop() }
+    }
+
     /// The downloaded model a style needs, if any.
     func model(for style: CleanOptions.Style) -> DownloadedModel? {
         switch style {
@@ -740,6 +769,7 @@ final class RecorderModel {
 
     func toggleCleanedPlayback(_ take: Take) {
         do {
+            mixPreview.stop()
             try player.toggle(id: take.cleanedPlaybackID, url: cleanedURL(for: take))
         } catch {
             fail(error)
@@ -768,6 +798,7 @@ final class RecorderModel {
 
     func togglePlayback(_ take: Take) {
         do {
+            mixPreview.stop()
             try player.toggle(id: take.id, url: store.url(for: take))
         } catch {
             fail(error)

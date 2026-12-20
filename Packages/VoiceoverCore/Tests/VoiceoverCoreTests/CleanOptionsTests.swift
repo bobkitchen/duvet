@@ -52,7 +52,10 @@ import Testing
 
     @Test func cleanIsNaturalWithItsOwnLabel() throws {
         var clean = CleanOptions(); clean.style = .clean
-        #expect(clean.chainSettings == CleanOptions().chainSettings)
+        // The same chain, except that the faders set how much is removed.
+        var expected = CleanOptions().chainSettings
+        expected.noiseReductionDB = NaturalChain.NoiseReduction.high
+        #expect(clean.chainSettings == expected)
         #expect(clean.chainSettings.restoreMix == 0)
         #expect(clean.style.fileLabel == "Clean")
         let back = try JSONDecoder().decode(CleanOptions.self, from: JSONEncoder().encode(clean))

@@ -140,20 +140,62 @@ public enum NaturalChain {
         denoiser: Denoiser? = nil,
         restorer: Restorer? = nil
     ) throws -> (samples: [Float], report: Report) {
+        let prepared = prepare(input, sampleRate: sampleRate, startFrame: startFrame, settings: settings)
+        return try render(prepared, settings: settings, denoiser: denoiser, restorer: restorer)
+    }
+
+    /// The input brought to the working level and high-passed, ready for
+    /// the denoiser. Depends only on the input, its start and the
+    /// high-pass and gain-limit settings, so it can be kept while other
+    /// settings change.
+    public struct Prepared: Sendable {
+        public let sampleRate: Double
+        public let start: Int
+        public let inputLUFS: Double
+        public let gainDB: Double
+        /// Nil when the speech is silent: the chain then leaves it alone.
+        public let samples: [Float]?
+        let rest: [Float]
+        let highPassHz: Double
+        let maxGainDB: Double
+
+        /// True if `settings` would prepare the input the same way.
+        public func matches(_ settings: Settings) -> Bool {
+            settings.highPassHz == highPassHz && settings.maxGainDB == maxGainDB
+        }
+    }
+
+    public static func prepare(_ input: [Float], sampleRate: Double, startFrame: Int = 0, settings: Settings = Settings()) -> Prepared {
         let start = min(max(0, startFrame), input.count)
-        var x = input
-        let inputLUFS = Loudness.integratedLUFS(Array(input[start...]), sampleRate: sampleRate)
+        let rest = Array(input[start...])
+        let inputLUFS = Loudness.integratedLUFS(rest, sampleRate: sampleRate)
         guard inputLUFS.isFinite else {
-            let rest = Array(input[start...])
+            return Prepared(sampleRate: sampleRate, start: start, inputLUFS: inputLUFS, gainDB: 0, samples: nil, rest: rest,
+                            highPassHz: settings.highPassHz, maxGainDB: settings.maxGainDB)
+        }
+        let gainDB = min(workingLUFS - inputLUFS, settings.maxGainDB)
+        var x = input
+        prepare(&x, gainDB: gainDB, sampleRate: sampleRate, settings: settings)
+        return Prepared(sampleRate: sampleRate, start: start, inputLUFS: inputLUFS, gainDB: gainDB, samples: x, rest: [],
+                        highPassHz: settings.highPassHz, maxGainDB: settings.maxGainDB)
+    }
+
+    /// Cleans prepared input: everything after the high-pass.
+    public static func render(
+        _ prepared: Prepared,
+        settings: Settings = Settings(),
+        denoiser: Denoiser? = nil,
+        restorer: Restorer? = nil
+    ) throws -> (samples: [Float], report: Report) {
+        precondition(prepared.matches(settings), "prepared with other high-pass or gain settings")
+        let sampleRate = prepared.sampleRate, start = prepared.start, inputLUFS = prepared.inputLUFS
+        guard var x = prepared.samples else {
+            let rest = prepared.rest
             let report = Report(inputLUFS: inputLUFS, outputLUFS: inputLUFS, outputTruePeakDB: Loudness.truePeakDB(rest), gainDB: 0, limitedDB: 0, reachedTarget: false)
             return (rest, report)
         }
-
-        var totalGainDB = min(workingLUFS - inputLUFS, settings.maxGainDB)
-        scale(&x, byDB: totalGainDB)
-
-        var highPass = FilterCascade.butterworthHighPass4(frequency: settings.highPassHz, sampleRate: sampleRate)
-        highPass.process(&x)
+        let inputCount = x.count
+        var totalGainDB = prepared.gainDB
 
         var roomToneBeforeDB: Double?
         var roomToneAfterDB: Double?
@@ -161,7 +203,7 @@ public enum NaturalChain {
         if let denoiser, settings.noiseReductionDB > 0, sampleRate == DeepFilterNet.sampleRate {
             roomToneBeforeDB = roomToneLevel(x, end: start, sampleRate: sampleRate)
             x = try denoiser(x, settings.noiseReductionDB)
-            precondition(x.count == input.count, "the denoiser must keep the length")
+            precondition(x.count == inputCount, "the denoiser must keep the length")
             roomToneAfterDB = roomToneLevel(x, end: start, sampleRate: sampleRate)
             denoised = true
         }
@@ -284,6 +326,21 @@ public enum NaturalChain {
             reachedTarget: reachedTarget
         )
         return (x, report)
+    }
+
+    /// The audio as the denoiser gets it: `input` brought to the working
+    /// level and high-passed. Nil if the speech after `startFrame` is
+    /// silent (the chain then leaves it alone).
+    public static func denoiserInput(
+        _ input: [Float], sampleRate: Double, startFrame: Int = 0, settings: Settings = Settings()
+    ) -> [Float]? {
+        prepare(input, sampleRate: sampleRate, startFrame: startFrame, settings: settings).samples
+    }
+
+    static func prepare(_ x: inout [Float], gainDB: Double, sampleRate: Double, settings: Settings) {
+        scale(&x, byDB: gainDB)
+        var highPass = FilterCascade.butterworthHighPass4(frequency: settings.highPassHz, sampleRate: sampleRate)
+        highPass.process(&x)
     }
 
     static func scale(_ x: inout [Float], byDB db: Double) {

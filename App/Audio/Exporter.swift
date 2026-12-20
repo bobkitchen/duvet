@@ -39,6 +39,9 @@ enum Exporter {
     static func plannedNames(takeName: String, style: CleanOptions.Style, settings: ExportSettings) -> [String] {
         let ext = settings.resolvedFormat.fileExtension
         return settings.resolvedParts.flatMap { part -> [String] in
+            if part == .stems {
+                return ExportStem.allCases.map { ExportNaming.stemFileName(takeName: takeName, stem: $0) }
+            }
             let name = ExportNaming.fileName(takeName: takeName, part: part, style: style, fileExtension: ext)
             let json = (name as NSString).deletingPathExtension + ".json"
             return settings.resolvedSettingsFile && part != .original ? [name, json] : [name]
@@ -63,6 +66,10 @@ enum Exporter {
 
         var written: [URL] = []
         for part in parts {
+            if part == .stems {
+                written += try writeStems(job: job, taken: &taken)
+                continue
+            }
             let samples: [Float]
             var info: CleanedInfo?
             switch part {
@@ -78,6 +85,8 @@ enum Exporter {
                 )
                 samples = result.samples
                 info = CleanedInfo(options: job.options, report: result.report, trim: job.take.trim)
+            case .stems:
+                continue
             }
 
             let url = target(part, ext: format.fileExtension)
@@ -91,6 +100,31 @@ enum Exporter {
             }
         }
         return written
+    }
+
+    /// Original, Voice, Echo and Noise as 48 kHz 24-bit WAVs, whatever
+    /// format was chosen for the rest, so any editor lines them up.
+    private static func writeStems(job: Job, taken: inout Set<String>) throws -> [URL] {
+        let stems = try CleanRenderer.stems(source: job.original, take: job.take, options: job.options)
+        return try ExportStem.allCases.map { stem in
+            let name = ExportNaming.unique(ExportNaming.stemFileName(takeName: job.takeName, stem: stem), existing: taken)
+            taken.insert(name)
+            let url = job.folder.appendingPathComponent(name)
+            let rate = Int(CleanRenderer.sampleRate)
+            var history = "A=PCM,F=\(rate),W=32F,M=mono,T=Voiceover recording\r\n"
+            if stem != .original {
+                history += "A=PCM,F=\(rate),W=24,M=mono,T=Voiceover voice, echo and noise split: \(stem.rawValue)\r\n"
+            }
+            let broadcast = BroadcastInfo(
+                description: "\(job.takeName) - \(stem.label)",
+                originatorReference: String(job.original.deletingPathExtension().lastPathComponent.prefix(32)),
+                date: job.createdAt,
+                codingHistory: history
+            )
+            try WAVFile.encode(stem.samples(in: stems), sampleRate: CleanRenderer.sampleRate, encoding: ExportStem.encoding, broadcast: broadcast)
+                .write(to: url, options: .atomic)
+            return url
+        }
     }
 
     private static func write(
@@ -139,6 +173,8 @@ enum Exporter {
             history += "A=PCM,F=\(rate),W=\(width),M=mono,T=Voiceover clean: \(summary)\r\n"
         case .unmastered:
             history += "A=PCM,F=\(rate),W=\(width),M=mono,T=Voiceover clean, unmastered: \(job.options.summary)\r\n"
+        case .stems:
+            break
         }
         if part == .original { history += "A=PCM,F=\(rate),W=\(width),M=mono,T=Voiceover export\r\n" }
         return BroadcastInfo(
