@@ -353,9 +353,9 @@ private struct ActionArea: View {
                 cleanedState
             } else {
                 actionRow {
-                    status(Text("Not cleaned yet").fontWeight(.semibold).foregroundStyle(Color.flatInk), dot: .flatInk3.opacity(0.6))
+                    status(Text("Original only").fontWeight(.semibold).foregroundStyle(Color.flatInk), dot: .flatInk3.opacity(0.6))
                 } buttons: {
-                    cleanButton("Clean Take")
+                    cleanButton("Clean")
                 }
             }
             if modelMissing, !model.cleaning.contains(take.id) {
@@ -372,19 +372,19 @@ private struct ActionArea: View {
         if model.cleanedWithOtherSettings(take) {
             actionRow {
                 status(
-                    Text("\(Text(model.changeLabel(take)).fontWeight(.semibold).foregroundStyle(Color.flatInk)) since it was cleaned as \(style.fileLabel)"),
+                    Text("\(Text("Changes not applied").fontWeight(.semibold).foregroundStyle(Color.flatInk)) · \(model.changeLabel(take))"),
                     dot: .flatWarn
                 )
             } buttons: {
-                Button("Undo Changes") { model.revertOptions(for: take) }
+                Button("Revert") { model.revertOptions(for: take) }
                     .buttonStyle(.flatQuiet)
                     .font(.system(size: 12, weight: .medium))
-                cleanButton("Clean Again")
+                cleanButton("Apply Changes")
             }
         } else {
             actionRow {
                 VStack(alignment: .leading, spacing: 6) {
-                    status(Text("\(Text("Cleaned as \(style.fileLabel)").fontWeight(.semibold).foregroundStyle(Color.flatInk))\(wordCheckText)"), dot: .flatGood)
+                    status(Text("\(Text("Cleaned · \(style.fileLabel)").fontWeight(.semibold).foregroundStyle(Color.flatInk))\(wordCheckText)"), dot: .flatGood)
                     wordCheckAction
                 }
             } buttons: {
@@ -486,7 +486,7 @@ private struct ActionArea: View {
         .controlSize(.large)
         .keyboardShortcut(.return, modifiers: .command)
         .disabled(model.isTakeInProgress || modelMissing)
-        .help("Make a cleaned copy with these settings (⌘↩). The recording itself is kept as it is.")
+        .help("Clean with these settings (⌘↩). The original is kept as it is.")
     }
 }
 
@@ -572,7 +572,7 @@ extension CleanOptions.Style {
     var title: String {
         switch self {
         case .natural: "Natural"
-        case .clean: "Clean"
+        case .clean: "Deep"
         case .studio: "Studio"
         }
     }

@@ -16,7 +16,7 @@ final class VoiceSplitter: Sendable {
         case modelMissing
 
         var errorDescription: String? {
-            "Splitting voice, echo and noise needs the Clean model. Download it in the Clean style."
+            "Splitting voice, echo and noise needs the Deep model. Download it in the Deep style."
         }
     }
 

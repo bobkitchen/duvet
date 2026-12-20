@@ -22,7 +22,7 @@ struct ExportSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Export “\(take.name)”").font(.flatTitle).foregroundStyle(Color.flatInk)
-                Text(cleaned ? "Cleaned as \(style.fileLabel)" : "Not cleaned yet")
+                Text(cleaned ? "Cleaned · \(style.fileLabel)" : "Original only")
                     .font(.flatMeta).foregroundStyle(Color.flatInk2)
             }
             .padding(20)
@@ -71,7 +71,7 @@ struct ExportSheet: View {
                         .disabled(!cleaned)
                         PartToggle(title: "Original recording", detail: "Untouched, room tone included", isOn: partBinding(.original))
                         PartToggle(
-                            title: "Unmastered clean",
+                            title: "Cleaned, before loudness",
                             detail: "Noise and boom removed, with no compression or loudness, for the editor to finish",
                             isOn: partBinding(.unmastered)
                         )
@@ -79,7 +79,7 @@ struct ExportSheet: View {
                             title: "Stems",
                             detail: model.cleanModel.isReady
                                 ? "Original, voice, echo and noise as four matching 24-bit WAVs, for the editor to mix"
-                                : "Needs the Clean model: download it in the Clean style",
+                                : "Needs the Deep model: download it in the Deep style",
                             isOn: partBinding(.stems)
                         )
                         .disabled(!model.cleanModel.isReady)

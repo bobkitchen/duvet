@@ -185,11 +185,11 @@ private struct TakeRow: View {
         if isCleaning {
             parts.append("Cleaning…")
         } else if model.cleanedWithOtherSettings(take) {
-            parts.append(model.changeLabel(take))
+            parts.append("Changes not applied")
         } else if model.isCleaned(take) {
-            parts.append("Cleaned as \((model.cleanedStyles[take.fileName] ?? .natural).fileLabel)")
+            parts.append("Cleaned · \((model.cleanedStyles[take.fileName] ?? .natural).fileLabel)")
         } else {
-            parts.append("Not cleaned")
+            parts.append("Original only")
         }
         if take.isImported {
             parts.append("Imported")
@@ -218,8 +218,8 @@ private struct TakeRow: View {
                     .buttonStyle(.flatQuiet)
                     .accessibilityLabel("Words differ")
                     .help(check.differences.count == 1
-                          ? "One place where the cleaned copy's words may differ. Click to compare."
-                          : "\(check.differences.count) places where the cleaned copy's words may differ. Click to compare.")
+                          ? "One place where the cleaned take's words may differ. Click to compare."
+                          : "\(check.differences.count) places where the cleaned take's words may differ. Click to compare.")
             }
 
             if model.isCleaned(take) {
@@ -228,7 +228,7 @@ private struct TakeRow: View {
                 playButton(cleaned: false)
                 if !isCleaning {
                     Button("Clean") { Task { await model.clean(take) } }
-                        .help("Clean with this take's settings, shown in the Cleaning panel")
+                        .help("Clean with this take's settings, shown in the Editor")
                 }
             }
 
@@ -278,12 +278,12 @@ private struct TakeRow: View {
         Button("Rename…", systemImage: "pencil") { onRename() }
         Button("Show in Finder", systemImage: "folder") { model.revealInFinder(take) }
         if model.isCleaned(take) {
-            Button("Compare Before and After", systemImage: "square.split.2x1") { compare() }
+            Button("Compare Original and Cleaned", systemImage: "square.split.2x1") { compare() }
                 .disabled(model.isTakeInProgress)
             Button("Check Words", systemImage: "text.badge.checkmark") { Task { await model.checkWords(take) } }
                 .disabled(model.checkingWords.contains(take.id))
             Button("Show Cleaned File in Finder", systemImage: "wand.and.sparkles") { model.revealCleaned(take) }
-            Button("Clean Again", systemImage: "arrow.clockwise") { Task { await model.clean(take) } }
+            Button("Apply Changes", systemImage: "arrow.clockwise") { Task { await model.clean(take) } }
                 .disabled(isCleaning)
         } else {
             Button("Clean", systemImage: "wand.and.sparkles") { Task { await model.clean(take) } }

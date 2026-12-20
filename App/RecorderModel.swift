@@ -395,6 +395,7 @@ final class RecorderModel {
             var cleaned: [String: CleanedInfo?] = [:]
             var styles: [String: CleanOptions.Style] = [:]
             for take in takes {
+                Self.renameLegacyCleanedFiles(forFileName: take.fileName, in: cleanedFolder)
                 guard let style = CleanOptions.Style.allCases.first(where: { style in
                     FileManager.default.fileExists(atPath: Self.cleanedURL(forFileName: take.fileName, style: style, in: cleanedFolder, fileExtension: "wav").path)
                 }) else { continue }
@@ -685,6 +686,18 @@ final class RecorderModel {
 
     private static func cleanedBaseName(forFileName fileName: String, style: CleanOptions.Style) -> String {
         (fileName as NSString).deletingPathExtension + " (\(style.fileLabel))"
+    }
+
+    /// The Clean style became Deep: its files were named "<take> (Clean)".
+    private static func renameLegacyCleanedFiles(forFileName fileName: String, in folder: URL) {
+        let fm = FileManager.default
+        let base = (fileName as NSString).deletingPathExtension
+        for ext in ["wav", "json", "m4a"] {
+            let old = folder.appendingPathComponent("\(base) (Clean).\(ext)")
+            guard fm.fileExists(atPath: old.path) else { continue }
+            let new = cleanedURL(forFileName: fileName, style: .clean, in: folder, fileExtension: ext)
+            if !fm.fileExists(atPath: new.path) { try? fm.moveItem(at: old, to: new) }
+        }
     }
 
     private static func cleanedURL(forFileName fileName: String, style: CleanOptions.Style, in folder: URL, fileExtension: String) -> URL {

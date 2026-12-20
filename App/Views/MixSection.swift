@@ -29,7 +29,7 @@ struct MixSection: View {
             }
             .toggleStyle(.flatSwitch)
             .padding(.vertical, 10)
-            .help("Check you're only removing room and noise, not parts of your voice. Doesn't change the cleaned copy.")
+            .help("Check you're only removing room and noise, not parts of your voice. Doesn't change the cleaned take.")
         }
     }
 
