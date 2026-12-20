@@ -32,7 +32,9 @@ public enum NaturalChain {
         /// `NoiseReduction` for the usual values.
         public var noiseReductionDB: Double = NoiseReduction.medium
         /// Most the final limiter may take off the loudest peaks, in dB.
-        public var maxLimitingDB: Double = 6
+        /// Past about 3 dB a speaking voice starts to sound crunchy, so a
+        /// quiet take lands a little under the target instead.
+        public var maxLimitingDB: Double = 3
         /// How much of the restored (Sidon) voice to use, 0–1. 0 turns
         /// restoration off; it also needs a restorer.
         public var restoreMix: Double = 0

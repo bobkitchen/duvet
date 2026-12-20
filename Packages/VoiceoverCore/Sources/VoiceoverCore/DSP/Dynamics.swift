@@ -132,7 +132,7 @@ public struct TruePeakLimiter: Sendable {
     public var lookahead: Double
     public var release: Double
 
-    public init(ceilingDB: Double, lookahead: Double = 0.005, release: Double = 0.08) {
+    public init(ceilingDB: Double, lookahead: Double = 0.008, release: Double = 0.15) {
         self.ceilingDB = ceilingDB
         self.lookahead = lookahead
         self.release = release
@@ -158,7 +158,9 @@ public struct TruePeakLimiter: Sendable {
             needed[i] = gain
         }
 
-        let smoothed = Self.movingAverage(needed, radius: reach / 2)
+        // Ramp over the whole lookahead (16 ms at the default), longer than
+        // one cycle of a low voice, so the gain change doesn't distort it.
+        let smoothed = Self.movingAverage(needed, radius: reach)
         var deepest: Float = 1
         for i in 0..<n {
             samples[i] *= smoothed[i]
