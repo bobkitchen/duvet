@@ -300,6 +300,7 @@ final class RecorderModel {
             meter.resetClip()
             elapsed = 0
             roomToneFrames = 0
+            liveLevels = []
         } catch {
             fail(error)
             updateEngineForIdle()
@@ -441,7 +442,17 @@ final class RecorderModel {
             // Counted from when the countdown ends: the room tone is hidden.
             elapsed = max(0, Double(sample.framesWritten - roomToneFrames) / AudioRecorder.fileSampleRate)
         }
+        if phase == .recording {
+            // The take as it's being recorded, for the live waveform: peak
+            // in dB mapped to 0...1, one value per buffer.
+            let db = 20 * log10(max(sample.peak, 1e-6))
+            liveLevels.append(min(1, max(0, (db + 60) / 60)))
+            if liveLevels.count > 4000 { liveLevels.removeFirst(liveLevels.count - 4000) }
+        }
     }
+
+    /// The take being recorded, as levels for the live waveform.
+    private(set) var liveLevels: [Float] = []
 
     /// Between takes the input runs only while "Check level" is on, so the
     /// mic indicator isn't lit for no reason.
