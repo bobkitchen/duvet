@@ -38,8 +38,10 @@ packages:
     url: https://github.com/FluidInference/FluidAudio
     from: "0.18.0"
 
-targets:
-  Duvet:
+targetTemplates:
+  # Everything the two app targets share. Duvet adds Sparkle for direct
+  # downloads; Duvet App Store leaves it out (the App Store updates apps itself).
+  DuvetApp:
     type: application
     platform: macOS
     sources:
@@ -49,7 +51,6 @@ targets:
         buildPhase: resources
     dependencies:
       - package: DuvetCore
-      - package: Sparkle
       - package: MCP
       - package: FluidAudio
       # The relay that assistants (Claude Desktop, Claude Code…) launch to reach the app.
@@ -74,6 +75,20 @@ targets:
         # macOS 26's Dock reads the icon from the asset catalog (CFBundleIconName);
         # Duvet.icns stays as the fallback for Finder and older systems.
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+
+targets:
+  Duvet:
+    templates: [DuvetApp]
+    dependencies:
+      - package: Sparkle
+
+  # The same app for TestFlight and the Mac App Store: no Sparkle.
+  Duvet App Store:
+    templates: [DuvetApp]
+    settings:
+      base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: APP_STORE
+
 
   # A tiny stdio relay: an assistant launches it, and it passes MCP messages to
   # and from the running app over a socket in the shared app group container.
@@ -111,5 +126,14 @@ schemes:
       config: Debug
       targets:
         - package: DuvetCore/DuvetCoreTests
+    archive:
+      config: Release
+
+  Duvet App Store:
+    build:
+      targets:
+        Duvet App Store: all
+    run:
+      config: Debug
     archive:
       config: Release

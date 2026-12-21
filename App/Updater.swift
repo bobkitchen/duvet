@@ -1,11 +1,19 @@
 import Foundation
+#if !APP_STORE
 import Sparkle
+#endif
 
 /// Software updates through Sparkle, from the appcast attached to the
 /// latest GitHub release. Off in builds without an update key, so a
 /// development build never offers to replace itself.
 @MainActor @Observable
 final class Updater {
+    #if APP_STORE
+    // The App Store build updates through the App Store.
+    var isAvailable: Bool { false }
+    func checkForUpdates() {}
+    var automaticallyChecks = false
+    #else
     @ObservationIgnored private let controller: SPUStandardUpdaterController?
 
     init() {
@@ -33,4 +41,5 @@ final class Updater {
             }
         }
     }
+    #endif
 }
