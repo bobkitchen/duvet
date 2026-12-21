@@ -2,26 +2,21 @@ import SwiftUI
 import VoiceoverCore
 
 extension TranscriptStore {
-    /// Suggested cuts for `take`: retakes and fillers from its words, and
-    /// long pauses from its audio (once found), inside its trim.
+    /// Everything Tidy Up found in `take`, inside its trim (empty until it
+    /// has run).
     func suggestions(for take: Take) -> [EditSuggestions.Suggestion] {
-        let words = words(for: take.id)
-        let wordCuts = words.isEmpty ? [] :
-            EditSuggestions.find(in: words, within: Self.keptRange(of: take)).filter { $0.kind != .pause }
-        let pauses = (pauses[take.id]?.found ?? []).filter { pause in
-            !wordCuts.contains { $0.start < pause.end && pause.start < $0.end }
-        }
-        return (wordCuts + pauses).sorted { $0.start < $1.start }
+        let range = Self.keptRange(of: take)
+        return (tidied[take.id]?.found ?? []).filter { $0.start >= range.lowerBound - 0.01 && $0.end <= range.upperBound + 0.01 }
     }
-}
 
-extension TranscriptStore {
-    /// Suggestions not yet cut or kept.
+    /// Suggestions still to deal with: not cut, not kept, and of a kind
+    /// that's switched on.
     func pendingSuggestions(for take: Take) -> [EditSuggestions.Suggestion] {
         let cuts = (take.cuts ?? []).map(\.seconds)
         let kept = Set(take.keptSuggestions ?? [])
         return suggestions(for: take).filter { s in
-            !kept.contains(s.id) && !cuts.contains { $0.lowerBound < s.end && s.start < $0.upperBound }
+            !offKinds.contains(s.kind) && !kept.contains(s.id)
+                && !cuts.contains { $0.lowerBound < s.end && s.start < $0.upperBound }
         }
     }
 }
@@ -32,3 +27,30 @@ extension EditSuggestions.Suggestion {
     }
 }
 
+extension TakeCut.Kind {
+    /// The kinds Tidy Up finds, in the order they're shown.
+    static let tidyKinds: [TakeCut.Kind] = [.retake, .fumble, .filler, .pause, .breath]
+
+    func count(_ n: Int) -> String {
+        switch self {
+        case .retake: n == 1 ? "Retake" : "Retakes"
+        case .fumble: n == 1 ? "Fumble" : "Fumbles"
+        case .filler: n == 1 ? "Um or uh" : "Ums and uhs"
+        case .pause: n == 1 ? "Long pause" : "Long pauses"
+        case .breath: n == 1 ? "Breath" : "Breaths"
+        case .words: "Words"
+        }
+    }
+
+    /// What the kind means, for its tick box's help.
+    var explanation: String {
+        switch self {
+        case .retake: "A phrase started, then said again: the earlier attempt is cut"
+        case .fumble: "A sound with no word on it, like an “um” the transcriber left out"
+        case .filler: "“Um”, “uh” and the like, as transcribed"
+        case .pause: "Pauses are shortened, not removed: a little more is kept after a sentence"
+        case .breath: "Audible breaths between phrases. Usually best left in"
+        case .words: "Words you removed"
+        }
+    }
+}

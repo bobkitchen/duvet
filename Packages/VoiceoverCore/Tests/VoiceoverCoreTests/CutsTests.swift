@@ -139,3 +139,58 @@ struct PauseFinderTests {
         #expect(abs(pauses[1].end - Double(x.count) / rate) < 0.03)
     }
 }
+
+@Suite("Tidy up")
+struct TidyTests {
+    static let rate = 16_000.0
+    static func noise(_ s: Double, _ amp: Float) -> [Float] { (0..<Int(s * rate)).map { _ in Float.random(in: -amp...amp) } }
+    static func voice(_ s: Double) -> [Float] { (0..<Int(s * rate)).map { Float(sin(Double($0) * 0.07)) * 0.3 } }
+    static func word(_ text: String, _ start: Double, _ end: Double) -> WordCheck.Word {
+        WordCheck.Word(text: text, start: start, end: end)
+    }
+
+    /// Room tone; "Hello there." ; 1.2 s pause; "We went" ; an "um" with no
+    /// word; a breath; "home" ; trailing silence.
+    static let audio: [Float] = noise(2, 0.002) + voice(1.5) + noise(1.2, 0.002) + voice(1) + noise(0.3, 0.002)
+        + voice(0.3) + noise(0.3, 0.002) + noise(0.3, 0.03) + noise(0.3, 0.002) + voice(1) + noise(1, 0.002)
+    static let words = [word("Hello", 2.0, 2.7), word("there.", 2.8, 3.5), word("We", 4.7, 5.0),
+                        word("went", 5.1, 5.7), word("home", 7.2, 8.2)]
+    static var range: ClosedRange<Double> { 2...(Double(audio.count) / rate) }
+
+    @Test func findsEverythingInOnePass() {
+        let found = Tidy.find(Self.audio, sampleRate: Self.rate, within: Self.range, roomTone: 0..<32_000,
+                              words: Self.words, strength: .normal)
+        let kinds = found.map(\.kind)
+        #expect(kinds == [.pause, .fumble, .breath, .pause], "\(found)")
+        guard kinds.count == 4 else { return }
+        // After a full stop, 0.6 s of the 1.2 s pause stays.
+        #expect(abs((found[0].end - found[0].start) - 0.6) < 0.08)
+        #expect(abs(found[0].span - 1.2) < 0.06)
+        #expect(found[1].start > 5.7 && found[1].end < 6.6)
+        #expect(found[2].start > 6.3 && found[2].end < 7.2)
+        #expect(found[2].kept == "home")
+        // The trailing pause runs to the end.
+        #expect(abs(found[3].end - Self.range.upperBound) < 0.03)
+        #expect(found.allSatisfy { !$0.rough })
+    }
+
+    @Test func gentleLeavesSoundsAlone() {
+        let found = Tidy.find(Self.audio, sampleRate: Self.rate, within: Self.range, roomTone: 0..<32_000,
+                              words: Self.words, strength: .gentle)
+        #expect(found.map(\.kind) == [.pause])
+    }
+
+    @Test func pausesKeepMoreAfterASentence() {
+        #expect(Tidy.keep(after: Self.word("there.", 0, 1)) == Tidy.keptAfterSentence)
+        #expect(Tidy.keep(after: Self.word("today,", 0, 1)) == Tidy.keptAfterComma)
+        #expect(Tidy.keep(after: Self.word("going", 0, 1)) == Tidy.keptMidPhrase)
+        #expect(Tidy.keep(after: nil) == Tidy.keptMidPhrase)
+    }
+
+    @Test func retakesStillComeFromTheWords() {
+        let words = [Self.word("I", 2.0, 2.2), Self.word("I", 2.3, 2.5), Self.word("went", 2.6, 3.0)]
+        let found = Tidy.find([Float](repeating: 0, count: 64_000), sampleRate: Self.rate, within: 0...4,
+                              words: words, strength: .normal)
+        #expect(found.map(\.kind) == [.retake])
+    }
+}

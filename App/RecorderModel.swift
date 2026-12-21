@@ -573,6 +573,16 @@ final class RecorderModel {
         reloadTakes()
     }
 
+    /// Undoes `keepSuggestion`.
+    func unkeepSuggestion(_ id: String, for take: Take) {
+        do {
+            try store.setKeptSuggestions(take, to: (take.keptSuggestions ?? []).filter { $0 != id })
+        } catch {
+            fail(error)
+        }
+        reloadTakes()
+    }
+
     /// Takes being searched for where the voice starts and ends.
     private(set) var trimming: Set<UUID> = []
 

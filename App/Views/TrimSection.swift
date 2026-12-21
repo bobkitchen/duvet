@@ -13,8 +13,9 @@ struct TrimSection: View {
     /// The kept range, Trim Silence and so on underneath; off when the Edit
     /// tab shows them (`TrimControls`).
     var showsControls = true
-    /// The Edit tab: words can be selected and removed.
-    var editing = false
+    /// The line of words under the waveform; off in the editor, where the
+    /// Edit tab shows the words itself.
+    var showsWords = true
 
     /// The handles while being dragged, in seconds; nil when not dragging.
     @State private var dragging: ClosedRange<Double>?
@@ -46,7 +47,9 @@ struct TrimSection: View {
             VStack(spacing: 3) {
                 strip
                 ruler
-                WordLane(take: take, duration: duration, kept: kept, editing: editing)
+                if showsWords {
+                    WordLane(take: take, duration: duration, kept: kept)
+                }
             }
             if showsControls {
             HStack(spacing: 8) {
@@ -394,20 +397,24 @@ private struct Playhead: View {
 /// The take's words under the waveform, as text that reads in order. While
 /// it plays, the words already said turn dark and the word being said is
 /// bold; click a word to play from it.
-private struct WordLane: View {
+struct WordLane: View {
     @Environment(RecorderModel.self) private var model
     @Environment(TranscriptStore.self) private var transcripts
     let take: Take
     let duration: Double
     let kept: ClosedRange<Double>
+    /// The Edit tab: words can be selected and removed, and Tidy Up's
+    /// wordless finds (pauses, fumbles, breaths) appear as markers.
     var editing = false
 
     @State private var width: CGFloat = 0
     /// The word a drag started on.
     @State private var anchor: Int?
 
-    private static let font = NSFont.systemFont(ofSize: 12)
-    private static let rowHeight: CGFloat = 17
+    /// Bigger in the Edit tab, where the words are what you edit.
+    private var size: CGFloat { editing ? 15 : 12 }
+    private var font: NSFont { NSFont.systemFont(ofSize: size) }
+    private var rowHeight: CGFloat { editing ? 26 : 17 }
 
     struct Placed {
         var word: WordCheck.Word
@@ -422,13 +429,14 @@ private struct WordLane: View {
             Text("Transcribing…")
                 .font(.system(size: 12))
                 .foregroundStyle(Color.flatInk3)
-                .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: rowHeight, alignment: .leading)
         default:
             EmptyView()
         }
     }
 
-    /// A word, or (in the Edit tab) a marker for a long pause between words.
+    /// A word, or (in the Edit tab) a marker for something found between
+    /// the words: a long pause, a wordless fumble, a breath.
     struct Token {
         var word: WordCheck.Word
         var wordIndex: Int?
@@ -439,11 +447,15 @@ private struct WordLane: View {
         var tokens = words.enumerated().map { Token(word: $0.element, wordIndex: $0.offset) }
         guard editing else { return tokens }
         let kept = Set(take.keptSuggestions ?? [])
-        for pause in transcripts.suggestions(for: take) where pause.kind == .pause && !kept.contains(pause.id) {
-            let length = pause.end - pause.start + EditSuggestions.keptPause
-            let marker = Token(word: WordCheck.Word(text: String(format: "‖ %.1f s", length), start: pause.start, end: pause.end),
-                               pause: pause)
-            let at = tokens.firstIndex { $0.word.start >= pause.start } ?? tokens.count
+        for found in transcripts.suggestions(for: take)
+        where [.pause, .fumble, .breath].contains(found.kind) && !kept.contains(found.id) {
+            let label = switch found.kind {
+            case .pause: String(format: "‖ %.1f s", found.span)
+            case .fumble: "um?"
+            default: "breath"
+            }
+            let marker = Token(word: WordCheck.Word(text: label, start: found.start, end: found.end), pause: found)
+            let at = tokens.firstIndex { $0.word.start >= found.start } ?? tokens.count
             tokens.insert(marker, at: at)
         }
         return tokens
@@ -451,11 +463,16 @@ private struct WordLane: View {
 
     private func lane(_ words: [WordCheck.Word]) -> some View {
         let tokens = tokens(words)
-        let placed = Self.layout(tokens.map(\.word), width: width)
-        let height = (placed.map(\.rect.maxY).max() ?? Self.rowHeight)
+        let placed = Self.layout(tokens.map(\.word), width: width, font: font, rowHeight: rowHeight)
+        let height = (placed.map(\.rect.maxY).max() ?? rowHeight)
         let time = model.playhead(for: take)
         let cuts = (take.cuts ?? []).map(\.seconds)
         let suggested = transcripts.pendingSuggestions(for: take).map { $0.start...$0.end }
+        let focused = editing ? transcripts.suggestions(for: take).first { $0.id == transcripts.reviewing } : nil
+        func outline(_ rect: CGRect, _ context: GraphicsContext) {
+            context.stroke(Path(roundedRect: rect.insetBy(dx: -3, dy: 3), cornerRadius: 5),
+                           with: .color(Color.flatWarn), lineWidth: 1.5)
+        }
         let selected = model.wordSelection.flatMap { $0.takeID == take.id ? $0.words : nil }
         /// The word a token stands for (a pause: the word after it, or before at the end).
         func wordIndex(_ token: Int) -> Int {
@@ -467,15 +484,18 @@ private struct WordLane: View {
                 let token = tokens[index]
                 let middle = (item.word.start + item.word.end) / 2
                 let isCut = cuts.contains { $0.contains(middle) }
-                if token.pause != nil {
-                    let color = isCut ? Color.flatInk3 : Color.flatWarn
-                    context.fill(Path(roundedRect: item.rect.insetBy(dx: -3, dy: 1.5), cornerRadius: 4),
-                                 with: .color(color.opacity(isCut ? 0.08 : 0.14)))
+                if let found = token.pause {
+                    let off = transcripts.offKinds.contains(found.kind)
+                    let color = isCut || off ? Color.flatInk3 : Color.flatWarn
+                    context.fill(Path(roundedRect: item.rect.insetBy(dx: -3, dy: editing ? 4 : 1.5), cornerRadius: 5),
+                                 with: .color(color.opacity(isCut || off ? 0.08 : 0.14)))
                     let text = Text(item.word.text)
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: size - 2, weight: .medium))
+                        .italic(found.kind == .fumble)
                         .strikethrough(isCut)
                         .foregroundStyle(color)
                     context.draw(text, at: CGPoint(x: item.rect.minX, y: item.rect.midY), anchor: .leading)
+                    if found.id == focused?.id { outline(item.rect, context) }
                     continue
                 }
                 let isSuggested = !isCut && suggested.contains { $0.contains(middle) }
@@ -484,22 +504,25 @@ private struct WordLane: View {
                 if let time { color = item.word.start <= time ? .flatInk : .flatInk3 }
                 let current = time.map { item.word.start <= $0 && $0 < item.word.end } ?? false
                 if current {
-                    context.fill(Path(roundedRect: item.rect.insetBy(dx: -3, dy: 0), cornerRadius: 4),
+                    context.fill(Path(roundedRect: item.rect.insetBy(dx: -3, dy: editing ? 2 : 0), cornerRadius: 4),
                                  with: .color(Color.flatInk.opacity(0.1)))
                 }
                 if isSuggested {
                     color = .flatWarn
                     if editing {
-                        context.fill(Path(roundedRect: item.rect.insetBy(dx: -2, dy: 1), cornerRadius: 3),
-                                     with: .color(Color.flatWarn.opacity(0.12)))
+                        context.fill(Path(roundedRect: item.rect.insetBy(dx: -2, dy: 3), cornerRadius: 4),
+                                     with: .color(Color.flatWarn.opacity(0.14)))
                     }
                 }
+                if let focused, token.pause == nil, focused.start < middle, middle < focused.end {
+                    outline(item.rect, context)
+                }
                 if let selected, let w = token.wordIndex, selected.contains(w) {
-                    context.fill(Path(roundedRect: item.rect.insetBy(dx: -3, dy: 0), cornerRadius: 3),
+                    context.fill(Path(roundedRect: item.rect.insetBy(dx: -3, dy: editing ? 2 : 0), cornerRadius: 4),
                                  with: .color(Color.flatInk.opacity(0.16)))
                 }
                 let text = Text(item.word.text)
-                    .font(.system(size: 12))
+                    .font(.system(size: size))
                     .strikethrough(isCut)
                     .foregroundStyle(cut ? color.opacity(0.45) : color)
                 context.draw(text, at: CGPoint(x: item.rect.minX, y: item.rect.midY), anchor: .leading)
@@ -544,7 +567,7 @@ private struct WordLane: View {
         .accessibilityLabel("Words")
         .accessibilityValue(words.map(\.text).joined(separator: " "))
         .help(editing
-              ? "Click or drag across words to select them, then press Delete to remove them. Click a pause (‖) to shorten it. Click anything crossed out to put it back."
+              ? "Click or drag across words to select them, then press Delete to remove them. Click a marker (a pause, “um?”, a breath) to cut it. Click anything crossed out to put it back."
               : "Click a word to play from it")
     }
 
@@ -567,7 +590,7 @@ private struct WordLane: View {
     }
 
     /// Wraps the words into lines across the full width, like a paragraph.
-    static func layout(_ words: [WordCheck.Word], width: CGFloat) -> [Placed] {
+    static func layout(_ words: [WordCheck.Word], width: CGFloat, font: NSFont, rowHeight: CGFloat) -> [Placed] {
         guard width > 0 else { return [] }
         let space = ceil((" " as NSString).size(withAttributes: [.font: font]).width) + 1
         var placed: [Placed] = []

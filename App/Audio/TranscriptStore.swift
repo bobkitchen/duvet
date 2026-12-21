@@ -24,27 +24,45 @@ final class TranscriptStore {
 
     func state(for id: UUID) -> State? { states[id] }
 
-    /// Long pauses found in each take's audio (`PauseFinder`), and the
-    /// settings they were found with.
-    private(set) var pauses: [UUID: (key: String, found: [EditSuggestions.Suggestion])] = [:]
-    private(set) var findingPauses: Set<UUID> = []
+    /// What Tidy Up found in each take, and the settings it was found with.
+    private(set) var tidied: [UUID: (key: String, found: [EditSuggestions.Suggestion])] = [:]
+    private(set) var tidying: Set<UUID> = []
+    /// The suggestion being reviewed in the Edit tab, outlined in the words.
+    var reviewing: String?
 
-    /// Listens to the take for pauses longer than `longerThan`, inside its trim.
-    func findPauses(in take: Take, url: URL, longerThan: Double, force: Bool = false) async {
+    /// Kinds of find left out of Tidy Up's suggestions (breaths, by default).
+    var offKinds: Set<TakeCut.Kind> = TranscriptStore.savedOffKinds() {
+        didSet { UserDefaults.standard.set(offKinds.map(\.rawValue).sorted(), forKey: "tidyOffKinds") }
+    }
+
+    private static func savedOffKinds() -> Set<TakeCut.Kind> {
+        guard let saved = UserDefaults.standard.stringArray(forKey: "tidyOffKinds") else { return [.breath] }
+        return Set(saved.compactMap(TakeCut.Kind.init(rawValue:)))
+    }
+
+    /// One pass over the take, inside its trim: retakes and fillers in the
+    /// words; pauses, wordless sounds and breaths in the audio. Runs once the
+    /// words are in (or known to be unavailable).
+    func tidyUp(_ take: Take, url: URL, strength: Tidy.Strength, force: Bool = false) async {
+        let words: [WordCheck.Word]
+        switch states[take.id] {
+        case .ready(let ready): words = ready
+        case .unavailable: words = []
+        case .transcribing, nil: return
+        }
         let range = Self.keptRange(of: take)
-        let key = "\(longerThan)-\(range.lowerBound)-\(range.upperBound)"
-        guard force || pauses[take.id]?.key != key, !findingPauses.contains(take.id) else { return }
-        findingPauses.insert(take.id)
-        defer { findingPauses.remove(take.id) }
-        let words = words(for: take.id)
+        let key = "\(strength.rawValue)-\(range.lowerBound)-\(range.upperBound)-\(words.count)"
+        guard force || tidied[take.id]?.key != key, !tidying.contains(take.id) else { return }
+        tidying.insert(take.id)
+        defer { tidying.remove(take.id) }
         let found = await Task.detached(priority: .userInitiated) { () -> [EditSuggestions.Suggestion] in
             guard let samples = try? CleanRenderer.readMono(url) else { return [] }
             let region = take.region(totalFrames: samples.count)
             let tone = region.roomToneFrames > 0 ? region.roomToneStart..<(region.roomToneStart + region.roomToneFrames) : nil
-            return PauseFinder.find(samples, sampleRate: CleanRenderer.sampleRate, within: range,
-                                    roomTone: tone, longerThan: longerThan, words: words)
+            return Tidy.find(samples, sampleRate: CleanRenderer.sampleRate, within: range,
+                             roomTone: tone, words: words, strength: strength)
         }.value
-        pauses[take.id] = (key, found)
+        tidied[take.id] = (key, found)
     }
 
     /// The part of a take that's kept: after its room tone, inside its trim.

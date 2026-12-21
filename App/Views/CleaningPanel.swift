@@ -44,7 +44,7 @@ private struct TakeCleaningPanel: View {
                     header
                         .padding(.bottom, 14)
 
-                    TrimSection(take: take, showsControls: false, editing: tab == .edit)
+                    TrimSection(take: take, showsControls: false, showsWords: false)
 
                     FlatSegmentedPicker(label: "Editor", selection: $tab, options: EditorTab.allCases) { $0.title }
                         .frame(maxWidth: 300)
