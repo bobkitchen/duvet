@@ -21,6 +21,8 @@ struct AboutWindow: View {
              licence: "MIT", file: "Sidon"),
         Part(name: "NVIDIA RE-USE", detail: "Deep style, downloaded when first used. © NVIDIA Corporation.",
              licence: "OpenMDW 1.1", file: "RE-USE-LICENSE"),
+        Part(name: "Parakeet TDT 0.6B v3", detail: "Transcribes the words, downloaded when first used. © NVIDIA Corporation. Core ML conversion and FluidAudio by FluidInference (Apache 2.0).",
+             licence: "CC BY 4.0", file: "Parakeet"),
         Part(name: "Sparkle", detail: "Software updates. © Andy Matuschak and the Sparkle Project, with bsdiff, sais-lite and ed25519.",
              licence: "MIT and others", file: "Sparkle"),
     ]

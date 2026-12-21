@@ -34,6 +34,9 @@ packages:
   MCP:
     url: https://github.com/modelcontextprotocol/swift-sdk
     from: "1.0.0"
+  FluidAudio:
+    url: https://github.com/FluidInference/FluidAudio
+    from: "0.18.0"
 
 targets:
   Voiceover:
@@ -48,6 +51,7 @@ targets:
       - package: VoiceoverCore
       - package: Sparkle
       - package: MCP
+      - package: FluidAudio
       # The relay that assistants (Claude Desktop, Claude Code…) launch to reach the app.
       - target: voiceover-mcp
         embed: true

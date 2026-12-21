@@ -164,7 +164,7 @@ struct TidyTests {
         #expect(kinds == [.pause, .fumble, .breath, .pause], "\(found)")
         guard kinds.count == 4 else { return }
         // After a full stop, 0.6 s of the 1.2 s pause stays.
-        #expect(abs((found[0].end - found[0].start) - 0.6) < 0.08)
+        #expect(abs((found[0].end - found[0].start) - 0.6) < 0.08, "\(found)")
         #expect(abs(found[0].span - 1.2) < 0.06)
         #expect(found[1].start > 5.7 && found[1].end < 6.6)
         #expect(found[2].start > 6.3 && found[2].end < 7.2)
@@ -230,5 +230,33 @@ struct HesitationTests {
         let found = Tidy.find(x, sampleRate: Self.rate, within: 2...(Double(x.count) / Self.rate),
                               roomTone: 0..<32_000, words: words, strength: .thorough)
         #expect(found.allSatisfy { $0.kind != TakeCut.Kind.fumble }, "\(found)")
+    }
+}
+
+@Suite("Words from transcriber pieces")
+struct TokenWordsTests {
+    @Test func piecesJoinIntoWords() {
+        let tokens: [WordCheck.Token] = [
+            .init(text: "▁K", start: 4.88, end: 5.04), .init(text: "it", start: 5.04, end: 5.2),
+            .init(text: "chen", start: 5.2, end: 5.36), .init(text: " spe", start: 5.52, end: 5.6),
+            .init(text: "aking", start: 5.6, end: 5.76), .init(text: ".", start: 5.76, end: 5.84),
+            .init(text: " I", start: 5.84, end: 5.92), .init(text: "'", start: 5.92, end: 6.0), .init(text: "m", start: 6.0, end: 6.08),
+        ]
+        let words = WordCheck.words(from: tokens)
+        #expect(words.map(\.text) == ["Kitchen", "speaking.", "I'm"])
+        #expect(words[0].start == 4.88 && words[0].end == 5.36)
+        // The full stop doesn't stretch the word.
+        #expect(words[1].end == 5.76)
+        #expect(words[2].end == 6.08)
+    }
+
+    @Test func blanksAndStrayPunctuationAreHandled() {
+        let tokens: [WordCheck.Token] = [
+            .init(text: "<blank>", start: 0, end: 0.1), .init(text: "▁Um", start: 6.0, end: 6.32),
+            .init(text: "▁,", start: 6.48, end: 6.64), .init(text: "▁today", start: 6.64, end: 7.04),
+        ]
+        let words = WordCheck.words(from: tokens)
+        #expect(words.map(\.text) == ["Um,", "today"])
+        #expect(words[0].end == 6.32)
     }
 }

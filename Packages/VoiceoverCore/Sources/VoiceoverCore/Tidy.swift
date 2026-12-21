@@ -53,13 +53,21 @@ public enum Tidy {
         let pauses = PauseFinder.find(in: track, longerThan: strength.pauseLongerThan, words: inside) { before in
             keep(after: before)
         }
-        for pause in pauses where !found.contains(where: { overlaps($0, pause) && $0.kind != .breath }) {
+        for var pause in pauses {
+            // A pause running into something else found (an "um" right after
+            // it, say) stops short of it rather than being lost.
+            for other in found where other.kind != .breath && overlaps(other, pause) {
+                if other.start > pause.start { pause.end = min(pause.end, other.start - 0.06) }
+                if other.end < pause.end { pause.start = max(pause.start, other.end + 0.06) }
+                if other.start <= pause.start && other.end >= pause.end { pause.end = pause.start }
+            }
+            guard pause.end - pause.start >= 0.15 else { continue }
             // A pause swallows a breath inside it.
             found.removeAll { $0.kind == .breath && overlaps($0, pause) }
             found.append(pause)
         }
         return found.map { suggestion in
-            var smoothed = smooth(suggestion, in: track)
+            var smoothed = smooth(outToQuiet(suggestion, in: track, words: words), in: track)
             // The track starts on a 20 ms frame; keep cuts inside the range.
             smoothed.start = max(smoothed.start, within.lowerBound)
             smoothed.end = min(smoothed.end, within.upperBound)
@@ -169,6 +177,30 @@ public enum Tidy {
     /// Moves each edge of a cut to the quietest moment within 60 ms, so the
     /// join falls in a gap; if an edge still lands in the voice the cut is
     /// marked rough.
+    /// A word's times can stop short of its sound (a held "ummm" outlasts
+    /// the time it's given), so a cut made from words that ends on voice is
+    /// taken on into the gap before the next word, to where it goes quiet.
+    static func outToQuiet(_ suggestion: EditSuggestions.Suggestion, in track: LevelTrack,
+                           words: [WordCheck.Word]) -> EditSuggestions.Suggestion {
+        guard suggestion.kind == .filler || suggestion.kind == .retake else { return suggestion }
+        let quiet = track.threshold(0.35)
+        let frame = Double(track.hop) / track.sampleRate
+        var result = suggestion
+        if let next = words.first(where: { $0.start >= suggestion.end - 0.05 }) {
+            let limit = min(next.start - 0.02, suggestion.end + 0.4)
+            var i = track.index(at: suggestion.end)
+            while i < track.levels.count, track.seconds(i) < limit, track.levels[i] >= quiet { i += 1 }
+            if i > track.index(at: suggestion.end), track.seconds(i) < limit { result.end = track.seconds(i) + frame / 2 }
+        }
+        if let previous = words.last(where: { $0.end <= suggestion.start + 0.05 }) {
+            let limit = max(previous.end + 0.02, suggestion.start - 0.4)
+            var i = track.index(at: suggestion.start)
+            while i > 0, track.seconds(i) > limit, track.levels[i] >= quiet { i -= 1 }
+            if i < track.index(at: suggestion.start), track.seconds(i) > limit { result.start = track.seconds(i) + frame / 2 }
+        }
+        return result
+    }
+
     static func smooth(_ suggestion: EditSuggestions.Suggestion, in track: LevelTrack) -> EditSuggestions.Suggestion {
         let reach = 3  // frames of 20 ms
         func quietest(near seconds: Double, limit: ClosedRange<Double>) -> Double {
