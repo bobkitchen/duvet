@@ -12,14 +12,10 @@ struct LevelMeterView: View {
     let isActive: Bool
 
     static let minDB: Float = -60
-    static let ticks: [Float] = [-60, -40, -30]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            bar
-            scale
-        }
-        .opacity(isActive ? 1 : 0.5)
+        bar
+            .opacity(isActive ? 1 : 0.45)
         .accessibilityElement()
         .accessibilityLabel("Input level")
         .accessibilityValue(isActive ? "\(Int(meter.heldPeakDB.rounded())) dB peak, \(meter.zone.advice)" : "Off")
@@ -32,7 +28,7 @@ struct LevelMeterView: View {
                 Rectangle().fill(Color.flatFill)
 
                 Rectangle()
-                    .fill(Color.flatGood.opacity(0.2))
+                    .fill(Color.flatGood.opacity(0.28))
                     .frame(width: x(LevelZone.hotFromDB, width) - x(LevelZone.goodFromDB, width))
                     .offset(x: x(LevelZone.goodFromDB, width))
 
@@ -52,45 +48,16 @@ struct LevelMeterView: View {
                         .opacity(meter.heldPeakDB > Self.minDB ? 1 : 0)
                 }
             }
-            .clipShape(.rect(cornerRadius: 3))
+            .clipShape(.rect(cornerRadius: 5))
             .animation(.linear(duration: 0.08), value: meter)
         }
-        .frame(height: 6)
-    }
-
-    private var scale: some View {
-        GeometryReader { geometry in
-            let width = geometry.size.width
-            ZStack(alignment: .topLeading) {
-                // The dB numbers only fit a wide meter.
-                if width >= 360 {
-                    ForEach(Self.ticks, id: \.self) { tick in
-                        label("\(Int(tick))", color: .flatInk3)
-                            .position(x: max(10, x(tick, width)), y: 7)
-                    }
-                }
-                label(meter.isClipping ? "Too loud" : "Good level", color: meter.isClipping ? .flatRecord : .flatGood)
-                    .position(x: (x(LevelZone.goodFromDB, width) + x(LevelZone.hotFromDB, width)) / 2, y: 7)
-                if width >= 360 {
-                    label("0 dB", color: .flatInk3)
-                        .position(x: width - 14, y: 7)
-                }
-            }
-        }
-        .frame(height: 14)
-    }
-
-    private func label(_ text: String, color: Color) -> some View {
-        Text(text)
-            .font(.flatCaption)
-            .foregroundStyle(color)
-            .monospacedDigit()
-            .fixedSize()
+        .frame(height: 10)
     }
 
     private var barColor: Color {
         switch meter.zone {
-        case .silent, .tooQuiet, .good: .flatInk
+        case .silent, .tooQuiet: .flatInk2
+        case .good: .flatGood
         case .hot: .flatWarn
         case .clipping: .flatRecord
         }

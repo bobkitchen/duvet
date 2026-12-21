@@ -223,15 +223,7 @@ private struct TakeRow: View {
                           : "\(check.differences.count) places where the cleaned take's words may differ. Click to compare.")
             }
 
-            if model.isCleaned(take) {
-                playButton(cleaned: true)
-            } else {
-                playButton(cleaned: false)
-                if !isCleaning {
-                    Button("Clean") { Task { await model.clean(take) } }
-                        .help("Clean with this take's settings, shown in the Editor")
-                }
-            }
+            playButton(cleaned: model.isCleaned(take))
 
             Menu {
                 actions
@@ -245,6 +237,15 @@ private struct TakeRow: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .accessibilityLabel("More actions for \(take.name)")
+
+            Button { model.moveToTrash(take) } label: {
+                Image(systemName: "trash")
+                    .imageScale(.small)
+                    .frame(width: 16)
+            }
+            .buttonStyle(.flatQuiet)
+            .help("Move to Trash. You can get it back from the Trash in Finder.")
+            .accessibilityLabel("Move \(take.name) to Trash")
         }
         .buttonStyle(.flat)
         .controlSize(.small)
