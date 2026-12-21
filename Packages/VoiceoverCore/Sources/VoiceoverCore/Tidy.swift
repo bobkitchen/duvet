@@ -111,6 +111,50 @@ public enum Tidy {
             found.append(EditSuggestions.Suggestion(kind: isBreath ? .breath : .fumble, start: start, end: end,
                                                     removed: "", kept: next))
         }
+        return found + hesitations(in: track, samples: samples, runs: runs, words: words, strength: strength)
+    }
+
+    /// How long a word can plausibly last: longer than this and the
+    /// transcriber has stretched it over something else.
+    static func plausibleLength(of word: WordCheck.Word) -> Double {
+        0.25 + 0.09 * Double(EditSuggestions.normalize(word.text).count)
+    }
+
+    /// "Uhhh"s hidden inside a word: the transcriber often stretches the
+    /// word after a hesitation back over it ("roads" lasting two seconds).
+    /// Inside such a word, a sustained, steady, voiced sound quieter than the
+    /// speech, with other speech beside it, is taken to be the hesitation.
+    static func hesitations(in track: LevelTrack, samples: [Float], runs: [Range<Int>], words: [WordCheck.Word],
+                            strength: Strength) -> [EditSuggestions.Suggestion] {
+        var found: [EditSuggestions.Suggestion] = []
+        let shortest = strength == .thorough ? 0.25 : 0.3
+        for word in words where word.end - word.start > plausibleLength(of: word) {
+            let span = (word.start - 0.05)...(word.end + 0.05)
+            let inside = runs.indices.filter {
+                track.seconds(runs[$0].upperBound) > word.start && track.seconds(runs[$0].lowerBound) < word.end
+            }
+            for index in inside {
+                let run = runs[index]
+                let a = track.seconds(run.lowerBound), b = track.seconds(run.upperBound)
+                guard span.contains(a), span.contains(b), b - a >= shortest, b - a <= 2.5 else { continue }
+                // The word itself must be somewhere else in its span.
+                let rest = inside.filter { $0 != index }.reduce(0.0) { total, other in
+                    let r = runs[other]
+                    return total + max(0, min(word.end, track.seconds(r.upperBound)) - max(word.start, track.seconds(r.lowerBound)))
+                }
+                guard rest >= 0.15 else { continue }
+                let levels = track.levels[run].sorted()
+                let median = levels[levels.count / 2]
+                let steady = Double(levels.filter { abs($0 - median) <= 4 }.count) / Double(levels.count)
+                guard median < track.speech - 3, (levels.last ?? median) < track.speech + 2, steady >= 0.7,
+                      zeroCrossingsPerSecond(samples, from: a, to: b, sampleRate: track.sampleRate) < 2500 else { continue }
+                // Out into the quiet either side, but not into the next sound.
+                let before = index > 0 ? track.seconds(runs[index - 1].upperBound) : track.seconds(0)
+                let after = index + 1 < runs.count ? track.seconds(runs[index + 1].lowerBound) : track.seconds(track.levels.count)
+                let start = max(before, a - 0.06), end = min(after, b + 0.06)
+                found.append(EditSuggestions.Suggestion(kind: .fumble, start: start, end: end, removed: "", kept: word.text))
+            }
+        }
         return found
     }
 

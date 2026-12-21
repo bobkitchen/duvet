@@ -455,7 +455,9 @@ struct WordLane: View {
             default: "breath"
             }
             let marker = Token(word: WordCheck.Word(text: label, start: found.start, end: found.end), pause: found)
-            let at = tokens.firstIndex { $0.word.start >= found.start } ?? tokens.count
+            // Before the word it comes before: the first word ending after
+            // it (a stretched word can start before it).
+            let at = tokens.firstIndex { $0.wordIndex != nil && $0.word.end > found.end - 0.05 } ?? tokens.count
             tokens.insert(marker, at: at)
         }
         return tokens
@@ -483,7 +485,7 @@ struct WordLane: View {
             for (index, item) in placed.enumerated() {
                 let token = tokens[index]
                 let middle = (item.word.start + item.word.end) / 2
-                let isCut = cuts.contains { $0.contains(middle) }
+                let isCut = token.pause == nil ? cuts.contains { Self.covers($0, item.word) } : cuts.contains { $0.contains(middle) }
                 if let found = token.pause {
                     let off = transcripts.offKinds.contains(found.kind)
                     let color = isCut || off ? Color.flatInk3 : Color.flatWarn
@@ -498,7 +500,7 @@ struct WordLane: View {
                     if found.id == focused?.id { outline(item.rect, context) }
                     continue
                 }
-                let isSuggested = !isCut && suggested.contains { $0.contains(middle) }
+                let isSuggested = !isCut && suggested.contains { Self.covers($0, item.word) }
                 let cut = !kept.contains(middle) || isCut
                 var color = Color.flatInk2
                 if let time { color = item.word.start <= time ? .flatInk : .flatInk3 }
@@ -514,7 +516,7 @@ struct WordLane: View {
                                      with: .color(Color.flatWarn.opacity(0.14)))
                     }
                 }
-                if let focused, token.pause == nil, focused.start < middle, middle < focused.end {
+                if let focused, token.pause == nil, Self.covers(focused.start...focused.end, item.word) {
                     outline(item.rect, context)
                 }
                 if let selected, let w = token.wordIndex, selected.contains(w) {
@@ -549,8 +551,9 @@ struct WordLane: View {
                 let token = tokens[hit]
                 let middle = (token.word.start + token.word.end) / 2
                 guard editing else { return model.play(take, at: token.word.start) }
-                if cuts.contains(where: { $0.contains(middle) }) {
-                    model.restoreCut(at: middle, for: take)
+                let covering = token.pause == nil ? cuts.first { Self.covers($0, token.word) } : cuts.first { $0.contains(middle) }
+                if let covering {
+                    model.restoreCut(at: (covering.lowerBound + covering.upperBound) / 2, for: take)
                 } else if let pause = token.pause {
                     model.wordSelection = nil
                     model.setCuts((take.cuts ?? []) + [pause.cut(sampleRate: CleanRenderer.sampleRate)], for: take)
@@ -576,6 +579,13 @@ struct WordLane: View {
             takeID: take.id, words: range,
             cut: EditSuggestions.cutRange(removing: range, of: words),
             text: words[range].map(\.text).joined(separator: " "))
+    }
+
+    /// Whether `range` takes out `word`: most of it, not just its middle,
+    /// since the transcriber can stretch a word over a pause or an "uhhh".
+    static func covers(_ range: ClosedRange<Double>, _ word: WordCheck.Word) -> Bool {
+        let length = max(word.end - word.start, 0.001)
+        return (min(range.upperBound, word.end) - max(range.lowerBound, word.start)) / length >= 0.6
     }
 
     /// The word under `point`; with `nearest`, the closest word on that line

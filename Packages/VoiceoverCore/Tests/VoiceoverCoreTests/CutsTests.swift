@@ -194,3 +194,41 @@ struct TidyTests {
         #expect(found.map(\.kind) == [.retake])
     }
 }
+
+@Suite("Hidden hesitations")
+struct HesitationTests {
+    static let rate = 16_000.0
+    static func silence(_ s: Double) -> [Float] { (0..<Int(s * rate)).map { _ in Float.random(in: -0.002...0.002) } }
+    /// Speech-like: a voice whose loudness rises and falls.
+    static func speech(_ s: Double) -> [Float] {
+        (0..<Int(s * rate)).map { i in
+            let t = Double(i) / rate
+            return Float(sin(Double(i) * 0.07) * 0.3 * (0.15 + 0.85 * abs(sin(.pi * t / 0.25))))
+        }
+    }
+    /// A held, quiet "uhhh".
+    static func uhh(_ s: Double) -> [Float] { (0..<Int(s * rate)).map { Float(sin(Double($0) * 0.06)) * 0.06 } }
+
+    @Test func anUhhInsideAStretchedWordIsFound() {
+        // "the", a held "uhhh", "roads" — with "roads" stretched back over the "uhhh".
+        let x = Self.silence(2) + Self.speech(0.4) + Self.silence(0.2) + Self.uhh(0.8) + Self.silence(0.15) + Self.speech(0.5) + Self.silence(0.4)
+        let words = [WordCheck.Word(text: "the", start: 2.0, end: 2.4), WordCheck.Word(text: "roads", start: 2.4, end: 4.05)]
+        let found = Tidy.find(x, sampleRate: Self.rate, within: 2...(Double(x.count) / Self.rate),
+                              roomTone: 0..<32_000, words: words, strength: .normal)
+        let fumbles = found.filter { $0.kind == .fumble }
+        #expect(fumbles.count == 1, "\(found)")
+        if let fumble = fumbles.first {
+            #expect(fumble.start > 2.45 && fumble.start < 2.65)
+            #expect(fumble.end > 3.35 && fumble.end < 3.6)
+            #expect(fumble.kept == "roads")
+        }
+    }
+
+    @Test func ordinaryWordsAreNotHesitations() {
+        let x = Self.silence(2) + Self.speech(0.4) + Self.silence(0.2) + Self.speech(0.5) + Self.silence(0.4)
+        let words = [WordCheck.Word(text: "the", start: 2.0, end: 2.4), WordCheck.Word(text: "roads", start: 2.4, end: 3.1)]
+        let found = Tidy.find(x, sampleRate: Self.rate, within: 2...(Double(x.count) / Self.rate),
+                              roomTone: 0..<32_000, words: words, strength: .thorough)
+        #expect(found.allSatisfy { $0.kind != TakeCut.Kind.fumble }, "\(found)")
+    }
+}
