@@ -28,7 +28,7 @@ struct ChangeEditor: View {
     private let shortest = 0.03
     private var duration: Double { max(take.duration ?? 0, 0.01) }
     private var range: ClosedRange<Double> { dragging ?? item.range }
-    private var shown: ClosedRange<Double> { window ?? Self.window(around: item.range, duration: duration) }
+    private var shown: ClosedRange<Double> { window ?? Self.window(around: item.range, duration: duration, from: take.hiddenLeadSeconds) }
     private var url: URL { model.url(for: take) }
 
     var body: some View {
@@ -41,7 +41,7 @@ struct ChangeEditor: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 8)
-                Text(String(format: "%@ – %@ · %.2f s", TrimSection.format(range.lowerBound), TrimSection.format(range.upperBound),
+                Text(String(format: "%@ – %@ · %.2f s", TrimSection.format(range.lowerBound - take.hiddenLeadSeconds), TrimSection.format(range.upperBound - take.hiddenLeadSeconds),
                             range.upperBound - range.lowerBound))
                     .font(.flatMeta)
                     .monospacedDigit()
@@ -96,14 +96,14 @@ struct ChangeEditor: View {
         .onChange(of: item.range, initial: true) { _, new in
             // A new change, or edges moved near the sides: show it afresh.
             if let window, new.lowerBound > window.lowerBound + 0.15, new.upperBound < window.upperBound - 0.15 { return }
-            window = Self.window(around: new, duration: duration)
+            window = Self.window(around: new, duration: duration, from: take.hiddenLeadSeconds)
         }
         .task(id: url) { await waveforms.loadDetail(url) }
     }
 
-    static func window(around range: ClosedRange<Double>, duration: Double) -> ClosedRange<Double> {
+    static func window(around range: ClosedRange<Double>, duration: Double, from start: Double = 0) -> ClosedRange<Double> {
         let pad = max(1.0, (range.upperBound - range.lowerBound) * 0.6)
-        let lower = max(0, range.lowerBound - pad)
+        let lower = max(start, range.lowerBound - pad)
         return lower...max(lower + 0.1, min(duration, range.upperBound + pad))
     }
 
@@ -195,7 +195,7 @@ struct ChangeEditor: View {
                 RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 8, height: 14)
             }
             if draggingEnd == isEnd {
-                Text(TrimSection.exact(time))
+                Text(TrimSection.exact(time - take.hiddenLeadSeconds))
                     .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
                     .foregroundStyle(Color.flatInk)
                     .padding(.horizontal, 5)
@@ -210,7 +210,7 @@ struct ChangeEditor: View {
         .allowsHitTesting(false)
         .accessibilityElement()
         .accessibilityLabel(isEnd ? "End of the change" : "Start of the change")
-        .accessibilityValue(TrimSection.exact(time))
+        .accessibilityValue(TrimSection.exact(time - take.hiddenLeadSeconds))
         .accessibilityAdjustableAction { direction in
             let delta = direction == .increment ? 0.02 : -0.02
             var new = item.range

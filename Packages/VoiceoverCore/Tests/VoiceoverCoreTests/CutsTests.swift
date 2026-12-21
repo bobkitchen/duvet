@@ -282,3 +282,21 @@ struct FillerCutTests {
         }
     }
 }
+
+@Suite("Hidden room tone")
+struct HiddenRoomToneTests {
+    @Test func aRecordingHidesItsRoomTone() {
+        let take = Take(name: "t", fileName: "t.wav", createdAt: .now, duration: 20,
+                        roomTone: RoomTone(frameCount: 144_000, sampleRate: 48_000))
+        #expect(take.hiddenLeadSeconds == 3)
+        #expect(take.shownDuration == 17)
+    }
+
+    @Test func anImportHidesNothing() {
+        var take = Take(name: "t", fileName: "t.wav", createdAt: .now, duration: 20,
+                        roomTone: RoomTone(frameCount: 144_000, sampleRate: 48_000))
+        take.importedFrom = "t.wav"
+        #expect(take.hiddenLeadSeconds == 0)
+        #expect(take.shownDuration == 20)
+    }
+}

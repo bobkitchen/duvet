@@ -273,12 +273,22 @@ struct RecordPrompt: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(Self.format(model.phase == .recording ? model.elapsed : 0))
-                .font(.system(size: 34, weight: .semibold))
-                .kerning(-0.6)
-                .monospacedDigit()
-                .contentTransition(.numericText())
-                .foregroundStyle(Color.flatInk)
+            Group {
+                if case .roomTone(let left) = model.phase {
+                    // The countdown: the room is being recorded meanwhile, for
+                    // cleaning, but that part is never shown.
+                    Text("\(left)")
+                        .foregroundStyle(Color.flatRecord)
+                        .contentTransition(.numericText(countsDown: true))
+                } else {
+                    Text(Self.format(model.phase == .recording ? model.elapsed : 0))
+                        .foregroundStyle(Color.flatInk)
+                        .contentTransition(.numericText())
+                }
+            }
+            .font(.system(size: 34, weight: .semibold))
+            .kerning(-0.6)
+            .monospacedDigit()
             Text(title)
                 .font(.flatHeading)
                 .foregroundStyle(model.phase == .recording ? Color.flatRecord : Color.flatInk)
@@ -296,7 +306,7 @@ struct RecordPrompt: View {
     private var title: String {
         switch model.phase {
         case .idle: "Ready"
-        case .roomTone(let left): "Stay quiet… \(left)"
+        case .roomTone: "Get ready…"
         case .recording: "Speak now"
         }
     }
@@ -304,9 +314,9 @@ struct RecordPrompt: View {
     private var detail: String {
         switch model.phase {
         case .idle:
-            model.isCheckingLevel ? model.meter.zone.advice : "Press Record. You'll get 3 seconds of quiet first."
+            model.isCheckingLevel ? model.meter.zone.advice : "Press Record. It counts down from 3, then you speak."
         case .roomTone:
-            "Capturing room tone so the background can be cleaned later"
+            "Stay quiet and start speaking when it ends"
         case .recording:
             model.meter.zone.advice
         }

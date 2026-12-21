@@ -45,6 +45,10 @@ struct TrimSection: View {
     }
     private var kept: ClosedRange<Double> { dragging ?? saved }
     private var url: URL { model.url(for: take) }
+    /// The waveform starts where the voice can: a recorded take's room tone
+    /// is kept for cleaning but never shown.
+    private var origin: Double { earliest }
+    private var span: Double { max(duration - origin, 0.01) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -85,7 +89,7 @@ struct TrimSection: View {
         if take.trim == nil && dragging == nil {
             return "Whole take · \(Self.exact(length))"
         }
-        return "\(Self.exact(range.lowerBound)) – \(Self.exact(range.upperBound)) · \(String(format: "%.3f", length)) s"
+        return "\(Self.exact(range.lowerBound - origin)) – \(Self.exact(range.upperBound - origin)) · \(String(format: "%.3f", length)) s"
     }
 
     // MARK: Strip
@@ -100,7 +104,7 @@ struct TrimSection: View {
                 Canvas { context, size in
                     draw(context, size: size, startX: startX, endX: endX)
                 }
-                Playhead(take: take, duration: duration)
+                Playhead(take: take, origin: origin, span: span)
                 handle(at: startX, isEnd: false, width: width)
                 handle(at: endX, isEnd: true, width: width)
                 if dragging != nil {
@@ -132,11 +136,11 @@ struct TrimSection: View {
     /// step that leaves room for its label, and a small tick halfway.
     private var ruler: some View {
         Canvas { context, size in
-            let perSecond = size.width / duration
+            let perSecond = size.width / span
             let steps: [Double] = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600]
             let step = steps.first { $0 * perSecond >= 56 } ?? 600
             var i = 0
-            while Double(i) * step / 2 <= duration + 1e-9 {
+            while Double(i) * step / 2 <= span + 1e-9 {
                 let time = Double(i) * step / 2
                 let x = min(CGFloat(time) * perSecond, size.width - 0.5)
                 let major = i.isMultiple(of: 2)
@@ -269,7 +273,7 @@ struct TrimSection: View {
         .allowsHitTesting(false)
         .accessibilityElement()
         .accessibilityLabel(isEnd ? "Trim end" : "Trim start")
-        .accessibilityValue(Self.exact(isEnd ? kept.upperBound : kept.lowerBound))
+        .accessibilityValue(Self.exact((isEnd ? kept.upperBound : kept.lowerBound) - origin))
         .accessibilityAdjustableAction { direction in
             let delta = direction == .increment ? step : -step
             var range = saved
@@ -284,7 +288,7 @@ struct TrimSection: View {
 
     /// The handle's exact time while dragging, beside it on the side kept.
     private func timecode(_ time: Double, at position: CGFloat, isEnd: Bool, active: Bool, width: CGFloat) -> some View {
-        let label = Self.exact(time)
+        let label = Self.exact(time - origin)
         let labelWidth: CGFloat = 66
         let gap: CGFloat = 10
         let wanted = isEnd ? position - gap - labelWidth : position + gap
@@ -363,12 +367,12 @@ struct TrimSection: View {
     }
 
     private func x(_ seconds: Double, _ width: CGFloat) -> CGFloat {
-        CGFloat(seconds / duration) * width
+        CGFloat((seconds - origin) / span) * width
     }
 
     private func seconds(_ x: CGFloat, _ width: CGFloat) -> Double {
-        guard width > 0 else { return 0 }
-        return Double(min(max(x, 0), width) / width) * duration
+        guard width > 0 else { return origin }
+        return origin + Double(min(max(x, 0), width) / width) * span
     }
 
     /// "0:04.3", for labels elsewhere.
@@ -389,13 +393,15 @@ struct TrimSection: View {
 private struct Playhead: View {
     @Environment(RecorderModel.self) private var model
     let take: Take
-    let duration: Double
+    /// Where the waveform starts, and how long it is, in seconds of the take.
+    let origin: Double
+    let span: Double
 
     var body: some View {
         if let time = model.playhead(for: take) {
             GeometryReader { geometry in
                 let width = geometry.size.width
-                let x = min(max(CGFloat(time / duration) * width, 0), width)
+                let x = min(max(CGFloat((time - origin) / span) * width, 0), width)
                 ZStack(alignment: .topLeading) {
                     Rectangle()
                         .fill(Color.flatWindow.opacity(0.45))
@@ -651,7 +657,7 @@ struct TrimMenu: View {
         guard let trim = take.trim else { return "Keeping the whole take" }
         let lower = max(earliest, min(trim.startSeconds, duration))
         let upper = max(lower, min(trim.endSeconds, duration))
-        return "Keeping \(TrimSection.format(lower)) – \(TrimSection.format(upper))"
+        return "Keeping \(TrimSection.format(lower - earliest)) – \(TrimSection.format(upper - earliest))"
     }
 
     var body: some View {

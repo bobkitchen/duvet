@@ -159,7 +159,7 @@ private struct TakeCleaningPanel: View {
 
     private var meta: String {
         var parts = [take.createdAt.formatted(date: .abbreviated, time: .shortened)]
-        if let duration = take.duration { parts.append(RecordPrompt.format(duration)) }
+        if let duration = take.shownDuration { parts.append(RecordPrompt.format(duration)) }
         if let source = take.importedFrom {
             parts.append("Imported from “\(source)”")
             if take.roomTone == nil { parts.append("no quiet moment found, so noise is judged from the voice") }
@@ -701,7 +701,7 @@ private struct CheckTab: View {
                     Hairline()
                     row("Pace", String(format: "%.0f words a minute", pace.wordsPerMinute) + paceVerdict(pace.wordsPerMinute))
                     Hairline()
-                    row("Longest pause", String(format: "%.1f s at %@", pace.longestPause, TrimSection.format(pace.longestPauseAt)))
+                    row("Longest pause", String(format: "%.1f s at %@", pace.longestPause, TrimSection.format(pace.longestPauseAt - take.hiddenLeadSeconds)))
                 }
             }
         } else {

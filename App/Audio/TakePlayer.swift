@@ -19,7 +19,8 @@ final class TakePlayer: NSObject, AVAudioPlayerDelegate {
         didSet { player?.currentDevice = outputDeviceUID }
     }
 
-    func toggle(id: UUID, url: URL) throws {
+    /// Plays `url` from `start` seconds, or stops it if `id` is playing.
+    func toggle(id: UUID, url: URL, startingAt start: Double = 0) throws {
         if playingID == id {
             stop()
             return
@@ -29,10 +30,11 @@ final class TakePlayer: NSObject, AVAudioPlayerDelegate {
         player.delegate = self
         player.currentDevice = outputDeviceUID
         player.prepareToPlay()
+        if start > 0 { player.currentTime = min(start, player.duration) }
         player.play()
         self.player = player
         playingID = id
-        position = 0
+        position = player.currentTime
         startTicker()
     }
 

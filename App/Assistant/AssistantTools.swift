@@ -340,7 +340,7 @@ final class AssistantTools {
     static func phaseText(_ phase: RecorderModel.Phase) -> String {
         switch phase {
         case .idle: "idle"
-        case .roomTone(let left): "recording room tone, \(left) s left"
+        case .roomTone(let left): "counting down, \(left) s left (recording room tone, which the app hides)"
         case .recording: "recording"
         }
     }

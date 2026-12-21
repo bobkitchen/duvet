@@ -91,6 +91,19 @@ public struct Take: Identifiable, Codable, Sendable, Equatable {
         isImported ? 0 : Int(roomTone?.endFrame ?? 0)
     }
 
+    /// Seconds of room tone at the start of a recorded take. The app keeps
+    /// it out of sight: times, lengths and the waveform start after it.
+    /// 0 for an import.
+    public var hiddenLeadSeconds: Double {
+        guard !isImported, let roomTone, roomTone.sampleRate > 0 else { return 0 }
+        return Double(roomTone.endFrame) / roomTone.sampleRate
+    }
+
+    /// The take's length as shown: without the hidden room tone.
+    public var shownDuration: Double? {
+        duration.map { max(0, $0 - hiddenLeadSeconds) }
+    }
+
     /// The frames to clean in a file of `totalFrames`: room tone in front
     /// for the cleaning stages to learn from (the recorded silence at the
     /// start, or an import's quietest stretch, copied from wherever it is),

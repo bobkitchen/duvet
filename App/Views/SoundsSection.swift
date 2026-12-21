@@ -75,7 +75,7 @@ struct SoundsSection: View {
 
     private var warning: some View {
         let heard = model.stillAudible(in: take)
-        let names = heard.map { "the \($0.title.lowercased()) at \(TrimSection.format($0.startSeconds))" }
+        let names = heard.map { "the \($0.title.lowercased()) at \(TrimSection.format($0.startSeconds - take.hiddenLeadSeconds))" }
         let list = ListFormatter.localizedString(byJoining: names)
         return HStack(alignment: .firstTextBaseline, spacing: 6) {
             Image(systemName: "exclamationmark.triangle.fill")
@@ -111,7 +111,7 @@ private struct SoundRow: View {
             .accessibilityLabel(playing ? "Stop \(sound.title)" : "Play \(sound.title)")
 
             VStack(alignment: .leading, spacing: 1) {
-                Text("\(sound.title) · \(TrimSection.format(sound.startSeconds))")
+                Text("\(sound.title) · \(TrimSection.format(sound.startSeconds - take.hiddenLeadSeconds))")
                     .font(.flatLabel)
                     .foregroundStyle(Color.flatInk)
                     .monospacedDigit()

@@ -358,7 +358,8 @@ final class RecorderModel {
     private func ingest(_ sample: LevelSample) {
         meter.update(peak: sample.peak, rms: sample.rms, seconds: sample.seconds)
         if isTakeInProgress {
-            elapsed = Double(sample.framesWritten) / AudioRecorder.fileSampleRate
+            // Counted from when the countdown ends: the room tone is hidden.
+            elapsed = max(0, Double(sample.framesWritten - roomToneFrames) / AudioRecorder.fileSampleRate)
         }
     }
 
@@ -1086,7 +1087,7 @@ final class RecorderModel {
             let rate = CleanRenderer.sampleRate
             let samples = try CleanRenderer.readMono(store.url(for: take))
             let total = Double(samples.count) / rate
-            let from = max(0, range.lowerBound - 1.5), to = min(total, range.upperBound + 1.5)
+            let from = max(take.hiddenLeadSeconds, range.lowerBound - 1.5), to = min(total, range.upperBound + 1.5)
             let lower = Int(from * rate), upper = max(lower, Int(to * rate))
             let cuts = ((take.cuts ?? []).map(\.seconds) + (extra.map { [$0] } ?? []))
                 .filter { $0.upperBound > from && $0.lowerBound < to }
@@ -1112,7 +1113,7 @@ final class RecorderModel {
     func previewCut(_ take: Take, start: Double, end: Double) {
         do {
             mixPreview.stop()
-            let from = max(0, start - 1.2)
+            let from = max(take.hiddenLeadSeconds, start - 1.2)
             try player.toggle(id: take.previewID, url: store.url(for: take), from: from, seconds: end + 1.2 - from)
         } catch {
             fail(error)
@@ -1157,7 +1158,8 @@ final class RecorderModel {
     func togglePlayback(_ take: Take) {
         do {
             mixPreview.stop()
-            try player.toggle(id: take.id, url: store.url(for: take))
+            // From the voice: the room tone before it is kept out of sight.
+            try player.toggle(id: take.id, url: store.url(for: take), startingAt: take.hiddenLeadSeconds)
         } catch {
             fail(error)
         }
