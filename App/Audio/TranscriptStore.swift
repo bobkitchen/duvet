@@ -36,18 +36,20 @@ final class TranscriptStore {
     /// What Tidy Up found in each take, and the settings it was found with.
     private(set) var tidied: [UUID: (key: String, found: [EditSuggestions.Suggestion])] = [:]
     private(set) var tidying: Set<UUID> = []
-    /// The suggestion being reviewed in the Edit tab, outlined in the words.
-    var reviewing: String?
+    /// The change open in the Edit tab (an item id): outlined in the
+    /// waveform and the words, and shown up close to adjust.
+    var focused: String?
+    /// Takes the person has run Tidy Up on this session; it reruns itself for
+    /// them when the strength, trim or words change.
+    private(set) var requested: Set<UUID> = []
+    /// Found things whose edges were dragged, by take and suggestion id.
+    private(set) var adjustments: [UUID: [String: ClosedRange<Double>]] = [:]
 
-    /// Kinds of find left out of Tidy Up's suggestions (breaths, by default).
-    var offKinds: Set<TakeCut.Kind> = TranscriptStore.savedOffKinds() {
-        didSet { UserDefaults.standard.set(offKinds.map(\.rawValue).sorted(), forKey: "tidyOffKinds") }
+    func adjust(_ id: String, in take: Take, to range: ClosedRange<Double>) {
+        adjustments[take.id, default: [:]][id] = range
     }
 
-    private static func savedOffKinds() -> Set<TakeCut.Kind> {
-        guard let saved = UserDefaults.standard.stringArray(forKey: "tidyOffKinds") else { return [.breath] }
-        return Set(saved.compactMap(TakeCut.Kind.init(rawValue:)))
-    }
+    func request(_ take: Take) { requested.insert(take.id) }
 
     /// One pass over the take, inside its trim: retakes and fillers in the
     /// words; pauses, wordless sounds and breaths in the audio. Runs once the
@@ -71,7 +73,8 @@ final class TranscriptStore {
             return Tidy.find(samples, sampleRate: CleanRenderer.sampleRate, within: range,
                              roomTone: tone, words: words, strength: strength)
         }.value
-        tidied[take.id] = (key, found)
+        // Breaths are usually best left in: only Thorough offers them.
+        tidied[take.id] = (key, strength == .thorough ? found : found.filter { $0.kind != .breath })
     }
 
     /// The part of a take that's kept: after its room tone, inside its trim.

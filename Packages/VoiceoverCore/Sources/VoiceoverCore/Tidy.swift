@@ -182,7 +182,8 @@ public enum Tidy {
     /// taken on into the gap before the next word, to where it goes quiet.
     static func outToQuiet(_ suggestion: EditSuggestions.Suggestion, in track: LevelTrack,
                            words: [WordCheck.Word]) -> EditSuggestions.Suggestion {
-        guard suggestion.kind == .filler || suggestion.kind == .retake else { return suggestion }
+        if suggestion.kind == .filler { return fillerExtent(suggestion, in: track, words: words) }
+        guard suggestion.kind == .retake else { return suggestion }
         let quiet = track.threshold(0.35)
         let frame = Double(track.hop) / track.sampleRate
         var result = suggestion
@@ -198,6 +199,33 @@ public enum Tidy {
             while i > 0, track.seconds(i) > limit, track.levels[i] >= quiet { i -= 1 }
             if i < track.index(at: suggestion.start), track.seconds(i) > limit { result.start = track.seconds(i) + frame / 2 }
         }
+        return result
+    }
+
+    /// An "um" is cut by its sound, not its word time: a held "uhhh" can last
+    /// far longer than the transcriber says. The cut takes in the whole
+    /// voiced stretch around the word, up to the next word, from just before
+    /// it starts to just before the next word, so the pause after the word
+    /// before is kept as it was.
+    static func fillerExtent(_ suggestion: EditSuggestions.Suggestion, in track: LevelTrack,
+                             words: [WordCheck.Word]) -> EditSuggestions.Suggestion {
+        let inside = words.filter { ($0.start + $0.end) / 2 >= suggestion.start && ($0.start + $0.end) / 2 <= suggestion.end }
+        guard let first = inside.first, let last = inside.last else { return suggestion }
+        let previousEnd = words.last { $0.end <= first.start + 0.01 && $0.start < first.start }?.end ?? track.seconds(0)
+        let nextStart = words.first { $0.start >= last.end - 0.01 && $0.end > last.end }?.start ?? track.seconds(track.levels.count)
+        // Voiced stretches between the neighbouring words, small dips bridged.
+        let voiced = track.runs(below: track.threshold(0.3), above: true, bridge: 5)
+        let near = (first.start - 0.1)...(last.end + 0.1)
+        let runs = voiced.map { (track.seconds($0.lowerBound), track.seconds($0.upperBound)) }
+            .filter { $0.0 >= previousEnd - 0.02 && $0.0 < nextStart - 0.06 }
+        // The stretch on the word, and any that follow it before the next word.
+        guard let on = runs.firstIndex(where: { $0.1 >= near.lowerBound && $0.0 <= near.upperBound }) else { return suggestion }
+        let a = max(runs[on].0, previousEnd + 0.02)
+        let b = runs[on...].last { $0.0 < nextStart - 0.1 }.map { $0.1 } ?? runs[on].1
+        let after = max(0, nextStart - b)
+        var result = suggestion
+        result.start = max(previousEnd + 0.02, a - 0.04)
+        result.end = after > 0.1 ? nextStart - 0.08 : b + after / 2
         return result
     }
 
