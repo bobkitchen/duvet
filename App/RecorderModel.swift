@@ -96,8 +96,6 @@ final class RecorderModel {
     let scriptModel = ScriptModel()
     /// Takes being compared with their script.
     private(set) var checkingScript: Set<UUID> = []
-    /// The Studio style's downloadable model.
-    let studioModel = DownloadedModel(StudioModel.spec)
     let cleanModel = DownloadedModel(CleanModel.spec)
     let store: TakeStore
 
@@ -126,6 +124,7 @@ final class RecorderModel {
         let folder = music.appendingPathComponent("Duvet", isDirectory: true)
         Self.moveTakesFromOldName(music.appendingPathComponent("Voiceover", isDirectory: true), to: folder)
         store = TakeStore(folder: folder)
+        RetiredStudioModel.remove()
         selectedDeviceUID = UserDefaults.standard.string(forKey: Self.deviceDefaultsKey)
         selectedOutputUID = UserDefaults.standard.string(forKey: Self.outputDefaultsKey)
 
@@ -828,7 +827,7 @@ final class RecorderModel {
     /// The style of each take's cleaned copy. A take has at most one.
     private(set) var cleanedStyles: [String: CleanOptions.Style] = [:]
 
-    /// "Cleaned/<take file name> (Natural).wav" (or Studio), or .m4a.
+    /// "Cleaned/<take file name> (Natural).wav" (or Deep), or .m4a.
     func cleanedURL(for take: Take, fileExtension: String = "wav") -> URL {
         Self.cleanedURL(forFileName: take.fileName, style: cleanedStyles[take.fileName] ?? .natural, in: cleanedFolder, fileExtension: fileExtension)
     }
@@ -871,14 +870,15 @@ final class RecorderModel {
             errorMessage = CleanRenderer.RenderError.modelMissingMessage(options.style)
             return
         }
-        let previous = cleanedFiles(forFileName: take.fileName).filter { $0.style != options.style }
+        let previous = cleanedFiles(forFileName: take.fileName).filter { $0.style != options.style }.map(\.url)
+            + retiredStudioFiles(forFileName: take.fileName)
         do {
             let output = try await Task.detached(priority: .userInitiated) {
                 try CleanRenderer.render(
                     source: source, take: take, to: folder, baseName: baseName, options: options
                 )
             }.value
-            for file in previous { try? FileManager.default.removeItem(at: file.url) }
+            for url in previous { try? FileManager.default.removeItem(at: url) }
             pendingOptions[take.fileName] = nil
             lastOptions = options
             if !output.report.reachedTarget, output.report.outputLUFS.isFinite {
@@ -892,8 +892,6 @@ final class RecorderModel {
             return
         }
         reloadTakes()
-        // A re-created voice can get a word wrong, so Studio always checks.
-        if options.style == .studio { await checkWords(take) }
     }
 
     // MARK: Script
@@ -1021,7 +1019,6 @@ final class RecorderModel {
         switch style {
         case .natural: nil
         case .clean: cleanModel
-        case .studio: studioModel
         }
     }
 
@@ -1104,6 +1101,14 @@ final class RecorderModel {
         }
         .filter { FileManager.default.fileExists(atPath: $0.0.path) }
         .map { (url: $0.0, style: $0.1) }
+    }
+
+    /// A take's cleaned files from the Studio style, which was taken out.
+    /// They aren't shown, and go when the take is cleaned again or trashed.
+    private func retiredStudioFiles(forFileName fileName: String) -> [URL] {
+        let base = (fileName as NSString).deletingPathExtension + " (Studio)"
+        return ["wav", "m4a", "json"].map { cleanedFolder.appendingPathComponent(base + "." + $0) }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 
     func url(for take: Take) -> URL {
@@ -1285,9 +1290,9 @@ final class RecorderModel {
             if let result { moved.append((url, result as URL)) }
         }
         do {
-            let cleaned = cleanedFiles(forFileName: take.fileName)
+            let cleaned = cleanedFiles(forFileName: take.fileName).map(\.url) + retiredStudioFiles(forFileName: take.fileName)
             try store.delete(take) { url in try trash(url) }
-            for file in cleaned { try? trash(file.url) }
+            for url in cleaned { try? trash(url) }
         } catch {
             fail(error)
         }

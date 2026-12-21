@@ -16,8 +16,7 @@ enum AssistantServer {
     - Styles: natural = filters only, fast, the voice stays exactly as recorded; clean (called Deep in the app) = an AI \
     model splits the sound into voice, room echo and background noise, set by three sliders \
     (voice_db, echo_db, noise_db from -60 = off to 0 = untouched; echo and noise default to \
-    -24; play with what "removed" to hear only what they take out); studio = rebuilds the voice to sound studio-recorded, slowest, and checks the words \
-    afterwards because a rebuilt word can come out wrong.
+    -24; play with what "removed" to hear only what they take out).
     - Loudness targets: broadcast -23 LUFS, standard -16 (podcasts, the default), loud -14.
     - One-off sounds (a cough, a click, a door) can be found and marked for removal.
 

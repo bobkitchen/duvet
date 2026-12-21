@@ -17,8 +17,6 @@ struct AboutWindow: View {
     private let parts: [Part] = [
         Part(name: "DeepFilterNet 3", detail: "Noise removal. © 2021 Hendrik Schröter. Core ML conversion by aufklarer (Apache 2.0).",
              licence: "MIT", file: "DeepFilterNet"),
-        Part(name: "Sidon v0.1", detail: "Studio voice restoration, downloaded when first used. © 2025 sarulab-speech; built on Meta's w2v-BERT 2.0 (MIT). Core ML conversion by aufklarer (MIT).",
-             licence: "MIT", file: "Sidon"),
         Part(name: "NVIDIA RE-USE", detail: "Deep style, downloaded when first used. © NVIDIA Corporation.",
              licence: "OpenMDW 1.1", file: "RE-USE-LICENSE"),
         Part(name: "Parakeet TDT 0.6B v3", detail: "Transcribes the words, downloaded when first used. © NVIDIA Corporation. Core ML conversion and FluidAudio by FluidInference (Apache 2.0).",

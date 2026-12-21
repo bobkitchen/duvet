@@ -148,7 +148,7 @@ struct ExportTests {
     @Test func fileNamesAreReadableAndUnique() {
         #expect(ExportNaming.fileName(takeName: "Take 3", part: .cleaned, style: .natural, fileExtension: "wav") == "Take 3 – Cleaned (Natural).wav")
         #expect(ExportNaming.fileName(takeName: "A/B: test", part: .original, style: .clean, fileExtension: "aif") == "A-B- test – Original.aif")
-        #expect(ExportNaming.fileName(takeName: "  ", part: .unmastered, style: .studio, fileExtension: "flac") == "Take – Unmastered (Studio).flac")
+        #expect(ExportNaming.fileName(takeName: "  ", part: .unmastered, style: .clean, fileExtension: "flac") == "Take – Unmastered (Deep).flac")
         let existing: Set = ["Take 3 – Original.wav", "take 3 – original 2.WAV"]
         #expect(ExportNaming.unique("Take 3 – Original.wav", existing: existing) == "Take 3 – Original 3.wav")
         #expect(ExportNaming.unique("New.wav", existing: existing) == "New.wav")

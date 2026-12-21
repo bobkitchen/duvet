@@ -9,17 +9,20 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         /// Natural with NVIDIA's RE-USE removing the noise in place of
         /// DeepFilterNet. Shown as "Deep". Needs its model, downloaded on first use.
         case clean
-        /// Natural plus Sidon, which re-creates the voice as if recorded in a
-        /// studio. Needs the Studio model, downloaded on first use.
-        case studio
 
-        /// The name in cleaned copies' file names, as in "Take 1 (Studio).wav".
+        /// The name in cleaned copies' file names, as in "Take 1 (Deep).wav".
         public var fileLabel: String {
             switch self {
             case .natural: "Natural"
             case .clean: "Deep"
-            case .studio: "Studio"
             }
+        }
+
+        /// The Studio style was taken out (its rebuilt voice got words
+        /// wrong); settings saved with it use Deep, which also removes echo.
+        static func decode(_ c: KeyedDecodingContainer<CodingKeys>) -> Style? {
+            guard let raw = try? c.decode(String.self, forKey: .style) else { return nil }
+            return raw == "studio" ? .clean : Style(rawValue: raw)
         }
     }
 
@@ -97,7 +100,7 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         // losing every saved choice.
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = CleanOptions()
-        style = (try? c.decode(Style.self, forKey: .style)) ?? d.style
+        style = Style.decode(c) ?? d.style
         strength = (try? c.decode(Strength.self, forKey: .strength)) ?? d.strength
         reduceBoom = (try? c.decode(Amount.self, forKey: .reduceBoom)) ?? d.reduceBoom
         reduceNoise = (try? c.decode(Amount.self, forKey: .reduceNoise)) ?? d.reduceNoise
@@ -142,14 +145,6 @@ public struct CleanOptions: Codable, Sendable, Equatable {
     /// `NaturalChain.Settings()` exactly.
     public var chainSettings: NaturalChain.Settings {
         var s = NaturalChain.Settings()
-        if style == .studio {
-            // Never all the way: some of the real voice stays in.
-            switch strength {
-            case .light: s.restoreMix = 0.5
-            case .medium: s.restoreMix = 0.7
-            case .strong: s.restoreMix = 0.85
-            }
-        }
         switch strength {
         case .light: s.compressionRatio = 1.8
         case .medium: s.compressionRatio = 2.5

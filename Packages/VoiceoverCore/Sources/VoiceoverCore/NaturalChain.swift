@@ -38,9 +38,6 @@ public enum NaturalChain {
         /// Past about 3 dB a speaking voice starts to sound crunchy, so a
         /// quiet take lands a little under the target instead.
         public var maxLimitingDB: Double = 3
-        /// How much of the restored (Sidon) voice to use, 0–1. 0 turns
-        /// restoration off; it also needs a restorer.
-        public var restoreMix: Double = 0
         /// Compression, de-essing and the loudness step. Off gives an
         /// "unmastered" clean for an editor: noise, boom and plosives are
         /// still removed, but dynamics and level are left to them. The take
@@ -53,7 +50,7 @@ public enum NaturalChain {
         public init() {}
 
         public init(from decoder: any Decoder) throws {
-            // Older saved settings have no restoreMix.
+            // Settings saved before a field existed decode with its default.
             let c = try decoder.container(keyedBy: CodingKeys.self)
             let d = Settings()
             highPassHz = try c.decodeIfPresent(Double.self, forKey: .highPassHz) ?? d.highPassHz
@@ -70,7 +67,6 @@ public enum NaturalChain {
             maxGainDB = try c.decodeIfPresent(Double.self, forKey: .maxGainDB) ?? d.maxGainDB
             noiseReductionDB = try c.decodeIfPresent(Double.self, forKey: .noiseReductionDB) ?? d.noiseReductionDB
             maxLimitingDB = try c.decodeIfPresent(Double.self, forKey: .maxLimitingDB) ?? d.maxLimitingDB
-            restoreMix = try c.decodeIfPresent(Double.self, forKey: .restoreMix) ?? d.restoreMix
             mastering = try c.decodeIfPresent(Bool.self, forKey: .mastering) ?? d.mastering
             declick = try c.decodeIfPresent(Bool.self, forKey: .declick) ?? d.declick
         }
@@ -86,8 +82,6 @@ public enum NaturalChain {
         public var limitedDB: Double
         /// True if noise removal ran.
         public var denoised: Bool = false
-        /// True if the voice was restored (Studio).
-        public var restored: Bool = false
         /// The room tone's level in the result's terms (dBFS at the final
         /// gain), before and after noise removal. Nil without noise removal
         /// or without at least a second of room tone.
@@ -124,11 +118,6 @@ public enum NaturalChain {
     /// of reduction. The result must be the same length and time-aligned.
     public typealias Denoiser = @Sendable (_ samples: [Float], _ attenuationLimitDB: Double) throws -> [Float]
 
-    /// Re-creates the voice in 48 kHz audio (Studio). The result must be the
-    /// same length, time-aligned and at the same level; `Sidon.restore` is
-    /// one.
-    public typealias Restorer = @Sendable (_ samples: [Float]) throws -> [Float]
-
     /// Edits the audio after noise removal (one-off sounds, see
     /// `SoundRemoval`): gets it with its room tone first, the audio before
     /// noise removal, and where the voice starts. Must keep the length.
@@ -141,22 +130,16 @@ public enum NaturalChain {
     /// 48 kHz and `settings.noiseReductionDB` is above zero. It runs on the
     /// whole take, room tone included, so the room tone shows how much noise
     /// is left.
-    ///
-    /// Restoration runs only when `restorer` is given, the sample rate is
-    /// 48 kHz and `settings.restoreMix` is above zero. It runs on the speech
-    /// after noise removal, and its result is blended with the denoised voice
-    /// (see `Sidon.blend`) before the filters and dynamics.
     public static func render(
         _ input: [Float],
         sampleRate: Double,
         startFrame: Int = 0,
         settings: Settings = Settings(),
         denoiser: Denoiser? = nil,
-        restorer: Restorer? = nil,
         editor: Editor? = nil
     ) throws -> (samples: [Float], report: Report) {
         let prepared = prepare(input, sampleRate: sampleRate, startFrame: startFrame, settings: settings)
-        return try render(prepared, settings: settings, denoiser: denoiser, restorer: restorer, editor: editor)
+        return try render(prepared, settings: settings, denoiser: denoiser, editor: editor)
     }
 
     /// The input brought to the working level and high-passed, ready for
@@ -200,7 +183,6 @@ public enum NaturalChain {
         _ prepared: Prepared,
         settings: Settings = Settings(),
         denoiser: Denoiser? = nil,
-        restorer: Restorer? = nil,
         editor: Editor? = nil
     ) throws -> (samples: [Float], report: Report) {
         precondition(prepared.matches(settings), "prepared with other high-pass or gain settings")
@@ -230,13 +212,6 @@ public enum NaturalChain {
         if settings.declick { Declick.process(&x, from: start, sampleRate: sampleRate) }
         x.removeFirst(start)
 
-        var restored = false
-        if let restorer, settings.restoreMix > 0, sampleRate == Sidon.outputRate, !x.isEmpty {
-            let wet = try restorer(x)
-            precondition(wet.count == x.count, "the restorer must keep the length")
-            x = Sidon.blend(dry: x, wet: wet, mix: settings.restoreMix)
-            restored = true
-        }
 
         let speech = Loudness.measure(x, sampleRate: sampleRate)
 
@@ -341,7 +316,6 @@ public enum NaturalChain {
             gainDB: totalGainDB,
             limitedDB: limitedDB,
             denoised: denoised,
-            restored: restored,
             roomToneBeforeDB: roomToneBeforeDB.map { $0 + stepDB },
             roomToneAfterDB: roomToneAfterDB.map { $0 + stepDB },
             reachedTarget: reachedTarget
@@ -392,7 +366,6 @@ extension NaturalChain.Report {
             gainDB: try c.decode(Double.self, forKey: .gainDB),
             limitedDB: try c.decode(Double.self, forKey: .limitedDB),
             denoised: try c.decodeIfPresent(Bool.self, forKey: .denoised) ?? false,
-            restored: try c.decodeIfPresent(Bool.self, forKey: .restored) ?? false,
             roomToneBeforeDB: try c.decodeIfPresent(Double.self, forKey: .roomToneBeforeDB),
             roomToneAfterDB: try c.decodeIfPresent(Double.self, forKey: .roomToneAfterDB),
             reachedTarget: try c.decode(Bool.self, forKey: .reachedTarget)
