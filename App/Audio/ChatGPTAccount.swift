@@ -100,15 +100,25 @@ final class ChatGPTAccount {
     }
 
     /// A short-lived token to call the model with, refreshed when needed.
-    func accessToken() async throws -> (token: String, clientID: String) {
+    func accessToken(forceRefresh: Bool = false) async throws -> (token: String, clientID: String) {
         guard let current = session else { throw ChatGPTError.signedOut }
-        if current.expiresAt.timeIntervalSinceNow > 60 { return (current.accessToken, current.clientID) }
+        let expires = min(current.expiresAt, Self.expiry(of: current.accessToken) ?? .distantFuture)
+        if !forceRefresh, expires.timeIntervalSinceNow > 60 { return (current.accessToken, current.clientID) }
         if let refreshing { let s = try await refreshing.value; return (s.accessToken, s.clientID) }
         let task = Task { try await refresh(current) }
         refreshing = task
         defer { refreshing = nil }
         let fresh = try await task.value
         return (fresh.accessToken, fresh.clientID)
+    }
+
+    /// When an access token says it expires (its JWT `exp`), if it says.
+    nonisolated static func expiry(of token: String) -> Date? {
+        let parts = token.split(separator: ".")
+        guard parts.count == 3, let data = Data(base64URL: String(parts[1])),
+              let claims = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let exp = claims["exp"] as? Double else { return nil }
+        return Date(timeIntervalSince1970: exp)
     }
 
     /// The server confirmed the session is gone: sign out, and say why.

@@ -66,7 +66,13 @@ enum ChatGPTReader {
         while start < words.count {
             let end = min(words.count, start + window)
             let text = words[start..<end].map(\.text).joined(separator: " ")
-            quotes += try await ask(text, model: model)
+            do {
+                quotes += try await ask(text, model: model)
+            } catch ChatGPTError.api(let code, _) where code == "token_expired" || code == "http_401" {
+                // The token ran out early: refresh it and ask once more.
+                _ = try await ChatGPTAccount.shared.accessToken(forceRefresh: true)
+                quotes += try await ask(text, model: model)
+            }
             if end == words.count { break }
             start = end - overlap
         }
@@ -156,10 +162,6 @@ enum ChatGPTReader {
         let error = body?["error"] as? [String: Any]
         let code = error?["code"] as? String
         let message = error?["message"] as? String ?? body?["detail"] as? String
-        if code == nil, http.statusCode == 401 {
-            await ChatGPTAccount.shared.sessionEnded("Your ChatGPT sign-in has ended. Sign in again.")
-            throw ChatGPTError.signedOut
-        }
         throw await failure(code: code ?? "http_\(http.statusCode)", message: message)
     }
 
