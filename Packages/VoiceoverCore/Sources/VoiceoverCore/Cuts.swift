@@ -169,6 +169,28 @@ public enum EditSuggestions {
     /// "sorry", "I mean", "wait".
     static let correctionCues: Set<String> = ["no", "actually", "sorry", "mean", "wait", "rather", "correction", "scratch"]
     /// Words that repeat on purpose: "good. Really good."
+    /// Cues that say "starting that again": "I mean", "sorry", "actually".
+    static let restartCues: Set<String> = ["mean", "sorry", "actually", "correction", "rather"]
+    static let numberWords: Set<String> = [
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
+        "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "thousand",
+    ]
+
+    /// A token cut at a letter-digit join, as the transcriber sometimes
+    /// runs words together ("I'm48" is "I'm" then "48").
+    static func stem(_ token: String) -> String {
+        guard let first = token.first else { return token }
+        let isDigit: (Character) -> Bool = { $0.isNumber }
+        return String(token.prefix { isDigit($0) == isDigit(first) })
+    }
+
+    /// "48", "forty-six" (normalized to "fortysix"), "I'm48" counts too.
+    static func isNumber(_ token: String) -> Bool {
+        if token.contains(where: \.isNumber) { return true }
+        return numberWords.contains(token) || numberWords.contains { token.hasPrefix($0) && numberWords.contains(String(token.dropFirst($0.count))) }
+    }
+
     static let intensifiers: Set<String> = ["really", "very", "so", "truly", "just", "much", "more", "most", "quite", "too"]
     static let fillers: Set<String> = ["um", "umm", "uh", "uhh", "uhm", "er", "erm", "ah", "hmm", "mm", "mhm"]
 
@@ -253,6 +275,38 @@ public enum EditSuggestions {
                 ))
                 break
             }
+        }
+
+        // Corrections after "I mean", "sorry" or "actually": "I'm forty-six,
+        // I mean I'm 48" or "it's 46, sorry, 48". The words from where the
+        // new try starts over are taken out, with the cue.
+        for cue in words.indices where restartCues.contains(tokens[cue])
+            && (tokens[cue] != "mean" || (cue > 0 && tokens[cue - 1] == "i")) {
+            let cueStart = tokens[cue] == "mean" ? cue - 1 : cue
+            var restart = cue + 1
+            while restart < words.count, restartCues.contains(tokens[restart]) { restart += 1 }
+            guard restart < words.count, cueStart > 0 else { continue }
+            let next = stem(tokens[restart])
+            var from: Int?
+            // Starts over from the same word: "I'm forty-six, I mean I'm 48".
+            for i in stride(from: cueStart - 1, through: max(0, cueStart - 6), by: -1) where stem(tokens[i]) == next && !next.isEmpty {
+                from = i
+                break
+            }
+            // A number put right: "46, sorry, 48".
+            if from == nil, isNumber(tokens[cueStart - 1]), isNumber(tokens[restart]) {
+                var i = cueStart - 1
+                while i > 0, isNumber(tokens[i - 1]) { i -= 1 }
+                from = i
+            }
+            guard let from,
+                  !found.contains(where: { $0.kind == .retake && $0.start < before(restart) && before(from) < $0.end })
+            else { continue }
+            found.append(Suggestion(
+                kind: .retake, start: before(from), end: before(restart),
+                removed: text(from..<restart),
+                kept: text(restart..<min(words.count, restart + 4))
+            ))
         }
 
         // Fillers.

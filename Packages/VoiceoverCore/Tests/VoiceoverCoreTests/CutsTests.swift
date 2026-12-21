@@ -44,6 +44,23 @@ struct CutsTests {
         #expect(found.first?.kept.hasPrefix("I live in Nairobi") == true)
     }
 
+    @Test func iMeanStartsOver() {
+        let found = EditSuggestions.find(in: words("I'm forty-six, I mean I'm48. And my favourite colour is blue"))
+        #expect(found.map(\.removed) == ["I'm forty-six, I mean"])
+        let spaced = EditSuggestions.find(in: words("I'm 46, I mean I'm 48 and I live in Nairobi"))
+        #expect(spaced.map(\.removed) == ["I'm 46, I mean"])
+    }
+
+    @Test func aNumberPutRight() {
+        let found = EditSuggestions.find(in: words("the meeting is at 46, sorry, 48 Kenyatta Avenue"))
+        #expect(found.map(\.removed) == ["46, sorry,"])
+    }
+
+    @Test func iMeanInPassingIsLeftAlone() {
+        #expect(EditSuggestions.find(in: words("it was great, I mean really great fun for everyone")).isEmpty)
+        #expect(EditSuggestions.find(in: words("I mean what I say and I say what I mean")).isEmpty)
+    }
+
     @Test func emphasisIsNotACorrection() {
         #expect(EditSuggestions.find(in: words("the food was good. Really good. We ate it all")).isEmpty)
         #expect(EditSuggestions.find(in: words("we work in Kenya, in Somalia and in Sudan")).isEmpty)
