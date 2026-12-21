@@ -19,8 +19,12 @@ struct LevelTrack {
     /// the voice barely stands out from the silence.
     init?(_ samples: [Float], sampleRate: Double, within: ClosedRange<Double>, roomTone: Range<Int>?) {
         let hop = max(1, Int(0.02 * sampleRate))
-        let first = max(0, Int(within.lowerBound * sampleRate)) / hop
-        let last = min(samples.count, Int(within.upperBound * sampleRate)) / hop
+        // A take whose length isn't known yet has an open-ended range.
+        let duration = Double(samples.count) / sampleRate
+        let from = within.lowerBound.isFinite ? min(max(0, within.lowerBound), duration) : 0
+        let to = within.upperBound.isFinite ? min(max(0, within.upperBound), duration) : duration
+        let first = Int(from * sampleRate) / hop
+        let last = min(samples.count, Int(to * sampleRate)) / hop
         guard last - first > 10 else { return nil }
         func level(_ frame: Int) -> Double {
             let a = frame * hop, b = min(samples.count, a + hop)

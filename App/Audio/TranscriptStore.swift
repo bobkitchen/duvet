@@ -67,8 +67,9 @@ final class TranscriptStore {
         tidying.insert(take.id)
         defer { tidying.remove(take.id) }
         // Corrections the word patterns can't see, from reading the words.
-        let corrections = await CorrectionReader.find(
-            in: words.filter { $0.end > range.lowerBound && $0.start < range.upperBound })
+        // Its own task: moving to another take mustn't cancel the reading.
+        let inRange = words.filter { $0.end > range.lowerBound && $0.start < range.upperBound }
+        let corrections = await Task { await CorrectionReader.find(in: inRange) }.value
         let found = await Task.detached(priority: .userInitiated) { () -> [EditSuggestions.Suggestion] in
             guard let samples = try? CleanRenderer.readMono(url) else { return [] }
             let region = take.region(totalFrames: samples.count)
@@ -104,11 +105,11 @@ final class TranscriptStore {
     func load(id: UUID, url: URL) {
         guard states[id] == nil else { return }
         if let saved = Self.read(id, engine: .parakeet) {
-            states[id] = .ready(saved)
+            states[id] = .ready(WordCheck.splittingNumbers(saved))
             return
         }
         if let saved = Self.read(id, engine: .apple) {
-            states[id] = .ready(saved)
+            states[id] = .ready(WordCheck.splittingNumbers(saved))
             // Shown now; redone by Parakeet in the background.
             guard !parakeetFailed else { return }
         } else {

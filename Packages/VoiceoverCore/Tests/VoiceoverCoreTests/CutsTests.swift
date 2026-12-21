@@ -210,6 +210,47 @@ struct PauseFinderTests {
         #expect(abs(pauses[1].end - Double(x.count) / rate) < 0.03)
     }
 
+    /// An exact deletion from a reader that picked the words itself:
+    /// cut just those, even across a number run onto a word.
+    @Test func anExactDeletionCutsJustThoseWords() {
+        var time = 1.0
+        let w = WordCheck.splittingNumbers("We raised$2 million last year, no wait, it was closer to3 million, which is a record"
+            .split(separator: " ").map { defer { time += 0.4 }; return WordCheck.Word(text: String($0), start: time, end: time + 0.3) })
+        let found = EditSuggestions.corrections(from: [
+            .init(mistake: "We raised $2 million last year, no wait,", correction: "it was closer", reason: "2 → 3 million", exact: true),
+        ], in: w)
+        #expect(found.count == 1)
+        #expect(found.first?.removed == "We raised $2 million last year, no wait,")
+        #expect(found.first?.kept.hasPrefix("it was closer") == true)
+        // The kept words must follow at once.
+        #expect(EditSuggestions.corrections(from: [
+            .init(mistake: "We raised $2 million", correction: "it was closer", reason: "", exact: true),
+        ], in: w).isEmpty)
+    }
+
+    /// A number run onto the word before it is a word of its own, so a
+    /// quoted "$2" can be found.
+    @Test func numbersGluedOnAreSplitOff() {
+        let tokens = [("▁We", 0.0, 0.2), ("▁raised", 0.3, 0.6), ("$", 0.7, 0.75), ("2", 0.75, 0.9),
+                      ("▁million", 1.0, 1.4), ("▁to", 2.0, 2.1), ("3", 2.2, 2.4)]
+            .map { WordCheck.Token(text: $0.0, start: $0.1, end: $0.2) }
+        let words = WordCheck.words(from: tokens)
+        #expect(words.map(\.text) == ["We", "raised", "$2", "million", "to", "3"])
+        #expect(words[2].start == 0.7)
+        let saved = WordCheck.splittingNumbers([WordCheck.Word(text: "I'm48.", start: 1, end: 1.6)])
+        #expect(saved.map(\.text) == ["I'm", "48."])
+        #expect(abs(saved[1].end - 1.6) < 1e-9)
+    }
+
+    /// A take whose length isn't known yet is read to the end, not crashed on.
+    @Test func anOpenEndedRangeIsReadToTheEnd() {
+        let rate = 16_000.0
+        let x = [Float](repeating: 0.001, count: Int(2 * rate)) + (0..<Int(2 * rate)).map { Float(sin(Double($0) * 0.07)) * 0.3 }
+            + [Float](repeating: 0.001, count: Int(2 * rate))
+        let found = Tidy.find(x, sampleRate: rate, within: 2...Double.infinity, roomTone: 0..<Int(2 * rate), words: [])
+        #expect(found.contains { $0.kind == .pause })
+    }
+
     /// A last word said so softly it's as quiet as the room: the trailing
     /// pause starts after it instead of cutting it.
     @Test func aSoftWordIsNotCutAsAPause() {

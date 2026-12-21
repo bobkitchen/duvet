@@ -394,8 +394,12 @@ extension EditSuggestions {
         public var mistake: String
         public var correction: String
         public var reason: String
+        /// The mistake is exactly the words to cut and the correction
+        /// starts right after it: no widening, no words skipped between.
+        public var exact: Bool
 
-        public init(mistake: String, correction: String, reason: String) {
+        public init(mistake: String, correction: String, reason: String, exact: Bool = false) {
+            self.exact = exact
             self.mistake = mistake
             self.correction = correction
             self.reason = reason
@@ -418,7 +422,9 @@ extension EditSuggestions {
     public static func corrections(from quotes: [Quote], in words: [WordCheck.Word]) -> [Suggestion] {
         let tokens = words.map { normalize($0.text) }
         func split(_ text: String) -> [String] {
-            text.split(whereSeparator: \.isWhitespace).map { normalize(String($0)) }.filter { !$0.isEmpty }
+            text.split(whereSeparator: \.isWhitespace)
+                .flatMap { WordCheck.numberParts(String($0)) }
+                .map { normalize($0) }.filter { !$0.isEmpty }
         }
         func same(_ a: String, _ b: String) -> Bool { a == b || (stem(a) == stem(b) && !stem(a).isEmpty) }
         func matches(_ needle: [String], at i: Int) -> Bool {
@@ -435,11 +441,12 @@ extension EditSuggestions {
             for start in tokens.indices where matches(mistake, at: start) {
                 let end = start + mistake.count
                 // The correction comes right after.
-                guard let restart = (end..<min(tokens.count, end + 4)).first(where: { same(tokens[$0], first) }) else { continue }
+                let reach = quote.exact ? 1 : 4
+                guard let restart = (end..<min(tokens.count, end + reach)).first(where: { same(tokens[$0], first) }) else { continue }
                 var from = start
                 // Starting over: the correction's opening words were said
                 // just before the mistake.
-                for length in stride(from: min(4, correction.count), through: 2, by: -1) {
+                for length in stride(from: min(4, correction.count), through: 2, by: -1) where !quote.exact {
                     let opening = Array(correction.prefix(length))
                     if let earlier = stride(from: start, through: max(0, start - 8), by: -1).first(where: { matches(opening, at: $0) }) {
                         from = earlier

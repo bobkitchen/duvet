@@ -79,18 +79,39 @@ enum ChatGPTReader {
         return quotes
     }
 
-    static let instructions = CorrectionReader.instructions + """
+    static let instructions = """
+    You edit transcripts of someone recording their voice. Find the places where the speaker says \
+    something, realises it is wrong or badly said, and says it again: a self-correction. For each, \
+    choose words to delete so that what is left says only the corrected version and reads as natural, \
+    fluent speech, as if the speaker had got it right first time.
 
+    Rules:
+    - You can only delete one run of consecutive words per correction. You can't add, change or move words.
+    - Delete the wrong version and the words that announce the correction ("no", "sorry", "I mean", \
+    "actually", "wait", "that's wrong"). Keep everything the corrected version needs.
+    - Prefer the deletion that leaves the most natural sentence, even if it means deleting the start of \
+    the sentence and keeping the restart. Never leave a broken sentence such as "We raised it was closer".
+    - Copy words exactly as they appear in the transcript, including numbers written as digits and \
+    punctuation; the transcript may join a number to the word before it ("to3").
+    - Not corrections: emphasis ("good, really good"), lists, contrasts ("forty, not fifty"), a plan that \
+    changed ("it was due in March; now it's April"), answers to a question, or anything meant. \
+    Most transcripts have none; then return an empty list.
 
-    Answer with JSON only, in this shape: \
-    {"corrections": [{"mistake": "...", "correction": "...", "reason": "..."}]}. \
-    "mistake" is the exact words taken back, including words like "no", "sorry", "I mean" or "actually" \
-    that announce the correction; "correction" is the exact words right after that say it correctly; \
-    "reason" is a few words on what changed, e.g. "age 46 → 48".
+    Example: "The meeting is on Thursday. Sorry, that's wrong, it's Friday. Bring your laptop." → \
+    delete "Thursday. Sorry, that's wrong, it's", keep_after "Friday. Bring", leaving "The meeting is on Friday."
+    Example: "We sold 200 units, no wait, it was 300 units in May." → delete "200 units, no wait, it was", \
+    keep_after "300 units in", leaving "We sold 300 units in May."
+    Example: "I'm based in Leeds. No, I'm not. I'm based in York." → delete "I'm based in Leeds. No, I'm not.", \
+    keep_after "I'm based in York."
+
+    Answer with JSON only: {"corrections": [{"delete": "...", "keep_after": "...", "reason": "..."}]}. \
+    "delete" is the exact consecutive words to delete; "keep_after" is the two to four words that come \
+    right after them in the transcript, copied exactly; "reason" is a few words on what changed, e.g. \
+    "age 46 → 48".
     """
 
     private struct Findings: Decodable {
-        struct Item: Decodable { var mistake: String; var correction: String; var reason: String? }
+        struct Item: Decodable { var delete: String; var keep_after: String; var reason: String? }
         var corrections: [Item]
     }
 
@@ -102,7 +123,7 @@ enum ChatGPTReader {
               let findings = try? JSONDecoder().decode(Findings.self, from: data)
         else { throw ChatGPTError.failed("ChatGPT's answer couldn't be read.") }
         return findings.corrections.map {
-            EditSuggestions.Quote(mistake: $0.mistake, correction: $0.correction, reason: $0.reason ?? "")
+            EditSuggestions.Quote(mistake: $0.delete, correction: $0.keep_after, reason: $0.reason ?? "", exact: true)
         }
     }
 
