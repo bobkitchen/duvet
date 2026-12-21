@@ -34,7 +34,11 @@ struct EditTab: View {
                 tidyCard
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.mini)
-                    note("Transcribing the words…")
+                    if let preparing = transcripts.preparing {
+                        note("Downloading the transcriber, first time only… \(Int(preparing * 100))%")
+                    } else {
+                        note("Transcribing the words…")
+                    }
                 }
             case .unavailable:
                 tidyCard
@@ -62,7 +66,7 @@ struct EditTab: View {
     /// Runs Tidy Up again when the take, its trim, the strength or its words change.
     private var tidyKey: String {
         let words: String = switch transcripts.state(for: take.id) {
-        case .ready(let words): "\(words.count)"
+        case .ready(let words): TranscriptStore.signature(words)
         case .unavailable: "none"
         default: "waiting"
         }
