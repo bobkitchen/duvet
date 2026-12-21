@@ -87,6 +87,81 @@ enum AudioDevices {
 
     // MARK: Private
 
+    // MARK: Input volume (the mic's gain, as in System Settings → Sound)
+
+    /// The elements whose input volume can be set: the master if the device
+    /// has one, otherwise each channel.
+    private static func volumeElements(of id: AudioDeviceID) -> [AudioObjectPropertyElement] {
+        func settable(_ element: AudioObjectPropertyElement) -> Bool {
+            var address = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyVolumeScalar,
+                mScope: kAudioDevicePropertyScopeInput,
+                mElement: element
+            )
+            guard AudioObjectHasProperty(id, &address) else { return false }
+            var isSettable: DarwinBoolean = false
+            return AudioObjectIsPropertySettable(id, &address, &isSettable) == noErr && isSettable.boolValue
+        }
+        if settable(kAudioObjectPropertyElementMain) { return [kAudioObjectPropertyElementMain] }
+        let channels = channelCount(of: id, scope: kAudioDevicePropertyScopeInput)
+        guard channels > 0 else { return [] }
+        return (1...UInt32(channels)).filter(settable)
+    }
+
+    /// The mic's input volume, 0...1, or nil if this device doesn't let apps set it.
+    static func inputVolume(of id: AudioDeviceID) -> Float? {
+        guard let element = volumeElements(of: id).first else { return nil }
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyVolumeScalar,
+            mScope: kAudioDevicePropertyScopeInput,
+            mElement: element
+        )
+        var value: Float32 = 0
+        var size = UInt32(MemoryLayout<Float32>.size)
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr else { return nil }
+        return value
+    }
+
+    /// Calls `handler` on the main queue whenever the mic's input volume
+    /// changes, here or in System Settings. Returns a token for `stopObserving`.
+    static func observeInputVolume(of id: AudioDeviceID, _ handler: @escaping @Sendable () -> Void) -> VolumeObservation {
+        let block: AudioObjectPropertyListenerBlock = { _, _ in handler() }
+        let elements = volumeElements(of: id)
+        for element in elements {
+            var address = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyVolumeScalar,
+                mScope: kAudioDevicePropertyScopeInput,
+                mElement: element
+            )
+            AudioObjectAddPropertyListenerBlock(id, &address, .main, block)
+        }
+        return VolumeObservation(device: id, elements: elements, block: block)
+    }
+
+    static func stopObserving(_ observation: VolumeObservation) {
+        for element in observation.elements {
+            var address = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyVolumeScalar,
+                mScope: kAudioDevicePropertyScopeInput,
+                mElement: element
+            )
+            AudioObjectRemovePropertyListenerBlock(observation.device, &address, .main, observation.block)
+        }
+    }
+
+    /// Sets the mic's input volume, 0...1.
+    static func setInputVolume(_ volume: Float, of id: AudioDeviceID) {
+        var value = Float32(min(max(volume, 0), 1))
+        for element in volumeElements(of: id) {
+            var address = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyVolumeScalar,
+                mScope: kAudioDevicePropertyScopeInput,
+                mElement: element
+            )
+            AudioObjectSetPropertyData(id, &address, 0, nil, UInt32(MemoryLayout<Float32>.size), &value)
+        }
+    }
+
     private static func allDeviceIDs() -> [AudioDeviceID] {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDevices,
@@ -138,4 +213,10 @@ enum AudioDevices {
         guard status == noErr, let value else { return nil }
         return value.takeRetainedValue() as String
     }
+}
+
+struct VolumeObservation {
+    let device: AudioDeviceID
+    let elements: [AudioObjectPropertyElement]
+    let block: AudioObjectPropertyListenerBlock
 }

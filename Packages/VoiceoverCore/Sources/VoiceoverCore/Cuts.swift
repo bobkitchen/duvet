@@ -165,6 +165,11 @@ public enum EditSuggestions {
     public static let longPause = 0.8
     /// ...to this.
     public static let keptPause = 0.4
+    /// Words that say the last bit was wrong: "no, I don't", "actually",
+    /// "sorry", "I mean", "wait".
+    static let correctionCues: Set<String> = ["no", "actually", "sorry", "mean", "wait", "rather", "correction", "scratch"]
+    /// Words that repeat on purpose: "good. Really good."
+    static let intensifiers: Set<String> = ["really", "very", "so", "truly", "just", "much", "more", "most", "quite", "too"]
     static let fillers: Set<String> = ["um", "umm", "uh", "uhh", "uhm", "er", "erm", "ah", "hmm", "mm", "mhm"]
 
     /// Finds suggestions among `words` (in seconds of the take), keeping to
@@ -197,8 +202,13 @@ public enum EditSuggestions {
                 // A fumble leaves at most a broken word before the restart,
                 // or a few if the speaker stopped to start again.
                 let paused = words[j].start - words[j - 1].end >= 0.25
+                // "I live in Manchester. No, I don't. I live in Nairobi": a
+                // spoken correction can put more words between the tries.
+                let corrected = length >= 2 && between <= 8
+                    && ((i + length)..<j).contains { correctionCues.contains(tokens[$0]) }
                 let isRetake = (length >= 3 && between <= (paused ? 3 : 1))
                     || (length == 2 && between <= (paused ? 1 : 0))
+                    || corrected
                     || (length == 1 && j == i + 1 && tokens[i].count <= 4)  // "the the", "I I"
                 if isRetake {
                     best = (j, length)
@@ -214,6 +224,34 @@ public enum EditSuggestions {
                 i = best.restart
             } else {
                 i += 1
+            }
+        }
+
+        // Reworded endings: "Vice President of Programming. Emergency
+        // Programming" or "of programming, actually emergency programming".
+        // The first ending is taken out, with any "actually" or "sorry" after
+        // it, and the new words before the repeat are kept.
+        for index in words.indices {
+            let token = tokens[index]
+            guard token.count >= 4, !intensifiers.contains(token),
+                  !found.contains(where: { $0.kind == .retake && $0.start <= words[index].start && words[index].end <= $0.end })
+            else { continue }
+            let breaks = words[index].text.last.map { ",.;:!?…".contains($0) } ?? false
+                || (index + 1 < words.count && words[index + 1].start - words[index].end >= 0.25)
+            guard breaks else { continue }
+            for repeatAt in stride(from: index + 2, to: min(words.count, index + 6), by: 1) where tokens[repeatAt] == token {
+                var firstNew = index + 1
+                while firstNew < repeatAt, correctionCues.contains(tokens[firstNew]) { firstNew += 1 }
+                let added = tokens[firstNew..<repeatAt]
+                guard !added.isEmpty, added.count <= 2,
+                      !added.contains(where: { intensifiers.contains($0) || correctionCues.contains($0) })
+                else { break }
+                found.append(Suggestion(
+                    kind: .retake, start: before(index), end: before(firstNew),
+                    removed: text(index..<firstNew),
+                    kept: text(firstNew..<min(words.count, repeatAt + 3))
+                ))
+                break
             }
         }
 

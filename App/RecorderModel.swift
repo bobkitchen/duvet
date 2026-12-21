@@ -1,3 +1,4 @@
+import CoreAudio
 import AppKit
 import AVFoundation
 import Observation
@@ -28,9 +29,6 @@ final class RecorderModel {
     private(set) var elapsed: Double = 0
     private(set) var devices: [AudioInputDevice] = []
     private(set) var takes: [Take] = []
-    private(set) var voiceIsolationIsOn = false
-    /// The person closed the Voice Isolation hint; it stays closed.
-    private(set) var voiceIsolationHintDismissed = UserDefaults.standard.bool(forKey: RecorderModel.voiceIsolationHintKey)
     /// What to tell the person, shown as a card floating over the window.
     var notice: Notice?
     /// The notice as one line, for the assistant tools and the self-test.
@@ -40,7 +38,6 @@ final class RecorderModel {
         set { notice = newValue.map { Notice(title: $0) } }
     }
 
-    var showsVoiceIsolationHint: Bool { voiceIsolationIsOn && !voiceIsolationHintDismissed }
 
     /// Keep the input open between takes so the meter shows the level.
     var isCheckingLevel = false {
@@ -65,6 +62,7 @@ final class RecorderModel {
         didSet {
             guard selectedDeviceUID != oldValue else { return }
             UserDefaults.standard.set(selectedDeviceUID, forKey: Self.deviceDefaultsKey)
+            refreshMicVolume()
             if phase == .idle { restartEngineIfRunning() }
         }
     }
@@ -110,7 +108,6 @@ final class RecorderModel {
     private static let deviceDefaultsKey = "selectedInputDeviceUID"
     private static let outputDefaultsKey = "selectedOutputDeviceUID"
     private static let outputNameDefaultsKey = "selectedOutputDeviceName"
-    private static let voiceIsolationHintKey = "voiceIsolationHintDismissed"
     private let recorder = AudioRecorder()
     /// Set during `--self-test` so it records from the system default input
     /// without changing the saved choice.
@@ -158,7 +155,6 @@ final class RecorderModel {
     func refresh() {
         refreshPermission()
         refreshDevices()
-        refreshMicMode()
         reloadTakes()
     }
 
@@ -166,6 +162,42 @@ final class RecorderModel {
         devices = AudioDevices.inputDevices()
         outputDevices = AudioDevices.outputDevices()
         applyOutputDevice()
+        refreshMicVolume()
+    }
+
+    /// The microphone's input volume (its gain), 0...1, or nil when the
+    /// device doesn't let apps change it (many phone and Bluetooth mics).
+    private(set) var micVolume: Float?
+
+    /// The input device in use: the one chosen, or the system default.
+    private var currentInputID: AudioDeviceID? {
+        if let uid = selectedDeviceUID, let id = devices.first(where: { $0.uid == uid })?.id { return id }
+        return AudioDevices.defaultInputDeviceID()
+    }
+
+    @ObservationIgnored private var volumeObservation: VolumeObservation?
+
+    func refreshMicVolume() {
+        let id = currentInputID
+        micVolume = id.flatMap(AudioDevices.inputVolume(of:))
+        // Follow changes made elsewhere (System Settings, the mic's own app).
+        if volumeObservation?.device != id {
+            if let old = volumeObservation { AudioDevices.stopObserving(old) }
+            volumeObservation = id.map { id in
+                AudioDevices.observeInputVolume(of: id) { [weak self] in
+                    Task { @MainActor in
+                        guard let self else { return }
+                        self.micVolume = self.currentInputID.flatMap(AudioDevices.inputVolume(of:))
+                    }
+                }
+            }
+        }
+    }
+
+    func setMicVolume(_ volume: Float) {
+        guard let id = currentInputID else { return }
+        AudioDevices.setInputVolume(volume, of: id)
+        micVolume = AudioDevices.inputVolume(of: id) ?? volume
     }
 
     /// Sends take playback to the chosen output, or the system default while
@@ -181,21 +213,6 @@ final class RecorderModel {
             selectedOutputName = nil
             UserDefaults.standard.removeObject(forKey: Self.outputNameDefaultsKey)
         }
-    }
-
-    func refreshMicMode() {
-        // Mic Modes are chosen by the person in Control Centre; apps can only
-        // read the active mode and open the system picker.
-        voiceIsolationIsOn = AVCaptureDevice.activeMicrophoneMode == .voiceIsolation
-    }
-
-    func showMicModePicker() {
-        AVCaptureDevice.showSystemUserInterface(.microphoneModes)
-    }
-
-    func dismissVoiceIsolationHint() {
-        voiceIsolationHintDismissed = true
-        UserDefaults.standard.set(true, forKey: Self.voiceIsolationHintKey)
     }
 
     // MARK: Permission
@@ -242,7 +259,6 @@ final class RecorderModel {
         errorMessage = nil
         guard await requestPermission(), phase == .idle else { return }
         player.stop()
-        refreshMicMode()
 
         do {
             let now = Date()
@@ -262,6 +278,7 @@ final class RecorderModel {
             meter.resetClip()
             elapsed = 0
             roomToneFrames = 0
+            liveLevels = []
         } catch {
             fail(error)
             updateEngineForIdle()
@@ -403,7 +420,17 @@ final class RecorderModel {
             // Counted from when the countdown ends: the room tone is hidden.
             elapsed = max(0, Double(sample.framesWritten - roomToneFrames) / AudioRecorder.fileSampleRate)
         }
+        if phase == .recording {
+            // The take as it's being recorded, for the live waveform: peak
+            // in dB mapped to 0...1, one value per buffer.
+            let db = 20 * log10(max(sample.peak, 1e-6))
+            liveLevels.append(min(1, max(0, (db + 60) / 60)))
+            if liveLevels.count > 4000 { liveLevels.removeFirst(liveLevels.count - 4000) }
+        }
     }
+
+    /// The take being recorded, as levels for the live waveform.
+    private(set) var liveLevels: [Float] = []
 
     /// Between takes the input runs only while "Check level" is on, so the
     /// mic indicator isn't lit for no reason.
@@ -1106,7 +1133,8 @@ final class RecorderModel {
     func playhead(for take: Take) -> Double? {
         if player.playingID == take.id || player.playingID == take.previewID { return player.position }
         if player.playingID == take.cleanedPlaybackID { return cleanedMap(for: take).take(fromEdited: player.position) }
-        if player.playingID == take.editedPreviewID, let map = editedPreviewMap { return map.take(fromEdited: player.position) }
+        if player.playingID == take.editedPreviewID || player.playingID == take.editedPlaybackID,
+           let map = editedPreviewMap { return map.take(fromEdited: player.position) }
         if mixPreview.state == .playing, mixPreview.takeID == take.id {
             return keptStart(of: take, trim: take.trim) + mixPreview.position
         }
@@ -1120,7 +1148,26 @@ final class RecorderModel {
     /// the take's cuts taken out, and `removing` too if it isn't cut yet.
     /// Plays again from the start, or stops if already playing.
     func previewEdited(_ take: Take, around range: ClosedRange<Double>, removing extra: ClosedRange<Double>? = nil) {
-        if player.playingID == take.editedPreviewID {
+        playEdited(take, id: take.editedPreviewID, extra: extra) { total in
+            (max(take.hiddenLeadSeconds, range.lowerBound - 1.5), min(total, range.upperBound + 1.5))
+        }
+    }
+
+    /// Whether the whole take is playing as it will sound edited.
+    func isPlayingEdited(_ take: Take) -> Bool { player.playingID == take.editedPlaybackID }
+
+    /// Plays the whole take as edited: trimmed, with every cut taken out,
+    /// before any cleaning. Stops if already playing.
+    func toggleEditedPlayback(_ take: Take) {
+        playEdited(take, id: take.editedPlaybackID, extra: nil) { total in
+            let from = self.keptStart(of: take, trim: take.trim)
+            return (from, min(total, take.trim?.endSeconds ?? total))
+        }
+    }
+
+    private func playEdited(_ take: Take, id: UUID, extra: ClosedRange<Double>?,
+                            span: (_ total: Double) -> (Double, Double)) {
+        if player.playingID == id {
             player.stop()
             return
         }
@@ -1129,7 +1176,7 @@ final class RecorderModel {
             let rate = CleanRenderer.sampleRate
             let samples = try CleanRenderer.readMono(store.url(for: take))
             let total = Double(samples.count) / rate
-            let from = max(take.hiddenLeadSeconds, range.lowerBound - 1.5), to = min(total, range.upperBound + 1.5)
+            let (from, to) = span(total)
             let lower = Int(from * rate), upper = max(lower, Int(to * rate))
             let cuts = ((take.cuts ?? []).map(\.seconds) + (extra.map { [$0] } ?? []))
                 .filter { $0.upperBound > from && $0.lowerBound < to }
@@ -1139,7 +1186,7 @@ final class RecorderModel {
             let url = FileManager.default.temporaryDirectory.appending(path: "duvet-edited-preview.wav")
             try WAVFile.write(edited, sampleRate: rate, to: url)
             editedPreviewMap = Cuts.Map(origin: from, cuts: cuts)
-            try player.toggle(id: take.editedPreviewID, url: url)
+            try player.toggle(id: id, url: url)
         } catch {
             fail(error)
         }
@@ -1230,18 +1277,41 @@ final class RecorderModel {
 
     func moveToTrash(_ take: Take) {
         if player.playingID == take.id || player.playingID == take.cleanedPlaybackID { player.stop() }
+        // Where each file went, so Undo can put it back.
+        var moved: [(from: URL, to: URL)] = []
+        func trash(_ url: URL) throws {
+            var result: NSURL?
+            try FileManager.default.trashItem(at: url, resultingItemURL: &result)
+            if let result { moved.append((url, result as URL)) }
+        }
         do {
             let cleaned = cleanedFiles(forFileName: take.fileName)
-            try store.delete(take) { url in
-                try FileManager.default.trashItem(at: url, resultingItemURL: nil)
-            }
-            for file in cleaned {
-                try? FileManager.default.trashItem(at: file.url, resultingItemURL: nil)
-            }
+            try store.delete(take) { url in try trash(url) }
+            for file in cleaned { try? trash(file.url) }
         } catch {
             fail(error)
         }
         reloadTakes()
+        notice = Notice(
+            title: "Moved \u{201C}\(take.name)\u{201D} to the Trash",
+            kind: .info,
+            actionTitle: "Undo",
+            action: { [weak self] in self?.putBack(take, files: moved) }
+        )
+    }
+
+    private func putBack(_ take: Take, files: [(from: URL, to: URL)]) {
+        do {
+            for file in files where !FileManager.default.fileExists(atPath: file.from.path) {
+                try FileManager.default.moveItem(at: file.to, to: file.from)
+            }
+            try store.restore(take)
+        } catch {
+            notice = Notice(title: "Couldn't put \u{201C}\(take.name)\u{201D} back",
+                            detail: "It's still in the Trash in Finder.")
+        }
+        reloadTakes()
+        selectedTakeID = take.id
     }
 
     func revealInFinder(_ take: Take) {
@@ -1309,6 +1379,13 @@ extension Take {
     var editedPreviewID: UUID {
         var bytes = id.uuid
         bytes.13 ^= 0xFF
+        return UUID(uuid: bytes)
+    }
+
+    /// An id for playing the whole take as edited.
+    var editedPlaybackID: UUID {
+        var bytes = id.uuid
+        bytes.12 ^= 0xFF
         return UUID(uuid: bytes)
     }
 

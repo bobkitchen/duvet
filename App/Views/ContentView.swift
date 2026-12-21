@@ -6,6 +6,7 @@ struct ContentView: View {
     @Environment(RecorderModel.self) private var model
     @Environment(AssistantHub.self) private var assistants
     @AppStorage("showsCleaningPanel") private var showsCleaningPanel = true
+    @AppStorage("editorTab") private var editorTab: EditorTab = .edit
     @State private var waveforms = WaveformStore()
     @State private var transcripts = TranscriptStore()
     @State private var dropTargeted = false
@@ -18,11 +19,9 @@ struct ContentView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            // Recording rail: timer, Record, level and the takes. Narrow, so
-            // the editor gets the room; full width when the editor is hidden.
+            // The takes. Narrow, so the editor gets the room; full width when
+            // the editor is hidden. Recording lives in the toolbar.
             VStack(spacing: 0) {
-                Hairline()
-                RecorderSection()
                 Hairline()
                 TakesListView()
             }
@@ -33,7 +32,11 @@ struct ContentView: View {
                 Rectangle().fill(Color.flatLine).frame(width: 1)
                 VStack(spacing: 0) {
                     Hairline()
-                    CleaningPanel()
+                    if model.isTakeInProgress {
+                        LiveTakeView()
+                    } else {
+                        CleaningPanel()
+                    }
                 }
                 .frame(minWidth: Self.editorMinWidth, maxWidth: .infinity)
             }
@@ -41,6 +44,10 @@ struct ContentView: View {
         .background(Color.flatWindow)
         .overlay(alignment: .bottom) { NoticeStack() }
         .overlay { CountdownOverlay() }
+        // A new take opens at step 1, Edit.
+        .onChange(of: model.isTakeInProgress) { _, inProgress in
+            if !inProgress { editorTab = .edit }
+        }
         .frame(minWidth: showsCleaningPanel ? Self.railWidth + 1 + Self.editorMinWidth : 520, minHeight: 560)
         .dropDestination(for: URL.self) { urls, _ in
             let files = urls.filter(RecorderModel.canImport)
@@ -69,13 +76,13 @@ struct ContentView: View {
             ExportSheet(take: take)
         }
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                MicrophoneMenu()
+            ToolbarItem(placement: .principal) {
+                ViewThatFits {
+                    RecorderPill()
+                    RecorderPill(compact: true)
+                }
             }
             .sharedBackgroundVisibility(.hidden)
-
-            // Keeps the microphone and output menus from touching.
-            ToolbarSpacer(.fixed, placement: .primaryAction)
 
             ToolbarItem(placement: .primaryAction) {
                 OutputMenu()
@@ -132,169 +139,10 @@ struct ContentView: View {
     }
 }
 
-/// The timer, the Record button and the mic level.
-private struct RecorderSection: View {
-    @Environment(RecorderModel.self) private var model
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            HStack(alignment: .center, spacing: 16) {
-                RecordPrompt()
-                Spacer(minLength: 0)
-                RecordButton()
-            }
-            MicLevel()
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 20)
-    }
-}
-
-/// The mic level: a meter with the target range marked, one plain status,
-/// and a button to try the mic between takes.
-private struct MicLevel: View {
-    @Environment(RecorderModel.self) private var model
-
-    private var isActive: Bool { model.isCheckingLevel || model.isTakeInProgress }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Mic level")
-                    .font(.flatMeta)
-                    .foregroundStyle(Color.flatInk2)
-                Spacer()
-                if isActive {
-                    Text(status)
-                        .font(.flatMeta.weight(.medium))
-                        .foregroundStyle(statusColor)
-                        .contentTransition(.opacity)
-                } else {
-                    Button("Test Mic") { model.isCheckingLevel = true }
-                        .buttonStyle(.flat)
-                        .controlSize(.small)
-                        .help("Turn the mic on to see your level before you record. Speak as you will for the take.")
-                }
-            }
-            LevelMeterView(meter: model.meter, isActive: isActive)
-            if model.isCheckingLevel && !model.isTakeInProgress {
-                HStack {
-                    Text(hint ?? " ")
-                        .font(.flatCaption)
-                        .foregroundStyle(Color.flatInk3)
-                        .lineLimit(1)
-                    Spacer(minLength: 8)
-                    Button("Done") { model.isCheckingLevel = false }
-                        .buttonStyle(.flatQuiet)
-                        .controlSize(.small)
-                }
-            }
-        }
-        .animation(.easeOut(duration: 0.15), value: model.meter.zone)
-    }
-
-    private var status: String {
-        switch model.meter.zone {
-        case .silent: "No sound"
-        case .tooQuiet: "Too quiet"
-        case .good: "Good"
-        case .hot: "A little loud"
-        case .clipping: "Too loud"
-        }
-    }
-
-    private var statusColor: Color {
-        switch model.meter.zone {
-        case .silent, .tooQuiet: .flatInk2
-        case .good: .flatGood
-        case .hot: .flatWarn
-        case .clipping: .flatRecord
-        }
-    }
-
-    /// What to do about it, only when something needs doing.
-    private var hint: String? {
-        switch model.meter.zone {
-        case .silent: "Say something to check"
-        case .tooQuiet: "Move closer or turn the mic up"
-        case .good, .hot: nil
-        case .clipping: "Move back or turn the mic down"
-        }
-    }
-}
-
-/// The big timer. During the countdown it shows 3, 2, 1 in red; while
-/// recording it turns red and says so. Nothing else: the button explains itself.
-struct RecordPrompt: View {
-    @Environment(RecorderModel.self) private var model
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Group {
-                if case .roomTone(let left) = model.phase {
-                    Text("\(left)")
-                        .foregroundStyle(Color.flatRecord)
-                        .contentTransition(.numericText(countsDown: true))
-                } else {
-                    Text(Self.format(model.phase == .recording ? model.elapsed : 0))
-                        .foregroundStyle(model.phase == .idle ? Color.flatInk3 : Color.flatInk)
-                        .contentTransition(.numericText())
-                }
-            }
-            .font(.system(size: 34, weight: .semibold))
-            .kerning(-0.6)
-            .monospacedDigit()
-            if let label {
-                HStack(spacing: 6) {
-                    Circle().fill(Color.flatRecord).frame(width: 7, height: 7)
-                    Text(label)
-                        .font(.flatMeta.weight(.medium))
-                        .foregroundStyle(Color.flatRecord)
-                }
-                .transition(.opacity)
-            }
-        }
-        .animation(.default, value: model.phase)
-        .accessibilityElement(children: .combine)
-    }
-
-    private var label: String? {
-        switch model.phase {
-        case .idle: nil
-        case .roomTone: "Get ready"
-        case .recording: "Recording"
-        }
-    }
-
+/// Formats seconds as m:ss.
+enum RecordPrompt {
     static func format(_ seconds: Double) -> String {
         Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond))
-    }
-}
-
-/// The microphone, as a field-style menu in the toolbar.
-private struct MicrophoneMenu: View {
-    @Environment(RecorderModel.self) private var model
-
-    private var current: String {
-        guard let uid = model.selectedDeviceUID else { return "System Default" }
-        return model.devices.first { $0.uid == uid }?.name ?? "System Default"
-    }
-
-    var body: some View {
-        @Bindable var model = model
-        DeviceMenu(systemImage: "mic", title: current, accessibilityName: "Microphone") {
-            Picker("Microphone", selection: $model.selectedDeviceUID) {
-                Text("System Default").tag(String?.none)
-                if !model.devices.isEmpty { Divider() }
-                ForEach(model.devices) { device in
-                    Text(device.name).tag(Optional(device.uid))
-                }
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
-        }
-        .disabled(model.isTakeInProgress)
-        .help("The microphone to record from")
     }
 }
 
@@ -394,7 +242,6 @@ extension ContentView {
 /// Clicks go through to the window, so Stop still works.
 private struct CountdownOverlay: View {
     @Environment(RecorderModel.self) private var model
-    @AppStorage("showsCleaningPanel") private var showsCleaningPanel = true
 
     var body: some View {
         ZStack {
@@ -414,8 +261,6 @@ private struct CountdownOverlay: View {
                         .font(.flatMeta)
                         .foregroundStyle(Color.flatInk2)
                 }
-                // Over the editor, beside the Record button, when it shows.
-                .padding(.leading, showsCleaningPanel ? ContentView.railWidth : 0)
             }
         }
         .animation(.easeOut(duration: 0.25), value: model.phase)

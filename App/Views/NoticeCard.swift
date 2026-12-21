@@ -9,6 +9,13 @@ struct Notice: Equatable, Identifiable {
     var title: String
     var detail: String?
     var kind: Kind = .problem
+    /// A button on the notice, such as Undo.
+    var actionTitle: String? = nil
+    var action: (@MainActor () -> Void)? = nil
+
+    static func == (lhs: Notice, rhs: Notice) -> Bool {
+        lhs.id == rhs.id && lhs.title == rhs.title && lhs.detail == rhs.detail
+    }
 }
 
 /// The notices, floating over the bottom of the window so nothing moves when
@@ -27,22 +34,13 @@ struct NoticeStack: View {
                     action: { model.openPrivacySettings() }
                 )
             }
-            if model.showsVoiceIsolationHint {
-                NoticeCard(
-                    tint: .flatWarn,
-                    title: "Voice Isolation is on",
-                    detail: "It changes how your voice sounds, and that can't be undone later. Choose Standard instead and let Duvet do the cleaning.",
-                    actionTitle: "Change Mic Mode…",
-                    action: { model.showMicModePicker() },
-                    closeHelp: "Don't show this again",
-                    onClose: { model.dismissVoiceIsolationHint() }
-                )
-            }
             if let notice = model.notice {
                 NoticeCard(
                     tint: notice.kind == .info ? .flatInk3 : .flatWarn,
                     title: notice.title,
                     detail: notice.detail,
+                    actionTitle: notice.actionTitle,
+                    action: notice.action.map { act in { model.notice = nil; act() } },
                     closeHelp: "Close",
                     onClose: { model.notice = nil },
                     hidesAfter: notice.kind == .info ? 12 : nil

@@ -198,6 +198,14 @@ public struct TakeStore: Sendable {
         return current
     }
 
+    /// Puts a deleted take back in the list, with everything known about it,
+    /// once its file is back in the folder (Undo after Move to Trash).
+    public func restore(_ take: Take) throws {
+        var index = try loadIndex()
+        index[take.fileName] = take
+        try saveIndex(index)
+    }
+
     /// Removes a take. `discard` does the file operation, so the app can move
     /// the file to the Trash while tests delete it outright.
     public func delete(_ take: Take, discard: (URL) throws -> Void) throws {
