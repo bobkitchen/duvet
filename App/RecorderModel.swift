@@ -117,6 +117,8 @@ final class RecorderModel {
     @ObservationIgnored private var usesSystemDefaultInput = false
     @ObservationIgnored private var levelTask: Task<Void, Never>?
     @ObservationIgnored private var countdownTask: Task<Void, Never>?
+    /// Times the input was restarted under the current take.
+    @ObservationIgnored private var restartsThisTake = 0
     @ObservationIgnored private var pending: (name: String, url: URL, createdAt: Date)?
     /// The script lines the take in progress is read from, if any.
     @ObservationIgnored private var pendingScript: [ScriptLine]?
@@ -266,18 +268,33 @@ final class RecorderModel {
             return
         }
 
-        let seconds = Int(RoomTone.targetSeconds)
-        phase = .roomTone(secondsLeft: seconds)
+        restartsThisTake = 0
+        let target = RoomTone.targetSeconds
+        phase = .roomTone(secondsLeft: Int(target))
         countdownTask = Task { [weak self] in
-            for left in stride(from: seconds, to: 0, by: -1) {
-                self?.phase = .roomTone(secondsLeft: left)
-                try? await Task.sleep(for: .seconds(1))
-                if Task.isCancelled { return }
+            // Counts the sound actually received, not the clock: a phone or
+            // Bluetooth mic can take a moment to start sending, and the
+            // cleaning needs the full 3 seconds of room.
+            let started = Date()
+            while !Task.isCancelled {
+                guard let self else { return }
+                let heard = Double(self.recorder.framesWritten) / AudioRecorder.fileSampleRate
+                if heard >= target {
+                    // Exact position where room tone ends, from the writer itself.
+                    self.roomToneFrames = self.recorder.framesWritten
+                    self.phase = .recording
+                    return
+                }
+                if heard == 0, Date().timeIntervalSince(started) > 8 {
+                    self.stopTake()
+                    self.notice = Notice(title: "The microphone isn't sending any sound",
+                                         detail: "Check it's connected and switched on, or choose another microphone at the top of the window.")
+                    return
+                }
+                let left = max(1, Int((target - heard).rounded(.up)))
+                if self.phase != .roomTone(secondsLeft: left) { self.phase = .roomTone(secondsLeft: left) }
+                try? await Task.sleep(for: .milliseconds(50))
             }
-            guard let self else { return }
-            // Exact position where room tone ends, from the writer itself.
-            self.roomToneFrames = self.recorder.framesWritten
-            self.phase = .recording
         }
     }
 
@@ -326,6 +343,28 @@ final class RecorderModel {
     }
 
     private func inputChangedUnderneath() {
+        // A phone or Bluetooth mic often reconfigures just after it starts.
+        // If the microphone is still there, carry on with the same take.
+        if isTakeInProgress, restartsThisTake < 5 {
+            restartsThisTake += 1
+            refreshDevices()
+            let uid = usesSystemDefaultInput ? nil : selectedDeviceUID
+            let deviceID = uid.flatMap { uid in devices.first { $0.uid == uid }?.id }
+            if uid == nil || deviceID != nil {
+                do {
+                    let stream = try recorder.restart(deviceID: deviceID)
+                    levelTask?.cancel()
+                    levelTask = Task { [weak self] in
+                        for await sample in stream { self?.ingest(sample) }
+                        self?.meter.reset()
+                    }
+                    return
+                } catch {
+                    // Fall through and stop.
+                }
+            }
+        }
+        let wasCountingDown = if case .roomTone = phase { true } else { false }
         let wasRecording = phase == .recording
         if isTakeInProgress { stopTake() }
         recorder.stop()
@@ -335,6 +374,9 @@ final class RecorderModel {
         if wasRecording {
             notice = Notice(title: "Recording stopped because the microphone changed",
                             detail: "What you recorded up to then is saved as a take.")
+        } else if wasCountingDown {
+            notice = Notice(title: "Recording didn't start because the microphone changed",
+                            detail: "Press Record to try again.")
         }
         updateEngineForIdle()
     }
@@ -358,7 +400,8 @@ final class RecorderModel {
     private func ingest(_ sample: LevelSample) {
         meter.update(peak: sample.peak, rms: sample.rms, seconds: sample.seconds)
         if isTakeInProgress {
-            elapsed = Double(sample.framesWritten) / AudioRecorder.fileSampleRate
+            // Counted from when the countdown ends: the room tone is hidden.
+            elapsed = max(0, Double(sample.framesWritten - roomToneFrames) / AudioRecorder.fileSampleRate)
         }
     }
 
@@ -1086,7 +1129,7 @@ final class RecorderModel {
             let rate = CleanRenderer.sampleRate
             let samples = try CleanRenderer.readMono(store.url(for: take))
             let total = Double(samples.count) / rate
-            let from = max(0, range.lowerBound - 1.5), to = min(total, range.upperBound + 1.5)
+            let from = max(take.hiddenLeadSeconds, range.lowerBound - 1.5), to = min(total, range.upperBound + 1.5)
             let lower = Int(from * rate), upper = max(lower, Int(to * rate))
             let cuts = ((take.cuts ?? []).map(\.seconds) + (extra.map { [$0] } ?? []))
                 .filter { $0.upperBound > from && $0.lowerBound < to }
@@ -1112,7 +1155,7 @@ final class RecorderModel {
     func previewCut(_ take: Take, start: Double, end: Double) {
         do {
             mixPreview.stop()
-            let from = max(0, start - 1.2)
+            let from = max(take.hiddenLeadSeconds, start - 1.2)
             try player.toggle(id: take.previewID, url: store.url(for: take), from: from, seconds: end + 1.2 - from)
         } catch {
             fail(error)
@@ -1157,7 +1200,8 @@ final class RecorderModel {
     func togglePlayback(_ take: Take) {
         do {
             mixPreview.stop()
-            try player.toggle(id: take.id, url: store.url(for: take))
+            // From the voice: the room tone before it is kept out of sight.
+            try player.toggle(id: take.id, url: store.url(for: take), startingAt: take.hiddenLeadSeconds)
         } catch {
             fail(error)
         }

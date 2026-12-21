@@ -125,7 +125,8 @@ private struct TakeRow: View {
                     .lineLimit(1)
                 Waveform(
                     bars: waveforms.overview(for: url), isSelected: isSelected,
-                    kept: take.trim.map { $0.startSeconds...$0.endSeconds }, duration: take.duration
+                    kept: take.trim.map { $0.startSeconds...$0.endSeconds }, duration: take.duration,
+                    hidden: take.hiddenLeadSeconds
                 )
                     .padding(.top, 4)
             }
@@ -170,7 +171,7 @@ private struct TakeRow: View {
 
     /// Length and when it was recorded.
     private var detailText: String {
-        let length = take.duration.map { RecordPrompt.format($0) } ?? "–"
+        let length = take.shownDuration.map { RecordPrompt.format($0) } ?? "–"
         return "\(length) · \(take.createdAt.formatted(.dateTime.month(.abbreviated).day().hour().minute()))"
     }
 
@@ -194,7 +195,7 @@ private struct TakeRow: View {
         if take.isImported {
             parts.append("Imported")
         } else if take.roomTone?.isUsable == false {
-            parts.append("no room tone")
+            parts.append("Short quiet start")
         }
         if take.trim != nil { parts.append("Trimmed") }
         return parts.joined(separator: " · ")
@@ -222,15 +223,7 @@ private struct TakeRow: View {
                           : "\(check.differences.count) places where the cleaned take's words may differ. Click to compare.")
             }
 
-            if model.isCleaned(take) {
-                playButton(cleaned: true)
-            } else {
-                playButton(cleaned: false)
-                if !isCleaning {
-                    Button("Clean") { Task { await model.clean(take) } }
-                        .help("Clean with this take's settings, shown in the Editor")
-                }
-            }
+            playButton(cleaned: model.isCleaned(take))
 
             Menu {
                 actions
@@ -244,6 +237,15 @@ private struct TakeRow: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .accessibilityLabel("More actions for \(take.name)")
+
+            Button { model.moveToTrash(take) } label: {
+                Image(systemName: "trash")
+                    .imageScale(.small)
+                    .frame(width: 16)
+            }
+            .buttonStyle(.flatQuiet)
+            .help("Move to Trash. You can get it back from the Trash in Finder.")
+            .accessibilityLabel("Move \(take.name) to Trash")
         }
         .buttonStyle(.flat)
         .controlSize(.small)
@@ -307,19 +309,22 @@ private struct Waveform: View {
     var kept: ClosedRange<Double>? = nil
     /// The take's length, for how much time each bar covers.
     var duration: Double? = nil
+    /// Seconds at the start left out: a recorded take's room tone.
+    var hidden: Double = 0
 
     var body: some View {
         Canvas { context, size in
             guard let bars, !bars.isEmpty else { return }
             let step: CGFloat = 3.5
             let color = isSelected ? Color.flatInk.opacity(0.7) : Color.flatInk3.opacity(0.45)
-            for (index, value) in bars.enumerated() {
+            let perBar = max(WaveformStore.secondsPerBar, (duration ?? 0) / Double(WaveformStore.maxBars))
+            let skipped = min(bars.count, Int((hidden / perBar).rounded()))
+            for (index, value) in bars.dropFirst(skipped).enumerated() {
                 let x = CGFloat(index) * step
                 guard x + 2 <= size.width else { break }
                 let height = max(2, CGFloat(value) * size.height)
                 let rect = CGRect(x: x, y: (size.height - height) / 2, width: 2, height: height)
-                let perBar = max(WaveformStore.secondsPerBar, (duration ?? 0) / Double(WaveformStore.maxBars))
-                let middle = (Double(index) + 0.5) * perBar
+                let middle = (Double(index + skipped) + 0.5) * perBar
                 let outside = kept.map { !$0.contains(middle) } ?? false
                 context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(outside ? color.opacity(0.3) : color))
             }

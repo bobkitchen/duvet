@@ -69,7 +69,7 @@ struct ExportSheet: View {
                             isOn: partBinding(.cleaned)
                         )
                         .disabled(!cleaned)
-                        PartToggle(title: "Original recording", detail: "Untouched, room tone included", isOn: partBinding(.original))
+                        PartToggle(title: "Original recording", detail: "Untouched, quiet start included", isOn: partBinding(.original))
                         PartToggle(
                             title: "Cleaned, before loudness",
                             detail: "Noise and boom removed, with no compression or loudness, for the editor to finish",

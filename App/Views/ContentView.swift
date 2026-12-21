@@ -40,6 +40,7 @@ struct ContentView: View {
         }
         .background(Color.flatWindow)
         .overlay(alignment: .bottom) { NoticeStack() }
+        .overlay { CountdownOverlay() }
         .frame(minWidth: showsCleaningPanel ? Self.railWidth + 1 + Self.editorMinWidth : 520, minHeight: 560)
         .dropDestination(for: URL.self) { urls, _ in
             let files = urls.filter(RecorderModel.canImport)
@@ -131,38 +132,142 @@ struct ContentView: View {
     }
 }
 
-/// The timer, what to do now, the Record button and the level meter.
+/// The timer, the Record button and the mic level.
 private struct RecorderSection: View {
     @Environment(RecorderModel.self) private var model
 
     var body: some View {
-        @Bindable var model = model
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 20) {
             HStack(alignment: .center, spacing: 16) {
                 RecordPrompt()
                 Spacer(minLength: 0)
                 RecordButton()
             }
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("Input level")
-                        .font(.flatCaption)
-                        .foregroundStyle(Color.flatInk3)
-                    Spacer()
-                    Toggle(isOn: $model.isCheckingLevel) {
-                        Text("Check level")
-                            .font(.flatMeta)
-                            .foregroundStyle(Color.flatInk2)
-                    }
-                    .toggleStyle(.flatSwitch)
-                    .fixedSize()
-                    .help("Keep the microphone open between takes so you can set your level.")
-                }
-                LevelMeterView(meter: model.meter, isActive: model.isCheckingLevel || model.isTakeInProgress)
-            }
+            MicLevel()
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 20)
+    }
+}
+
+/// The mic level: a meter with the target range marked, one plain status,
+/// and a button to try the mic between takes.
+private struct MicLevel: View {
+    @Environment(RecorderModel.self) private var model
+
+    private var isActive: Bool { model.isCheckingLevel || model.isTakeInProgress }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Mic level")
+                    .font(.flatMeta)
+                    .foregroundStyle(Color.flatInk2)
+                Spacer()
+                if isActive {
+                    Text(status)
+                        .font(.flatMeta.weight(.medium))
+                        .foregroundStyle(statusColor)
+                        .contentTransition(.opacity)
+                } else {
+                    Button("Test Mic") { model.isCheckingLevel = true }
+                        .buttonStyle(.flat)
+                        .controlSize(.small)
+                        .help("Turn the mic on to see your level before you record. Speak as you will for the take.")
+                }
+            }
+            LevelMeterView(meter: model.meter, isActive: isActive)
+            if model.isCheckingLevel && !model.isTakeInProgress {
+                HStack {
+                    Text(hint ?? " ")
+                        .font(.flatCaption)
+                        .foregroundStyle(Color.flatInk3)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Button("Done") { model.isCheckingLevel = false }
+                        .buttonStyle(.flatQuiet)
+                        .controlSize(.small)
+                }
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: model.meter.zone)
+    }
+
+    private var status: String {
+        switch model.meter.zone {
+        case .silent: "No sound"
+        case .tooQuiet: "Too quiet"
+        case .good: "Good"
+        case .hot: "A little loud"
+        case .clipping: "Too loud"
+        }
+    }
+
+    private var statusColor: Color {
+        switch model.meter.zone {
+        case .silent, .tooQuiet: .flatInk2
+        case .good: .flatGood
+        case .hot: .flatWarn
+        case .clipping: .flatRecord
+        }
+    }
+
+    /// What to do about it, only when something needs doing.
+    private var hint: String? {
+        switch model.meter.zone {
+        case .silent: "Say something to check"
+        case .tooQuiet: "Move closer or turn the mic up"
+        case .good, .hot: nil
+        case .clipping: "Move back or turn the mic down"
+        }
+    }
+}
+
+/// The big timer. During the countdown it shows 3, 2, 1 in red; while
+/// recording it turns red and says so. Nothing else: the button explains itself.
+struct RecordPrompt: View {
+    @Environment(RecorderModel.self) private var model
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Group {
+                if case .roomTone(let left) = model.phase {
+                    Text("\(left)")
+                        .foregroundStyle(Color.flatRecord)
+                        .contentTransition(.numericText(countsDown: true))
+                } else {
+                    Text(Self.format(model.phase == .recording ? model.elapsed : 0))
+                        .foregroundStyle(model.phase == .idle ? Color.flatInk3 : Color.flatInk)
+                        .contentTransition(.numericText())
+                }
+            }
+            .font(.system(size: 34, weight: .semibold))
+            .kerning(-0.6)
+            .monospacedDigit()
+            if let label {
+                HStack(spacing: 6) {
+                    Circle().fill(Color.flatRecord).frame(width: 7, height: 7)
+                    Text(label)
+                        .font(.flatMeta.weight(.medium))
+                        .foregroundStyle(Color.flatRecord)
+                }
+                .transition(.opacity)
+            }
+        }
+        .animation(.default, value: model.phase)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var label: String? {
+        switch model.phase {
+        case .idle: nil
+        case .roomTone: "Get ready"
+        case .recording: "Recording"
+        }
+    }
+
+    static func format(_ seconds: Double) -> String {
+        Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond))
     }
 }
 
@@ -267,55 +372,6 @@ private struct DeviceMenu<Content: View>: View {
     }
 }
 
-/// The big timer and what to do right now: stay quiet, speak, or the level advice.
-struct RecordPrompt: View {
-    @Environment(RecorderModel.self) private var model
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(Self.format(model.phase == .recording ? model.elapsed : 0))
-                .font(.system(size: 34, weight: .semibold))
-                .kerning(-0.6)
-                .monospacedDigit()
-                .contentTransition(.numericText())
-                .foregroundStyle(Color.flatInk)
-            Text(title)
-                .font(.flatHeading)
-                .foregroundStyle(model.phase == .recording ? Color.flatRecord : Color.flatInk)
-                .padding(.top, 8)
-            Text(detail)
-                .font(.system(size: 13))
-                .foregroundStyle(Color.flatInk2)
-                .padding(.top, 2)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .animation(.default, value: model.phase)
-        .accessibilityElement(children: .combine)
-    }
-
-    private var title: String {
-        switch model.phase {
-        case .idle: "Ready"
-        case .roomTone(let left): "Stay quiet… \(left)"
-        case .recording: "Speak now"
-        }
-    }
-
-    private var detail: String {
-        switch model.phase {
-        case .idle:
-            model.isCheckingLevel ? model.meter.zone.advice : "Press Record. You'll get 3 seconds of quiet first."
-        case .roomTone:
-            "Capturing room tone so the background can be cleaned later"
-        case .recording:
-            model.meter.zone.advice
-        }
-    }
-
-    static func format(_ seconds: Double) -> String {
-        Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond))
-    }
-}
 
 /// A calm, dismissible notice at the top of the window.
 extension ContentView {
@@ -331,5 +387,39 @@ extension ContentView {
         else { return false }
         model.togglePlayPause()
         return true
+    }
+}
+
+/// 3, 2, 1 across the window after Record is pressed, so it can't be missed.
+/// Clicks go through to the window, so Stop still works.
+private struct CountdownOverlay: View {
+    @Environment(RecorderModel.self) private var model
+    @AppStorage("showsCleaningPanel") private var showsCleaningPanel = true
+
+    var body: some View {
+        ZStack {
+            if case .roomTone(let left) = model.phase {
+                Color.flatWindow.opacity(0.72)
+                VStack(spacing: 6) {
+                    Text("\(left)")
+                        .font(.system(size: 132, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(Color.flatRecord)
+                        .contentTransition(.numericText(countsDown: true))
+                        .id(left)
+                        .transition(.scale(scale: 1.3).combined(with: .opacity))
+                    Text("Get ready to speak")
+                        .font(.flatHeading)
+                        .foregroundStyle(Color.flatInk)
+                    Text("Stay quiet until it ends")
+                        .font(.flatMeta)
+                        .foregroundStyle(Color.flatInk2)
+                }
+                // Over the editor, beside the Record button, when it shows.
+                .padding(.leading, showsCleaningPanel ? ContentView.railWidth : 0)
+            }
+        }
+        .animation(.easeOut(duration: 0.25), value: model.phase)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
     }
 }
