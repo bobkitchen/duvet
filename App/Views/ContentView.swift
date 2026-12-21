@@ -40,6 +40,7 @@ struct ContentView: View {
         }
         .background(Color.flatWindow)
         .overlay(alignment: .bottom) { NoticeStack() }
+        .overlay { CountdownOverlay() }
         .frame(minWidth: showsCleaningPanel ? Self.railWidth + 1 + Self.editorMinWidth : 520, minHeight: 560)
         .dropDestination(for: URL.self) { urls, _ in
             let files = urls.filter(RecorderModel.canImport)
@@ -341,5 +342,39 @@ extension ContentView {
         else { return false }
         model.togglePlayPause()
         return true
+    }
+}
+
+/// 3, 2, 1 across the window after Record is pressed, so it can't be missed.
+/// Clicks go through to the window, so Stop still works.
+private struct CountdownOverlay: View {
+    @Environment(RecorderModel.self) private var model
+    @AppStorage("showsCleaningPanel") private var showsCleaningPanel = true
+
+    var body: some View {
+        ZStack {
+            if case .roomTone(let left) = model.phase {
+                Color.flatWindow.opacity(0.72)
+                VStack(spacing: 6) {
+                    Text("\(left)")
+                        .font(.system(size: 132, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(Color.flatRecord)
+                        .contentTransition(.numericText(countsDown: true))
+                        .id(left)
+                        .transition(.scale(scale: 1.3).combined(with: .opacity))
+                    Text("Get ready to speak")
+                        .font(.flatHeading)
+                        .foregroundStyle(Color.flatInk)
+                    Text("Stay quiet until it ends")
+                        .font(.flatMeta)
+                        .foregroundStyle(Color.flatInk2)
+                }
+                // Over the editor, beside the Record button, when it shows.
+                .padding(.leading, showsCleaningPanel ? ContentView.railWidth : 0)
+            }
+        }
+        .animation(.easeOut(duration: 0.25), value: model.phase)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
     }
 }

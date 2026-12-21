@@ -108,6 +108,24 @@ final class AudioRecorder {
         return stream
     }
 
+    /// Starts the input again after its configuration changed under a take
+    /// (a Continuity or Bluetooth mic often does this just after it starts),
+    /// and carries on writing the same file.
+    func restart(deviceID: AudioDeviceID?) throws -> AsyncStream<LevelSample> {
+        let carried = processor?.detach()
+        do {
+            let stream = try start(deviceID: deviceID)
+            if let carried, let processor {
+                carried.switchInput(to: processor.inputSampleRate)
+                processor.attach(carried)
+            }
+            return stream
+        } catch {
+            if let carried { _ = try? carried.finish() }
+            throw error
+        }
+    }
+
     /// Hands every microphone buffer to `listener` (on the audio thread)
     /// until set back to nil: the teleprompter's live transcription.
     func setSpeechListener(_ listener: (@Sendable (AVAudioPCMBuffer) -> Void)?) {
@@ -212,7 +230,7 @@ final class TapProcessor: @unchecked Sendable {
     func attach(_ writer: TakeWriter) {
         lock.lock(); defer { lock.unlock() }
         self.writer = writer
-        writtenFrames = 0
+        writtenFrames = writer.framesWritten
     }
 
     func detach() -> TakeWriter? {
@@ -265,8 +283,8 @@ final class TakeWriter {
     private(set) var writeError: Error?
 
     private let file: AVAudioFile
-    private let inputFormat: AVAudioFormat
-    private let converter: AVAudioConverter?
+    private var inputFormat: AVAudioFormat
+    private var converter: AVAudioConverter?
     private let feed = ConverterFeed()
     private var monoInput: AVAudioPCMBuffer
     private var converted: AVAudioPCMBuffer?
@@ -332,6 +350,29 @@ final class TakeWriter {
             }
         } catch {
             writeError = error
+        }
+    }
+
+    /// Takes input at a new rate from now on, e.g. after the device was
+    /// restarted at a different rate. Flushes what the old rate left.
+    func switchInput(to inputSampleRate: Double) {
+        guard inputSampleRate != inputFormat.sampleRate, inputSampleRate > 0,
+              let format = AVAudioFormat(standardFormatWithSampleRate: inputSampleRate, channels: 1),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8192)
+        else { return }
+        if writeError == nil, let converter {
+            do { try convert(with: converter, endOfStream: true) } catch { writeError = error }
+        }
+        inputFormat = format
+        monoInput = buffer
+        if inputSampleRate == file.processingFormat.sampleRate {
+            converter = nil
+        } else if let new = AVAudioConverter(from: format, to: file.processingFormat) {
+            new.sampleRateConverterAlgorithm = AVSampleRateConverterAlgorithm_Mastering
+            new.sampleRateConverterQuality = AVAudioQuality.max.rawValue
+            converter = new
+        } else {
+            writeError = RecorderError.noInputAvailable
         }
     }
 
