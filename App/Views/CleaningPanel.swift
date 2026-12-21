@@ -44,7 +44,7 @@ private struct TakeCleaningPanel: View {
                     header
                         .padding(.bottom, 14)
 
-                    TrimSection(take: take, showsControls: false)
+                    TrimSection(take: take, showsControls: false, showsWords: false)
 
                     FlatSegmentedPicker(label: "Editor", selection: $tab, options: EditorTab.allCases) { $0.title }
                         .frame(maxWidth: 300)
@@ -77,29 +77,8 @@ private struct TakeCleaningPanel: View {
 
     // MARK: Tabs
 
-    @ViewBuilder
     private var editTab: some View {
-        SectionHeader("Suggested Cuts") {
-            let all = transcripts.suggestions(for: take).map { $0.cut(sampleRate: CleanRenderer.sampleRate) }
-            let allCut = !all.isEmpty && Set(all).isSubset(of: Set(take.cuts ?? []))
-            let keepAll = allCut || (all.isEmpty && take.cuts != nil)
-            Button(keepAll ? "Keep All" : "Cut All") {
-                if keepAll {
-                    model.setCuts(nil, for: take)
-                } else {
-                    model.setCuts((take.cuts ?? []).filter { !all.contains($0) } + all, for: take)
-                }
-            }
-            .buttonStyle(.flatQuiet)
-            .font(.system(size: 12, weight: .medium))
-            .disabled(all.isEmpty && take.cuts == nil)
-            .help(allCut ? "Keep every suggestion" : "Cut every suggestion")
-        }
-        EditSuggestionsSection(take: take)
-        SectionHeader("Trim")
-        TrimControls(take: take)
-        SectionHeader("Sounds")
-        SoundsSection(take: take, removeClicks: options.removeClicks)
+        EditTab(take: take)
     }
 
     @ViewBuilder
@@ -108,13 +87,20 @@ private struct TakeCleaningPanel: View {
             HStack(alignment: .top, spacing: 32) {
                 VStack(alignment: .leading, spacing: 0) { styleAndMix }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                VStack(alignment: .leading, spacing: 0) { adjust }
+                VStack(alignment: .leading, spacing: 0) { adjust; sounds }
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         } else {
             styleAndMix
             adjust
+            sounds
         }
+    }
+
+    @ViewBuilder
+    private var sounds: some View {
+        SectionHeader("Sounds")
+        SoundsSection(take: take, removeClicks: options.removeClicks)
     }
 
     @ViewBuilder

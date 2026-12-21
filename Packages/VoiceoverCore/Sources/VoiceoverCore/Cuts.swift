@@ -9,6 +9,13 @@ public struct TakeCut: Codable, Sendable, Equatable, Hashable {
         case retake
         /// "Um", "uh" and the like.
         case filler
+        /// Words the person selected and removed.
+        case words
+        /// A sound with no word on it: an "um" or false start the
+        /// transcriber left out.
+        case fumble
+        /// A breath between phrases.
+        case breath
     }
 
     public var startFrame: Int64
@@ -133,6 +140,23 @@ public enum EditSuggestions {
         public var removed: String
         /// The words just after, that are kept ("I'm the vice president").
         public var kept: String
+        /// How long the thing found lasts: a pause before it's shortened
+        /// (longer than the cut), otherwise the cut itself.
+        public var span: Double
+        /// True when the cut can't land in a quiet moment and may sound
+        /// abrupt: left out of Remove All, offered in review.
+        public var rough: Bool
+
+        public init(kind: TakeCut.Kind, start: Double, end: Double, removed: String, kept: String,
+                    span: Double? = nil, rough: Bool = false) {
+            self.kind = kind
+            self.start = start
+            self.end = end
+            self.removed = removed
+            self.kept = kept
+            self.span = span ?? (end - start)
+            self.rough = rough
+        }
 
         public var id: String { "\(kind.rawValue)-\(Int((start * 1000).rounded()))-\(Int((end * 1000).rounded()))" }
     }
@@ -209,7 +233,7 @@ public enum EditSuggestions {
             let margin = keptPause / 2
             found.append(Suggestion(
                 kind: .pause, start: words[index - 1].end + margin, end: words[index].start - margin,
-                removed: "", kept: text(index..<min(words.count, index + 4))
+                removed: "", kept: text(index..<min(words.count, index + 4)), span: gap
             ))
         }
 
@@ -227,5 +251,21 @@ public enum EditSuggestions {
     /// Lower case, without punctuation, so "President," matches "president".
     static func normalize(_ text: String) -> String {
         String(text.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || $0 == "'" })
+    }
+}
+
+extension EditSuggestions {
+    /// The stretch to take out when `words[selection]` are removed: from
+    /// halfway into the gap before the first to halfway into the gap after
+    /// the last, so the pause left behind is the average of the two.
+    public static func cutRange(removing selection: ClosedRange<Int>, of words: [WordCheck.Word]) -> ClosedRange<Double> {
+        let first = selection.lowerBound, last = selection.upperBound
+        let start = first > 0
+            ? (words[first - 1].end + words[first].start) / 2
+            : max(0, words[first].start - 0.05)
+        let end = last + 1 < words.count
+            ? (words[last].end + words[last + 1].start) / 2
+            : words[last].end + 0.05
+        return start...max(start, end)
     }
 }

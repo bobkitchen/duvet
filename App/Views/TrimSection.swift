@@ -13,6 +13,9 @@ struct TrimSection: View {
     /// The kept range, Trim Silence and so on underneath; off when the Edit
     /// tab shows them (`TrimControls`).
     var showsControls = true
+    /// The line of words under the waveform; off in the editor, where the
+    /// Edit tab shows the words itself.
+    var showsWords = true
 
     /// The handles while being dragged, in seconds; nil when not dragging.
     @State private var dragging: ClosedRange<Double>?
@@ -44,7 +47,9 @@ struct TrimSection: View {
             VStack(spacing: 3) {
                 strip
                 ruler
-                WordLane(take: take, duration: duration, kept: kept)
+                if showsWords {
+                    WordLane(take: take, duration: duration, kept: kept)
+                }
             }
             if showsControls {
             HStack(spacing: 8) {
@@ -219,8 +224,11 @@ struct TrimSection: View {
             context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: size.height)), with: .color(veil))
             context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: 2)), with: .color(Color.flatWarn))
         }
-        let rate = CleanRenderer.sampleRate
-        for suggestion in transcripts.suggestions(for: take) where !cuts.contains(suggestion.cut(sampleRate: rate)) {
+        if let selection = model.wordSelection, selection.takeID == take.id {
+            let left = x(selection.cut.lowerBound, size.width), right = max(left + 1, x(selection.cut.upperBound, size.width))
+            context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: size.height)), with: .color(Color.flatInk.opacity(0.12)))
+        }
+        for suggestion in transcripts.pendingSuggestions(for: take) {
             let left = x(suggestion.start, size.width), right = max(left + 1, x(suggestion.end, size.width))
             context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: size.height)), with: .color(Color.flatWarn.opacity(0.08)))
             context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: 2)), with: .color(Color.flatWarn.opacity(0.5)))
@@ -389,17 +397,24 @@ private struct Playhead: View {
 /// The take's words under the waveform, as text that reads in order. While
 /// it plays, the words already said turn dark and the word being said is
 /// bold; click a word to play from it.
-private struct WordLane: View {
+struct WordLane: View {
     @Environment(RecorderModel.self) private var model
     @Environment(TranscriptStore.self) private var transcripts
     let take: Take
     let duration: Double
     let kept: ClosedRange<Double>
+    /// The Edit tab: words can be selected and removed, and Tidy Up's
+    /// wordless finds (pauses, fumbles, breaths) appear as markers.
+    var editing = false
 
     @State private var width: CGFloat = 0
+    /// The word a drag started on.
+    @State private var anchor: Int?
 
-    private static let font = NSFont.systemFont(ofSize: 12)
-    private static let rowHeight: CGFloat = 17
+    /// Bigger in the Edit tab, where the words are what you edit.
+    private var size: CGFloat { editing ? 15 : 12 }
+    private var font: NSFont { NSFont.systemFont(ofSize: size) }
+    private var rowHeight: CGFloat { editing ? 26 : 17 }
 
     struct Placed {
         var word: WordCheck.Word
@@ -414,34 +429,102 @@ private struct WordLane: View {
             Text("Transcribing…")
                 .font(.system(size: 12))
                 .foregroundStyle(Color.flatInk3)
-                .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: rowHeight, alignment: .leading)
         default:
             EmptyView()
         }
     }
 
+    /// A word, or (in the Edit tab) a marker for something found between
+    /// the words: a long pause, a wordless fumble, a breath.
+    struct Token {
+        var word: WordCheck.Word
+        var wordIndex: Int?
+        var pause: EditSuggestions.Suggestion?
+    }
+
+    private func tokens(_ words: [WordCheck.Word]) -> [Token] {
+        var tokens = words.enumerated().map { Token(word: $0.element, wordIndex: $0.offset) }
+        guard editing else { return tokens }
+        let kept = Set(take.keptSuggestions ?? [])
+        for found in transcripts.suggestions(for: take)
+        where [.pause, .fumble, .breath].contains(found.kind) && !kept.contains(found.id) {
+            let label = switch found.kind {
+            case .pause: String(format: "‖ %.1f s", found.span)
+            case .fumble: "um?"
+            default: "breath"
+            }
+            let marker = Token(word: WordCheck.Word(text: label, start: found.start, end: found.end), pause: found)
+            // Before the word it comes before: the first word ending after
+            // it (a stretched word can start before it).
+            let at = tokens.firstIndex { $0.wordIndex != nil && $0.word.end > found.end - 0.05 } ?? tokens.count
+            tokens.insert(marker, at: at)
+        }
+        return tokens
+    }
+
     private func lane(_ words: [WordCheck.Word]) -> some View {
-        let placed = Self.layout(words, width: width)
-        let height = (placed.map(\.rect.maxY).max() ?? Self.rowHeight)
+        let tokens = tokens(words)
+        let placed = Self.layout(tokens.map(\.word), width: width, font: font, rowHeight: rowHeight)
+        let height = (placed.map(\.rect.maxY).max() ?? rowHeight)
         let time = model.playhead(for: take)
         let cuts = (take.cuts ?? []).map(\.seconds)
-        let suggested = transcripts.suggestions(for: take).map { $0.start...$0.end }
+        let suggested = transcripts.pendingSuggestions(for: take).map { $0.start...$0.end }
+        let focused = editing ? transcripts.suggestions(for: take).first { $0.id == transcripts.reviewing } : nil
+        func outline(_ rect: CGRect, _ context: GraphicsContext) {
+            context.stroke(Path(roundedRect: rect.insetBy(dx: -3, dy: 3), cornerRadius: 5),
+                           with: .color(Color.flatWarn), lineWidth: 1.5)
+        }
+        let selected = model.wordSelection.flatMap { $0.takeID == take.id ? $0.words : nil }
+        /// The word a token stands for (a pause: the word after it, or before at the end).
+        func wordIndex(_ token: Int) -> Int {
+            if let index = tokens[token].wordIndex { return index }
+            return tokens[token...].compactMap(\.wordIndex).first ?? tokens[..<token].compactMap(\.wordIndex).last ?? 0
+        }
         return Canvas { context, _ in
-            for item in placed {
+            for (index, item) in placed.enumerated() {
+                let token = tokens[index]
                 let middle = (item.word.start + item.word.end) / 2
-                let isCut = cuts.contains { $0.contains(middle) }
-                let isSuggested = !isCut && suggested.contains { $0.contains(middle) }
+                let isCut = token.pause == nil ? cuts.contains { Self.covers($0, item.word) } : cuts.contains { $0.contains(middle) }
+                if let found = token.pause {
+                    let off = transcripts.offKinds.contains(found.kind)
+                    let color = isCut || off ? Color.flatInk3 : Color.flatWarn
+                    context.fill(Path(roundedRect: item.rect.insetBy(dx: -3, dy: editing ? 4 : 1.5), cornerRadius: 5),
+                                 with: .color(color.opacity(isCut || off ? 0.08 : 0.14)))
+                    let text = Text(item.word.text)
+                        .font(.system(size: size - 2, weight: .medium))
+                        .italic(found.kind == .fumble)
+                        .strikethrough(isCut)
+                        .foregroundStyle(color)
+                    context.draw(text, at: CGPoint(x: item.rect.minX, y: item.rect.midY), anchor: .leading)
+                    if found.id == focused?.id { outline(item.rect, context) }
+                    continue
+                }
+                let isSuggested = !isCut && suggested.contains { Self.covers($0, item.word) }
                 let cut = !kept.contains(middle) || isCut
                 var color = Color.flatInk2
                 if let time { color = item.word.start <= time ? .flatInk : .flatInk3 }
                 let current = time.map { item.word.start <= $0 && $0 < item.word.end } ?? false
                 if current {
-                    context.fill(Path(roundedRect: item.rect.insetBy(dx: -3, dy: 0), cornerRadius: 4),
+                    context.fill(Path(roundedRect: item.rect.insetBy(dx: -3, dy: editing ? 2 : 0), cornerRadius: 4),
                                  with: .color(Color.flatInk.opacity(0.1)))
                 }
-                if isSuggested { color = .flatWarn }
+                if isSuggested {
+                    color = .flatWarn
+                    if editing {
+                        context.fill(Path(roundedRect: item.rect.insetBy(dx: -2, dy: 3), cornerRadius: 4),
+                                     with: .color(Color.flatWarn.opacity(0.14)))
+                    }
+                }
+                if let focused, token.pause == nil, Self.covers(focused.start...focused.end, item.word) {
+                    outline(item.rect, context)
+                }
+                if let selected, let w = token.wordIndex, selected.contains(w) {
+                    context.fill(Path(roundedRect: item.rect.insetBy(dx: -3, dy: editing ? 2 : 0), cornerRadius: 4),
+                                 with: .color(Color.flatInk.opacity(0.16)))
+                }
                 let text = Text(item.word.text)
-                    .font(.system(size: 12))
+                    .font(.system(size: size))
                     .strikethrough(isCut)
                     .foregroundStyle(cut ? color.opacity(0.45) : color)
                 context.draw(text, at: CGPoint(x: item.rect.minX, y: item.rect.midY), anchor: .leading)
@@ -451,19 +534,73 @@ private struct WordLane: View {
         .frame(height: height)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .contentShape(.rect)
-        .gesture(SpatialTapGesture().onEnded { value in
-            let hit = placed.first { $0.rect.insetBy(dx: -3, dy: 0).contains(value.location) }
-            if let hit { model.play(take, at: hit.word.start) }
-        })
+        .gesture(DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                if anchor == nil { anchor = Self.index(at: value.startLocation, in: placed).map(wordIndex) }
+                guard editing, let anchor, hypot(value.translation.width, value.translation.height) > 3,
+                      let current = Self.index(at: value.location, in: placed, nearest: true).map(wordIndex) else { return }
+                select(min(anchor, current)...max(anchor, current), of: words)
+            }
+            .onEnded { value in
+                defer { anchor = nil }
+                guard hypot(value.translation.width, value.translation.height) <= 3 else { return }
+                guard let hit = Self.index(at: value.location, in: placed) else {
+                    if editing { model.wordSelection = nil }
+                    return
+                }
+                let token = tokens[hit]
+                let middle = (token.word.start + token.word.end) / 2
+                guard editing else { return model.play(take, at: token.word.start) }
+                let covering = token.pause == nil ? cuts.first { Self.covers($0, token.word) } : cuts.first { $0.contains(middle) }
+                if let covering {
+                    model.restoreCut(at: (covering.lowerBound + covering.upperBound) / 2, for: take)
+                } else if let pause = token.pause {
+                    model.wordSelection = nil
+                    model.setCuts((take.cuts ?? []) + [pause.cut(sampleRate: CleanRenderer.sampleRate)], for: take)
+                } else if let index = token.wordIndex {
+                    if NSEvent.modifierFlags.contains(.shift), let selected {
+                        select(min(selected.lowerBound, index)...max(selected.upperBound, index), of: words)
+                    } else {
+                        select(index...index, of: words)
+                    }
+                }
+            })
         .padding(.top, 4)
         .accessibilityElement()
         .accessibilityLabel("Words")
         .accessibilityValue(words.map(\.text).joined(separator: " "))
-        .help("Click a word to play from it")
+        .help(editing
+              ? "Click or drag across words to select them, then press Delete to remove them. Click a marker (a pause, “um?”, a breath) to cut it. Click anything crossed out to put it back."
+              : "Click a word to play from it")
+    }
+
+    private func select(_ range: ClosedRange<Int>, of words: [WordCheck.Word]) {
+        model.wordSelection = RecorderModel.WordSelection(
+            takeID: take.id, words: range,
+            cut: EditSuggestions.cutRange(removing: range, of: words),
+            text: words[range].map(\.text).joined(separator: " "))
+    }
+
+    /// Whether `range` takes out `word`: most of it, not just its middle,
+    /// since the transcriber can stretch a word over a pause or an "uhhh".
+    static func covers(_ range: ClosedRange<Double>, _ word: WordCheck.Word) -> Bool {
+        let length = max(word.end - word.start, 0.001)
+        return (min(range.upperBound, word.end) - max(range.lowerBound, word.start)) / length >= 0.6
+    }
+
+    /// The word under `point`; with `nearest`, the closest word on that line
+    /// (or the nearest line), for drags that run past the words.
+    static func index(at point: CGPoint, in placed: [Placed], nearest: Bool = false) -> Int? {
+        if let hit = placed.firstIndex(where: { $0.rect.insetBy(dx: -3, dy: 0).contains(point) }) { return hit }
+        guard nearest, !placed.isEmpty else { return nil }
+        let rows = Set(placed.map(\.rect.midY))
+        let row = rows.min { abs($0 - point.y) < abs($1 - point.y) }!
+        return placed.indices.filter { placed[$0].rect.midY == row }
+            .min { abs(placed[$0].rect.midX - point.x) < abs(placed[$1].rect.midX - point.x) }
     }
 
     /// Wraps the words into lines across the full width, like a paragraph.
-    static func layout(_ words: [WordCheck.Word], width: CGFloat) -> [Placed] {
+    static func layout(_ words: [WordCheck.Word], width: CGFloat, font: NSFont, rowHeight: CGFloat) -> [Placed] {
         guard width > 0 else { return [] }
         let space = ceil((" " as NSString).size(withAttributes: [.font: font]).width) + 1
         var placed: [Placed] = []
@@ -482,8 +619,9 @@ private struct WordLane: View {
     }
 }
 
-/// The trim's kept range and its buttons, for the Edit tab.
-struct TrimControls: View {
+/// The trim's kept range, with Whole Take and Trim Silence, as a small menu
+/// for the Edit tab. The handles on the waveform do the rest.
+struct TrimMenu: View {
     @Environment(RecorderModel.self) private var model
     let take: Take
 
@@ -491,35 +629,31 @@ struct TrimControls: View {
         let rate = CleanRenderer.sampleRate
         let duration = max(take.duration ?? 0, 0.01)
         let earliest = min(Double(take.contentStartFrame) / rate, duration)
-        guard let trim = take.trim else { return "Whole take · \(TrimSection.exact(duration - earliest))" }
+        guard let trim = take.trim else { return "Keeping the whole take" }
         let lower = max(earliest, min(trim.startSeconds, duration))
         let upper = max(lower, min(trim.endSeconds, duration))
-        return "\(TrimSection.exact(lower)) – \(TrimSection.exact(upper)) · \(String(format: "%.3f", upper - lower)) s"
+        return "Keeping \(TrimSection.format(lower)) – \(TrimSection.format(upper))"
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text(summary)
-                .font(.system(size: 12))
-                .monospacedDigit()
-                .lineLimit(1)
-                .foregroundStyle(Color.flatInk2)
-                .help("Start – end of the part kept, and its length. Drag the handles on the waveform to change it.")
-            Spacer()
+        HStack(spacing: 6) {
             if model.trimming.contains(take.id) {
                 ProgressView().controlSize(.mini)
             }
-            Button("Whole Take") { model.setTrim(nil, for: take) }
-                .buttonStyle(.flatQuiet)
-                .font(.system(size: 12, weight: .medium))
-                .disabled(take.trim == nil)
-                .help("Keep all of the take again")
-            Button("Trim Silence") { Task { await model.trimSilence(take) } }
-                .buttonStyle(.flatQuiet)
-                .font(.system(size: 12, weight: .medium))
-                .disabled(model.trimming.contains(take.id))
-                .help("Cut the quiet before the first word and after the last, keeping a moment either side")
+            Menu {
+                Text(summary)
+                Divider()
+                Button("Trim Silence") { Task { await model.trimSilence(take) } }
+                    .disabled(model.trimming.contains(take.id))
+                Button("Whole Take") { model.setTrim(nil, for: take) }
+                    .disabled(take.trim == nil)
+            } label: {
+                Text(take.trim == nil ? "Trim" : "Trimmed")
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .font(.system(size: 12, weight: .medium))
+            .help("\(summary). Drag the handles at either end of the waveform, or trim the silence for you.")
         }
-        .padding(.vertical, 4)
     }
 }

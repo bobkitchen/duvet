@@ -1,0 +1,200 @@
+import Foundation
+
+/// One pass over a take that finds everything worth tidying: retakes and
+/// repeated words and fillers in the words, and in the audio the long pauses,
+/// the "ums" the transcriber left out, and breaths.
+public enum Tidy {
+    /// How much to look for.
+    public enum Strength: String, CaseIterable, Codable, Sendable {
+        /// Only the obvious: retakes, fillers, pauses over 1.2 s.
+        case gentle
+        /// Adds sounds with no words on them, breaths, and pauses over 0.8 s.
+        case normal
+        /// Pauses over 0.5 s and shorter fumbles too.
+        case thorough
+
+        public var pauseLongerThan: Double {
+            switch self {
+            case .gentle: 1.2
+            case .normal: 0.8
+            case .thorough: 0.5
+            }
+        }
+
+        var listensForSounds: Bool { self != .gentle }
+
+        /// The shortest wordless sound counted as a fumble.
+        var shortestFumble: Double { self == .thorough ? 0.1 : 0.15 }
+    }
+
+    /// How much of a pause is left after a sentence, a comma, or mid-phrase.
+    public static let keptAfterSentence = 0.6
+    public static let keptAfterComma = 0.4
+    public static let keptMidPhrase = 0.3
+
+    /// Everything to tidy inside `within` (seconds of the take), sorted, in
+    /// seconds of the take. `roomTone` (frames) is what silence sounds like.
+    public static func find(_ samples: [Float], sampleRate: Double, within: ClosedRange<Double>,
+                            roomTone: Range<Int>? = nil, words: [WordCheck.Word],
+                            strength: Strength = .normal) -> [EditSuggestions.Suggestion] {
+        let inside = words.filter { $0.end > within.lowerBound && $0.start < within.upperBound }
+        var found = EditSuggestions.find(in: words, within: within).filter { $0.kind != .pause }
+        guard let track = LevelTrack(samples, sampleRate: sampleRate, within: within, roomTone: roomTone) else {
+            return found.sorted { $0.start < $1.start }
+        }
+
+        // Without words, every phrase would look like a wordless sound.
+        if strength.listensForSounds, !inside.isEmpty {
+            for sound in sounds(in: track, samples: samples, words: inside, strength: strength)
+            where !found.contains(where: { overlaps($0, sound) }) {
+                found.append(sound)
+            }
+        }
+        let pauses = PauseFinder.find(in: track, longerThan: strength.pauseLongerThan, words: inside) { before in
+            keep(after: before)
+        }
+        for pause in pauses where !found.contains(where: { overlaps($0, pause) && $0.kind != .breath }) {
+            // A pause swallows a breath inside it.
+            found.removeAll { $0.kind == .breath && overlaps($0, pause) }
+            found.append(pause)
+        }
+        return found.map { suggestion in
+            var smoothed = smooth(suggestion, in: track)
+            // The track starts on a 20 ms frame; keep cuts inside the range.
+            smoothed.start = max(smoothed.start, within.lowerBound)
+            smoothed.end = min(smoothed.end, within.upperBound)
+            return smoothed
+        }
+            .filter { $0.end - $0.start > 0.03 }
+            .sorted { $0.start < $1.start }
+    }
+
+    /// How long a pause stays after `word`: longer at the end of a sentence.
+    static func keep(after word: WordCheck.Word?) -> Double {
+        guard let last = word?.text.trimmingCharacters(in: .whitespaces).last else { return keptMidPhrase }
+        if ".?!…".contains(last) { return keptAfterSentence }
+        if ",;:—–-".contains(last) { return keptAfterComma }
+        return keptMidPhrase
+    }
+
+    static func overlaps(_ a: EditSuggestions.Suggestion, _ b: EditSuggestions.Suggestion) -> Bool {
+        a.start < b.end && b.start < a.end
+    }
+
+    /// Sounds between the words with no word on them: a voiced one is a
+    /// fumble ("um", a broken-off syllable); a quiet, hissy one is a breath.
+    static func sounds(in track: LevelTrack, samples: [Float], words: [WordCheck.Word],
+                       strength: Strength) -> [EditSuggestions.Suggestion] {
+        let runs = track.runs(below: track.threshold(0.2), above: true, bridge: 2)
+        var found: [EditSuggestions.Suggestion] = []
+        for run in runs {
+            let a = track.seconds(run.lowerBound), b = track.seconds(run.upperBound)
+            let length = b - a
+            guard length >= 0.08, length <= 1.5 else { continue }
+            // Most of it must lie outside every word.
+            let covered = words.reduce(0.0) { $0 + max(0, min(b, $1.end) - max(a, $1.start)) }
+            guard covered < 0.25 * length else { continue }
+
+            let peak = track.levels[run].max() ?? track.silence
+            let crossings = zeroCrossingsPerSecond(samples, from: a, to: b, sampleRate: track.sampleRate)
+            let hissy = crossings > 2500
+            let isBreath = hissy && peak < track.speech - 4
+            if !isBreath {
+                guard length >= strength.shortestFumble, peak >= track.threshold(0.5) else { continue }
+            }
+            // Out to the quiet either side, but never into a word.
+            let before = words.last { $0.end <= a + 0.05 }?.end ?? track.seconds(0)
+            let after = words.first { $0.start >= b - 0.05 }?.start ?? track.seconds(track.levels.count)
+            let start = max(before, a - 0.04), end = min(after, b + 0.04)
+            guard end > start else { continue }
+            let next = words.first { $0.start >= b - 0.05 }?.text ?? ""
+            found.append(EditSuggestions.Suggestion(kind: isBreath ? .breath : .fumble, start: start, end: end,
+                                                    removed: "", kept: next))
+        }
+        return found + hesitations(in: track, samples: samples, runs: runs, words: words, strength: strength)
+    }
+
+    /// How long a word can plausibly last: longer than this and the
+    /// transcriber has stretched it over something else.
+    static func plausibleLength(of word: WordCheck.Word) -> Double {
+        0.25 + 0.09 * Double(EditSuggestions.normalize(word.text).count)
+    }
+
+    /// "Uhhh"s hidden inside a word: the transcriber often stretches the
+    /// word after a hesitation back over it ("roads" lasting two seconds).
+    /// Inside such a word, a sustained, steady, voiced sound quieter than the
+    /// speech, with other speech beside it, is taken to be the hesitation.
+    static func hesitations(in track: LevelTrack, samples: [Float], runs: [Range<Int>], words: [WordCheck.Word],
+                            strength: Strength) -> [EditSuggestions.Suggestion] {
+        var found: [EditSuggestions.Suggestion] = []
+        let shortest = strength == .thorough ? 0.25 : 0.3
+        for word in words where word.end - word.start > plausibleLength(of: word) {
+            let span = (word.start - 0.05)...(word.end + 0.05)
+            let inside = runs.indices.filter {
+                track.seconds(runs[$0].upperBound) > word.start && track.seconds(runs[$0].lowerBound) < word.end
+            }
+            for index in inside {
+                let run = runs[index]
+                let a = track.seconds(run.lowerBound), b = track.seconds(run.upperBound)
+                guard span.contains(a), span.contains(b), b - a >= shortest, b - a <= 2.5 else { continue }
+                // The word itself must be somewhere else in its span.
+                let rest = inside.filter { $0 != index }.reduce(0.0) { total, other in
+                    let r = runs[other]
+                    return total + max(0, min(word.end, track.seconds(r.upperBound)) - max(word.start, track.seconds(r.lowerBound)))
+                }
+                guard rest >= 0.15 else { continue }
+                let levels = track.levels[run].sorted()
+                let median = levels[levels.count / 2]
+                let steady = Double(levels.filter { abs($0 - median) <= 4 }.count) / Double(levels.count)
+                guard median < track.speech - 3, (levels.last ?? median) < track.speech + 2, steady >= 0.7,
+                      zeroCrossingsPerSecond(samples, from: a, to: b, sampleRate: track.sampleRate) < 2500 else { continue }
+                // Out into the quiet either side, but not into the next sound.
+                let before = index > 0 ? track.seconds(runs[index - 1].upperBound) : track.seconds(0)
+                let after = index + 1 < runs.count ? track.seconds(runs[index + 1].lowerBound) : track.seconds(track.levels.count)
+                let start = max(before, a - 0.06), end = min(after, b + 0.06)
+                found.append(EditSuggestions.Suggestion(kind: .fumble, start: start, end: end, removed: "", kept: word.text))
+            }
+        }
+        return found
+    }
+
+    static func zeroCrossingsPerSecond(_ samples: [Float], from a: Double, to b: Double, sampleRate: Double) -> Double {
+        let lower = max(0, Int(a * sampleRate)), upper = min(samples.count, Int(b * sampleRate))
+        guard upper - lower > 1 else { return 0 }
+        var count = 0
+        for i in (lower + 1)..<upper where (samples[i] >= 0) != (samples[i - 1] >= 0) { count += 1 }
+        return Double(count) / (Double(upper - lower) / sampleRate)
+    }
+
+    /// Moves each edge of a cut to the quietest moment within 60 ms, so the
+    /// join falls in a gap; if an edge still lands in the voice the cut is
+    /// marked rough.
+    static func smooth(_ suggestion: EditSuggestions.Suggestion, in track: LevelTrack) -> EditSuggestions.Suggestion {
+        let reach = 3  // frames of 20 ms
+        func quietest(near seconds: Double, limit: ClosedRange<Double>) -> Double {
+            let centre = track.index(at: seconds)
+            var best = centre
+            for i in max(0, centre - reach)...min(track.levels.count - 1, centre + reach) {
+                let time = track.seconds(i) + Double(track.hop) / track.sampleRate / 2
+                guard limit.contains(time) else { continue }
+                if track.levels[i] < track.levels[best] { best = i }
+            }
+            return best == centre ? seconds : track.seconds(best) + Double(track.hop) / track.sampleRate / 2
+        }
+        var smoothed = suggestion
+        let middle = (suggestion.start + suggestion.end) / 2
+        let edgeOfRange = track.seconds(0)...track.seconds(track.levels.count)
+        if suggestion.start > edgeOfRange.lowerBound + 0.01 {
+            smoothed.start = quietest(near: suggestion.start, limit: edgeOfRange.lowerBound...middle)
+        }
+        if suggestion.end < edgeOfRange.upperBound - 0.01 {
+            smoothed.end = quietest(near: suggestion.end, limit: middle...edgeOfRange.upperBound)
+        }
+        let loud = track.threshold(0.5)
+        let startLoud = smoothed.start > edgeOfRange.lowerBound + 0.01 && track.levels[track.index(at: smoothed.start)] >= loud
+        let endLoud = smoothed.end < edgeOfRange.upperBound - 0.01 && track.levels[track.index(at: smoothed.end)] >= loud
+        smoothed.rough = startLoud || endLoud
+        if suggestion.kind != .pause { smoothed.span = smoothed.end - smoothed.start }
+        return smoothed
+    }
+}
