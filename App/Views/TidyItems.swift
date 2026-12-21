@@ -74,7 +74,7 @@ extension TakeCut.Kind {
     var explanation: String {
         switch self {
         case .retake: "A phrase started, then said again: the earlier attempt is cut"
-        case .correction: "Something said, then put right: the first version is cut. Found by reading the words with Apple Intelligence."
+        case .correction: "Something said, then put right: the first version is cut. Found by reading the words."
         case .fumble: "A sound with no word on it, like a stumble or an “uhhh” the transcriber left out"
         case .filler: "“Um”, “uh” and the like"
         case .pause: "A long pause, shortened rather than removed"

@@ -55,7 +55,21 @@ enum CorrectionReader {
     /// Corrections in `words`, checked against them. Empty when the model
     /// isn't available, fails or takes too long.
     static func find(in words: [WordCheck.Word]) async -> [EditSuggestions.Suggestion] {
-        guard isAvailable, words.count >= 4 else { return [] }
+        guard words.count >= 4 else { return [] }
+        // Signed in with ChatGPT: a far stronger reader. Falls back to
+        // Apple's model if ChatGPT can't answer now.
+        if await ChatGPTAccount.shared.canUsePlan {
+            do {
+                let quotes = try await ChatGPTReader.read(words)
+                await ChatGPTAccount.shared.report(nil)
+                let kept = EditSuggestions.corrections(from: quotes, in: words)
+                log.info("ChatGPT read \(words.count) words: \(quotes.count) suggested, \(kept.count) kept")
+                return kept
+            } catch {
+                await ChatGPTAccount.shared.report(error.localizedDescription)
+            }
+        }
+        guard isAvailable else { return [] }
         var quotes: [EditSuggestions.Quote] = []
         var start = 0
         while start < words.count {

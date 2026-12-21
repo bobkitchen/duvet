@@ -48,6 +48,8 @@ private struct GeneralSettings: View {
                     .font(.flatMeta).foregroundStyle(Color.flatInk2)
             }
             Hairline()
+            ChatGPTSection()
+            Hairline()
             SettingsSection("Updates") {
                 if updater.isAvailable {
                     @Bindable var updater = updater
@@ -67,6 +69,75 @@ private struct GeneralSettings: View {
             }
         }
         .padding(.vertical, 6)
+    }
+}
+
+// MARK: - ChatGPT
+
+/// Sign in with ChatGPT, so Tidy Up reads the words with a ChatGPT model.
+private struct ChatGPTSection: View {
+    @State private var account = ChatGPTAccount.shared
+    @State private var models: [ChatGPTReader.Model] = []
+    @State private var model = ChatGPTReader.chosenModel ?? ""
+
+    var body: some View {
+        SettingsSection("Reading your words") {
+            Text("Tidy Up reads what you said to find where you corrected yourself. Signed in with ChatGPT, it sends a take's words (never the audio) to ChatGPT on your plan. Otherwise it uses Apple's on-device model.")
+                .font(.flatMeta).foregroundStyle(Color.flatInk2)
+                .fixedSize(horizontal: false, vertical: true)
+            switch account.phase {
+            case .signedOut:
+                Button("Continue with ChatGPT") { Task { await account.signIn() } }
+                    .buttonStyle(.flatProminent)
+            case .signingIn:
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("Finish signing in in your browser…").font(.flatMeta).foregroundStyle(Color.flatInk2)
+                    Spacer()
+                    Button("Cancel") { account.cancelSignIn() }.buttonStyle(.flat)
+                }
+            case .signedIn(let email):
+                HStack(spacing: 8) {
+                    Circle().fill(account.canUsePlan ? Color.flatGood : Color.flatWarn).frame(width: 7, height: 7)
+                    Text(account.canUsePlan
+                         ? "Using ChatGPT plan" + (email.map { " · \($0)" } ?? "")
+                         : "Signed in, but plan use wasn't allowed. Sign in again and allow it.")
+                        .font(.flatMeta).foregroundStyle(Color.flatInk)
+                        .lineLimit(2)
+                    Spacer(minLength: 8)
+                    Button("Manage Usage") { NSWorkspace.shared.open(ChatGPTAccount.manageUsageURL) }
+                        .buttonStyle(.flat)
+                    Button("Sign Out") { account.signOut(); models = [] }
+                        .buttonStyle(.flat)
+                }
+                if account.canUsePlan, !models.isEmpty {
+                    Picker("Model", selection: $model) {
+                        ForEach(models) { Text($0.displayName).tag($0.slug) }
+                    }
+                    .font(.flatLabel)
+                    .fixedSize()
+                    .onChange(of: model) { _, new in ChatGPTReader.chosenModel = new }
+                }
+            }
+            if let problem = account.problem {
+                Text(problem).font(.flatMeta).foregroundStyle(Color.flatWarn)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .task(id: account.phase) { await loadModels() }
+    }
+
+    private func loadModels() async {
+        guard account.canUsePlan else { return }
+        do {
+            models = try await ChatGPTReader.models()
+            if !models.contains(where: { $0.slug == model }), let first = models.first {
+                model = first.slug
+                ChatGPTReader.chosenModel = first.slug
+            }
+        } catch {
+            account.report(error.localizedDescription)
+        }
     }
 }
 
