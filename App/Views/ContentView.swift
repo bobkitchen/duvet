@@ -22,7 +22,6 @@ struct ContentView: View {
             // the editor gets the room; full width when the editor is hidden.
             VStack(spacing: 0) {
                 Hairline()
-                banners
                 RecorderSection()
                 Hairline()
                 TakesListView()
@@ -40,6 +39,7 @@ struct ContentView: View {
             }
         }
         .background(Color.flatWindow)
+        .overlay(alignment: .bottom) { NoticeStack() }
         .frame(minWidth: showsCleaningPanel ? Self.railWidth + 1 + Self.editorMinWidth : 520, minHeight: 560)
         .dropDestination(for: URL.self) { urls, _ in
             let files = urls.filter(RecorderModel.canImport)
@@ -127,41 +127,6 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refresh()
-        }
-    }
-
-    @ViewBuilder
-    private var banners: some View {
-        let any = model.permission == .denied || model.showsVoiceIsolationHint || model.errorMessage != nil
-        if any {
-            VStack(spacing: 8) {
-                if model.permission == .denied {
-                    Banner(
-                        tint: .flatRecord,
-                        message: "Duvet can't use the microphone. Allow it in System Settings ▸ Privacy & Security ▸ Microphone.",
-                        actionTitle: "Open System Settings",
-                        action: { model.openPrivacySettings() }
-                    )
-                }
-                if model.showsVoiceIsolationHint {
-                    Banner(
-                        tint: .flatWarn,
-                        message: "Voice Isolation is on. It can colour your voice and can't be undone later. Wide Spectrum or Standard records the natural sound; Duvet cleans it afterwards.",
-                        actionTitle: "Change Mic Mode…",
-                        action: { model.showMicModePicker() },
-                        onClose: { model.dismissVoiceIsolationHint() }
-                    )
-                }
-                if let message = model.errorMessage {
-                    Banner(
-                        tint: .flatWarn,
-                        message: message,
-                        actionTitle: "Dismiss",
-                        action: { model.errorMessage = nil }
-                    )
-                }
-            }
-            .padding([.horizontal, .top], 16)
         }
     }
 }
@@ -353,37 +318,6 @@ struct RecordPrompt: View {
 }
 
 /// A calm, dismissible notice at the top of the window.
-struct Banner: View {
-    let tint: Color
-    let message: String
-    let actionTitle: String
-    let action: @MainActor () -> Void
-    /// Shows a close button that hides the banner for good.
-    var onClose: (@MainActor () -> Void)? = nil
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 10) {
-            StatusDot(color: tint)
-            Text(message)
-                .font(.flatMeta)
-                .foregroundStyle(Color.flatInk)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button(actionTitle) { action() }
-                .buttonStyle(.flat)
-                .controlSize(.small)
-            if let onClose {
-                Button("Don't Show Again", systemImage: "xmark") { onClose() }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.flatQuiet)
-                    .help("Don't show this again")
-            }
-        }
-        .padding(12)
-        .background(Color.flatFill, in: .rect(cornerRadius: 8))
-    }
-}
-
 extension ContentView {
     /// Space plays or pauses the selected take, unless the main window isn't
     /// in front or a text field is being typed in.

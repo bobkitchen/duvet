@@ -21,14 +21,14 @@ enum CleanRenderer {
 
         var errorDescription: String? {
             switch self {
-            case .unreadable: "The take couldn't be read."
-            case .empty: "There's nothing left to clean: the take is empty after its room tone or trim."
+            case .unreadable: "The recording's file couldn't be opened."
+            case .empty: "There's nothing to clean: once the quiet start and the trimmed-off parts are left out, nothing is left."
             case .modelMissing(let style): Self.modelMissingMessage(style)
             }
         }
 
         static func modelMissingMessage(_ style: CleanOptions.Style) -> String {
-            "The \(style.fileLabel) style needs its model. Download it in the Editor's Style section, or choose Natural."
+            "\(style.title) cleaning needs a one-time download. Get it under Style in the Clean tab, or choose Natural, which needs no download."
         }
     }
 
