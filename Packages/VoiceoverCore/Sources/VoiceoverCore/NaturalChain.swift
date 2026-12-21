@@ -21,6 +21,9 @@ public enum NaturalChain {
         public var compressionRatio: Double = 2.5
         /// Most the de-esser may cut, in dB. 0 turns it off.
         public var deEssMaxDB: Double = 6
+        /// How far above the voice's usual "s" level the de-esser starts
+        /// working; lower catches more.
+        public var deEssOffsetDB: Double = 5
         /// Lift near 2.5 kHz, in dB. 0 turns it off.
         public var presenceDB: Double = 0
         public var targetLUFS: Double = -16
@@ -60,6 +63,7 @@ public enum NaturalChain {
             dynamicBoomMaxDB = try c.decodeIfPresent(Double.self, forKey: .dynamicBoomMaxDB) ?? d.dynamicBoomMaxDB
             compressionRatio = try c.decodeIfPresent(Double.self, forKey: .compressionRatio) ?? d.compressionRatio
             deEssMaxDB = try c.decodeIfPresent(Double.self, forKey: .deEssMaxDB) ?? d.deEssMaxDB
+            deEssOffsetDB = try c.decodeIfPresent(Double.self, forKey: .deEssOffsetDB) ?? d.deEssOffsetDB
             presenceDB = try c.decodeIfPresent(Double.self, forKey: .presenceDB) ?? d.presenceDB
             targetLUFS = try c.decodeIfPresent(Double.self, forKey: .targetLUFS) ?? d.targetLUFS
             truePeakCeilingDB = try c.decodeIfPresent(Double.self, forKey: .truePeakCeilingDB) ?? d.truePeakCeilingDB
@@ -275,7 +279,7 @@ public enum NaturalChain {
         if settings.mastering, settings.deEssMaxDB > 0 {
             let sibilance = Biquad.bandPass(frequency: 6_800, q: 0.9, sampleRate: sampleRate)
             var stage = DynamicBand(
-                band: sibilance, thresholdDB: relativeThreshold(sibilance, offsetDB: 5),
+                band: sibilance, thresholdDB: relativeThreshold(sibilance, offsetDB: settings.deEssOffsetDB),
                 ratio: 4, maxReductionDB: settings.deEssMaxDB, attack: 0.0005, release: 0.05
             )
             stage.process(&x, sampleRate: sampleRate)

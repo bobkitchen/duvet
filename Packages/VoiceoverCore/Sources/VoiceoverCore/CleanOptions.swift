@@ -54,7 +54,17 @@ public struct CleanOptions: Codable, Sendable, Equatable {
     public var strength: Strength = .medium
     public var reduceBoom: Amount = .medium
     public var reduceNoise: Amount = .medium
-    public var tameEsses = true
+    /// How much to soften "s" sounds: 0 is off, 1 the most. 0.5 is what
+    /// the old on switch gave at Medium strength.
+    public var esses: Double = 0.5 {
+        didSet { if !(0...1).contains(esses) { esses = min(max(esses, 0), 1) } }
+    }
+    /// Whether "s" sounds are softened at all. Turning it on gives the
+    /// usual amount.
+    public var tameEsses: Bool {
+        get { esses > 0 }
+        set { esses = newValue ? (esses > 0 ? esses : 0.5) : 0 }
+    }
     public var loudness: Loudness = .standard
     /// The Clean style's Voice, Room echo and Background noise faders. The
     /// other styles ignore it (they use `reduceNoise`).
@@ -63,6 +73,24 @@ public struct CleanOptions: Codable, Sendable, Equatable {
     public var removeClicks = false
 
     public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case style, strength, reduceBoom, reduceNoise, esses, tameEsses, loudness, mix, removeClicks
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(style, forKey: .style)
+        try c.encode(strength, forKey: .strength)
+        try c.encode(reduceBoom, forKey: .reduceBoom)
+        try c.encode(reduceNoise, forKey: .reduceNoise)
+        try c.encode(esses, forKey: .esses)
+        // For older versions of the app reading these settings.
+        try c.encode(tameEsses, forKey: .tameEsses)
+        try c.encode(loudness, forKey: .loudness)
+        try c.encode(mix, forKey: .mix)
+        try c.encode(removeClicks, forKey: .removeClicks)
+    }
 
     public init(from decoder: any Decoder) throws {
         // Missing or unknown values fall back to the defaults rather than
@@ -73,7 +101,18 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         strength = (try? c.decode(Strength.self, forKey: .strength)) ?? d.strength
         reduceBoom = (try? c.decode(Amount.self, forKey: .reduceBoom)) ?? d.reduceBoom
         reduceNoise = (try? c.decode(Amount.self, forKey: .reduceNoise)) ?? d.reduceNoise
-        tameEsses = (try? c.decode(Bool.self, forKey: .tameEsses)) ?? d.tameEsses
+        if let saved = try? c.decode(Double.self, forKey: .esses) {
+            esses = saved
+        } else if (try? c.decode(Bool.self, forKey: .tameEsses)) == false {
+            esses = 0
+        } else {
+            // Saved with the old switch: keep the amount Strength gave it.
+            esses = switch strength {
+            case .light: 1.0 / 3
+            case .medium: 0.5
+            case .strong: 0.75
+            }
+        }
         loudness = (try? c.decode(Loudness.self, forKey: .loudness)) ?? d.loudness
         removeClicks = (try? c.decode(Bool.self, forKey: .removeClicks)) ?? d.removeClicks
         if let saved = try? c.decode(Mix.self, forKey: .mix) {
@@ -93,7 +132,7 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         } else {
             parts.append("noise \(reduceNoise.rawValue)")
         }
-        parts.append(tameEsses ? "s sounds tamed" : "s sounds left")
+        parts.append(tameEsses ? "s sounds softened \(Int((esses * 100).rounded()))%" : "s sounds left")
         if removeClicks { parts.append("mouth clicks softened") }
         parts.append("\(Int(loudness.lufs)) LUFS")
         return parts.joined(separator: ", ")
@@ -116,15 +155,10 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         case .medium: s.compressionRatio = 2.5
         case .strong: s.compressionRatio = 3.5
         }
-        if tameEsses {
-            switch strength {
-            case .light: s.deEssMaxDB = 4
-            case .medium: s.deEssMaxDB = 6
-            case .strong: s.deEssMaxDB = 9
-            }
-        } else {
-            s.deEssMaxDB = 0
-        }
+        // Up to 12 dB off the "s" band; past three quarters it also starts
+        // catching softer "s" sounds.
+        s.deEssMaxDB = esses * 12
+        s.deEssOffsetDB = esses <= 0.75 ? 5 : 5 - (esses - 0.75) * 12
         switch reduceBoom {
         case .off: s.boomCutDB = 0; s.dynamicBoomMaxDB = 0
         case .low: s.boomCutDB = 1.5; s.dynamicBoomMaxDB = 2
