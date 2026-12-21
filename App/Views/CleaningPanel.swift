@@ -193,19 +193,7 @@ private struct TakeCleaningPanel: View {
                 FlatSegmentedPicker(label: "Room boom", selection: options.reduceBoom, options: CleanOptions.Amount.allCases) { $0.title }
             }
             Hairline()
-            Toggle(isOn: options.tameEsses) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Soften “s” sounds")
-                        .font(.flatLabel)
-                        .foregroundStyle(Color.flatInk)
-                    Text("Sharp “s” and “sh” sounds")
-                        .font(.flatMeta)
-                        .foregroundStyle(Color.flatInk2)
-                }
-            }
-            .toggleStyle(.flatSwitch)
-            .padding(.vertical, 10)
-            .help("A de-esser: turns down 5–9 kHz only while an “s” sounds.")
+            EssesRow(amount: options.esses)
             Hairline()
             Setting(
                 "Loudness",
@@ -846,5 +834,46 @@ private struct CheckTab: View {
             .font(.flatMeta)
             .foregroundStyle(Color.flatInk2)
             .padding(.vertical, 6)
+    }
+}
+
+/// How much to soften sharp "s" sounds, from off to the most.
+private struct EssesRow: View {
+    @Binding var amount: Double
+
+    private var valueText: String {
+        amount <= 0 ? "Off" : "\(Int((amount * 100).rounded()))%"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Soften “s” sounds")
+                        .font(.flatLabel)
+                        .foregroundStyle(Color.flatInk)
+                    Text("Takes the edge off sharp “s” and “sh” sounds. Too far and they start to lisp.")
+                        .font(.flatMeta)
+                        .foregroundStyle(Color.flatInk2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                Text(valueText)
+                    .font(.flatMeta)
+                    .monospacedDigit()
+                    .foregroundStyle(Color.flatInk2)
+                    .frame(minWidth: 40, alignment: .trailing)
+            }
+            HStack(spacing: 8) {
+                Text("Off").font(.flatMeta).foregroundStyle(Color.flatInk3).accessibilityHidden(true)
+                Slider(value: $amount, in: 0...1)
+                    .controlSize(.small)
+                    .accessibilityLabel("Soften “s” sounds")
+                    .accessibilityValue(valueText)
+                Text("Most").font(.flatMeta).foregroundStyle(Color.flatInk3).accessibilityHidden(true)
+            }
+        }
+        .padding(.vertical, 10)
+        .help("A de-esser: turns down 5–9 kHz only while an “s” sounds, by up to 12 dB. 50% is the usual amount.")
     }
 }

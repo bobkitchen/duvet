@@ -11,7 +11,6 @@ import Testing
         var o = CleanOptions()
         o.strength = .strong
         #expect(o.chainSettings.compressionRatio > NaturalChain.Settings().compressionRatio)
-        #expect(o.chainSettings.deEssMaxDB > NaturalChain.Settings().deEssMaxDB)
         o.strength = .light
         #expect(o.chainSettings.compressionRatio < NaturalChain.Settings().compressionRatio)
 
@@ -43,9 +42,60 @@ import Testing
         #expect(noise == noise.sorted() && Set(noise).count == 4)
     }
 
+    @Test func moreSofteningCutsEssesHarder() {
+        let amounts = [0, 0.25, 0.5, 0.75, 1].map { a -> (Double, Double) in
+            var o = CleanOptions(); o.esses = a
+            return (o.chainSettings.deEssMaxDB, o.chainSettings.deEssOffsetDB)
+        }
+        #expect(amounts.map(\.0) == amounts.map(\.0).sorted() && amounts[0].0 == 0 && amounts[4].0 == 12)
+        #expect(amounts.map(\.1) == amounts.map(\.1).sorted(by: >))
+        var o = CleanOptions(); o.esses = 3
+        #expect(o.esses == 1)
+        o.tameEsses = false
+        #expect(o.esses == 0)
+        o.tameEsses = true
+        #expect(o.esses == 0.5)
+    }
+
+    @Test func oldSwitchSettingsKeepTheirSound() throws {
+        func read(_ json: String) throws -> CleanOptions {
+            try JSONDecoder().decode(CleanOptions.self, from: Data(json.utf8))
+        }
+        let light = try read(#"{"strength":"light","tameEsses":true}"#)
+        #expect(abs(light.chainSettings.deEssMaxDB - 4) < 0.001 && light.chainSettings.deEssOffsetDB == 5)
+        #expect(try read(#"{"strength":"medium","tameEsses":true}"#).chainSettings.deEssMaxDB == 6)
+        let strong = try read(#"{"strength":"strong","tameEsses":true}"#)
+        #expect(strong.chainSettings.deEssMaxDB == 9 && strong.chainSettings.deEssOffsetDB == 5)
+        #expect(try read(#"{"strength":"strong","tameEsses":false}"#).chainSettings.deEssMaxDB == 0)
+        #expect(try read(#"{"strength":"light","esses":0.8}"#).esses == 0.8)
+    }
+
+    @Test func aHarderDeEsserTakesMoreOffTheEsses() throws {
+        // The fixture voice with bursts of 7 kHz hiss now and then, like "s" sounds.
+        var take = fixtureTake()
+        let start = Int(3 * rate)
+        for n in start..<take.count {
+            let t = Double(n - start) / rate
+            if Int(t * 5) % 3 == 2 { take[n] += Float(0.04 * sin(2 * .pi * 7_000 * t + 3 * sin(2 * .pi * 230 * t))) }
+        }
+        /// The share of the cleaned take's energy in the "s" band.
+        func esses(_ amount: Double) throws -> Double {
+            var o = CleanOptions(); o.esses = amount
+            let (out, _) = try NaturalChain.render(take, sampleRate: rate, startFrame: start, settings: o.chainSettings)
+            var band = Biquad.bandPass(frequency: 7_000, q: 2, sampleRate: rate)
+            var high = out
+            band.process(&high)
+            let energy = { (x: [Float]) in x.reduce(0.0) { $0 + Double($1) * Double($1) } }
+            return energy(high) / energy(out)
+        }
+        let off = try esses(0), half = try esses(0.5), most = try esses(1)
+        #expect(half < off * 0.85)
+        #expect(most < half * 0.85)
+    }
+
     @Test func savedChoicesRoundTrip() throws {
         var o = CleanOptions()
-        o.strength = .strong; o.reduceBoom = .low; o.reduceNoise = .off; o.tameEsses = false; o.loudness = .loud
+        o.strength = .strong; o.reduceBoom = .low; o.reduceNoise = .off; o.esses = 0.8; o.loudness = .loud
         let back = try JSONDecoder().decode(CleanOptions.self, from: JSONEncoder().encode(o))
         #expect(back == o)
     }

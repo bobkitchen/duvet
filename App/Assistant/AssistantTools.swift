@@ -120,7 +120,8 @@ final class AssistantTools {
              "strength": ["type": "string", "enum": ["light", "medium", "strong"], "description": "Compression and de-essing (and for studio, how much of the rebuilt voice is used)."],
              "reduce_boom": ["type": "string", "enum": ["off", "low", "medium", "high"], "description": "Low rumble and proximity boom."],
              "reduce_noise": ["type": "string", "enum": ["off", "low", "medium", "high"], "description": "Noise reduction for natural and studio. Clean uses the faders instead."],
-             "tame_esses": ["type": "boolean"],
+             "tame_esses": ["type": "boolean", "description": "Turns softening of sharp s sounds off, or on at the usual amount."],
+             "esses": ["type": "number", "minimum": 0, "maximum": 1, "description": "How much to soften sharp s sounds: 0 off, 0.5 usual, 1 most (up to 12 dB off the s band)."],
              "remove_clicks": ["type": "boolean", "description": "Soften mouth clicks."],
              "loudness": ["type": "string", "enum": ["broadcast", "standard", "loud"], "description": "-23, -16 or -14 LUFS."],
              "voice_db": ["type": "number", "description": "Deep style (clean): the voice fader, -60 (off) to 0."],
@@ -268,6 +269,7 @@ final class AssistantTools {
         var reduce_boom: CleanOptions.Amount?
         var reduce_noise: CleanOptions.Amount?
         var tame_esses: Bool?
+        var esses: Double?
         var remove_clicks: Bool?
         var loudness: CleanOptions.Loudness?
         var voice_db: Double?
@@ -485,6 +487,7 @@ final class AssistantTools {
         var reduceBoom: String
         var reduceNoise: String
         var tameEsses: Bool
+        var esses: Double
         var removeClicks: Bool
         var loudness: String
         var targetLUFS: Double
@@ -503,6 +506,7 @@ final class AssistantTools {
             reduceBoom = o.reduceBoom.rawValue
             reduceNoise = o.reduceNoise.rawValue
             tameEsses = o.tameEsses
+            esses = o.esses
             removeClicks = o.removeClicks
             loudness = o.loudness.rawValue
             targetLUFS = o.loudness.lufs
@@ -669,6 +673,7 @@ final class AssistantTools {
         if let v = args.reduce_boom { o.reduceBoom = v }
         if let v = args.reduce_noise { o.reduceNoise = v }
         if let v = args.tame_esses { o.tameEsses = v }
+        if let v = args.esses { o.esses = v }
         if let v = args.remove_clicks { o.removeClicks = v }
         if let v = args.loudness { o.loudness = v }
         if let v = args.voice_db { o.mix.setLevel(v, for: .voice) }
