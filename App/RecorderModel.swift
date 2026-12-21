@@ -1,3 +1,4 @@
+import CoreAudio
 import AppKit
 import AVFoundation
 import Observation
@@ -65,6 +66,7 @@ final class RecorderModel {
         didSet {
             guard selectedDeviceUID != oldValue else { return }
             UserDefaults.standard.set(selectedDeviceUID, forKey: Self.deviceDefaultsKey)
+            refreshMicVolume()
             if phase == .idle { restartEngineIfRunning() }
         }
     }
@@ -166,6 +168,42 @@ final class RecorderModel {
         devices = AudioDevices.inputDevices()
         outputDevices = AudioDevices.outputDevices()
         applyOutputDevice()
+        refreshMicVolume()
+    }
+
+    /// The microphone's input volume (its gain), 0...1, or nil when the
+    /// device doesn't let apps change it (many phone and Bluetooth mics).
+    private(set) var micVolume: Float?
+
+    /// The input device in use: the one chosen, or the system default.
+    private var currentInputID: AudioDeviceID? {
+        if let uid = selectedDeviceUID, let id = devices.first(where: { $0.uid == uid })?.id { return id }
+        return AudioDevices.defaultInputDeviceID()
+    }
+
+    @ObservationIgnored private var volumeObservation: VolumeObservation?
+
+    func refreshMicVolume() {
+        let id = currentInputID
+        micVolume = id.flatMap(AudioDevices.inputVolume(of:))
+        // Follow changes made elsewhere (System Settings, the mic's own app).
+        if volumeObservation?.device != id {
+            if let old = volumeObservation { AudioDevices.stopObserving(old) }
+            volumeObservation = id.map { id in
+                AudioDevices.observeInputVolume(of: id) { [weak self] in
+                    Task { @MainActor in
+                        guard let self else { return }
+                        self.micVolume = self.currentInputID.flatMap(AudioDevices.inputVolume(of:))
+                    }
+                }
+            }
+        }
+    }
+
+    func setMicVolume(_ volume: Float) {
+        guard let id = currentInputID else { return }
+        AudioDevices.setInputVolume(volume, of: id)
+        micVolume = AudioDevices.inputVolume(of: id) ?? volume
     }
 
     /// Sends take playback to the chosen output, or the system default while
@@ -1230,18 +1268,41 @@ final class RecorderModel {
 
     func moveToTrash(_ take: Take) {
         if player.playingID == take.id || player.playingID == take.cleanedPlaybackID { player.stop() }
+        // Where each file went, so Undo can put it back.
+        var moved: [(from: URL, to: URL)] = []
+        func trash(_ url: URL) throws {
+            var result: NSURL?
+            try FileManager.default.trashItem(at: url, resultingItemURL: &result)
+            if let result { moved.append((url, result as URL)) }
+        }
         do {
             let cleaned = cleanedFiles(forFileName: take.fileName)
-            try store.delete(take) { url in
-                try FileManager.default.trashItem(at: url, resultingItemURL: nil)
-            }
-            for file in cleaned {
-                try? FileManager.default.trashItem(at: file.url, resultingItemURL: nil)
-            }
+            try store.delete(take) { url in try trash(url) }
+            for file in cleaned { try? trash(file.url) }
         } catch {
             fail(error)
         }
         reloadTakes()
+        notice = Notice(
+            title: "Moved \u{201C}\(take.name)\u{201D} to the Trash",
+            kind: .info,
+            actionTitle: "Undo",
+            action: { [weak self] in self?.putBack(take, files: moved) }
+        )
+    }
+
+    private func putBack(_ take: Take, files: [(from: URL, to: URL)]) {
+        do {
+            for file in files where !FileManager.default.fileExists(atPath: file.from.path) {
+                try FileManager.default.moveItem(at: file.to, to: file.from)
+            }
+            try store.restore(take)
+        } catch {
+            notice = Notice(title: "Couldn't put \u{201C}\(take.name)\u{201D} back",
+                            detail: "It's still in the Trash in Finder.")
+        }
+        reloadTakes()
+        selectedTakeID = take.id
     }
 
     func revealInFinder(_ take: Take) {

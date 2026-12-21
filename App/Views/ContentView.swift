@@ -177,6 +177,22 @@ private struct MicLevel: View {
                 }
             }
             LevelMeterView(meter: model.meter, isActive: isActive)
+            if let volume = model.micVolume {
+                HStack(spacing: 8) {
+                    Image(systemName: "mic.fill")
+                        .imageScale(.small)
+                        .foregroundStyle(Color.flatInk3)
+                    Slider(value: Binding(get: { Double(volume) }, set: { model.setMicVolume(Float($0)) }), in: 0...1)
+                        .controlSize(.small)
+                        .accessibilityLabel("Mic volume")
+                    Text("\(Int((volume * 100).rounded()))%")
+                        .font(.flatMeta)
+                        .monospacedDigit()
+                        .foregroundStyle(Color.flatInk2)
+                        .frame(width: 34, alignment: .trailing)
+                }
+                .help("Your mic's volume. Turn it up if it says you're too quiet.")
+            }
             if model.isCheckingLevel && !model.isTakeInProgress {
                 HStack {
                     Text(hint ?? " ")
