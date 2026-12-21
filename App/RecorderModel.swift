@@ -29,9 +29,6 @@ final class RecorderModel {
     private(set) var elapsed: Double = 0
     private(set) var devices: [AudioInputDevice] = []
     private(set) var takes: [Take] = []
-    private(set) var voiceIsolationIsOn = false
-    /// The person closed the Voice Isolation hint; it stays closed.
-    private(set) var voiceIsolationHintDismissed = UserDefaults.standard.bool(forKey: RecorderModel.voiceIsolationHintKey)
     /// What to tell the person, shown as a card floating over the window.
     var notice: Notice?
     /// The notice as one line, for the assistant tools and the self-test.
@@ -41,7 +38,6 @@ final class RecorderModel {
         set { notice = newValue.map { Notice(title: $0) } }
     }
 
-    var showsVoiceIsolationHint: Bool { voiceIsolationIsOn && !voiceIsolationHintDismissed }
 
     /// Keep the input open between takes so the meter shows the level.
     var isCheckingLevel = false {
@@ -112,7 +108,6 @@ final class RecorderModel {
     private static let deviceDefaultsKey = "selectedInputDeviceUID"
     private static let outputDefaultsKey = "selectedOutputDeviceUID"
     private static let outputNameDefaultsKey = "selectedOutputDeviceName"
-    private static let voiceIsolationHintKey = "voiceIsolationHintDismissed"
     private let recorder = AudioRecorder()
     /// Set during `--self-test` so it records from the system default input
     /// without changing the saved choice.
@@ -160,7 +155,6 @@ final class RecorderModel {
     func refresh() {
         refreshPermission()
         refreshDevices()
-        refreshMicMode()
         reloadTakes()
     }
 
@@ -221,21 +215,6 @@ final class RecorderModel {
         }
     }
 
-    func refreshMicMode() {
-        // Mic Modes are chosen by the person in Control Centre; apps can only
-        // read the active mode and open the system picker.
-        voiceIsolationIsOn = AVCaptureDevice.activeMicrophoneMode == .voiceIsolation
-    }
-
-    func showMicModePicker() {
-        AVCaptureDevice.showSystemUserInterface(.microphoneModes)
-    }
-
-    func dismissVoiceIsolationHint() {
-        voiceIsolationHintDismissed = true
-        UserDefaults.standard.set(true, forKey: Self.voiceIsolationHintKey)
-    }
-
     // MARK: Permission
 
     private func refreshPermission() {
@@ -280,7 +259,6 @@ final class RecorderModel {
         errorMessage = nil
         guard await requestPermission(), phase == .idle else { return }
         player.stop()
-        refreshMicMode()
 
         do {
             let now = Date()

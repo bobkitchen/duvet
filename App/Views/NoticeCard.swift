@@ -34,17 +34,6 @@ struct NoticeStack: View {
                     action: { model.openPrivacySettings() }
                 )
             }
-            if model.showsVoiceIsolationHint {
-                NoticeCard(
-                    tint: .flatWarn,
-                    title: "Voice Isolation is on",
-                    detail: "It changes how your voice sounds, and that can't be undone later. Choose Standard instead and let Duvet do the cleaning.",
-                    actionTitle: "Change Mic Mode…",
-                    action: { model.showMicModePicker() },
-                    closeHelp: "Don't show this again",
-                    onClose: { model.dismissVoiceIsolationHint() }
-                )
-            }
             if let notice = model.notice {
                 NoticeCard(
                     tint: notice.kind == .info ? .flatInk3 : .flatWarn,

@@ -1,4 +1,3 @@
-import AVFoundation
 import SwiftUI
 import VoiceoverCore
 
@@ -220,30 +219,11 @@ struct MicPopover: View {
                 .font(.flatMeta)
                 .foregroundStyle(Color.flatInk2)
                 .padding(.top, 2)
-
-            Hairline()
-                .padding(.vertical, 12)
-                .padding(.horizontal, -16)
-
-            HStack {
-                Text("Mic mode")
-                    .font(.flatMeta)
-                    .foregroundStyle(Color.flatInk2)
-                Spacer()
-                Text(micModeName)
-                    .font(.flatMeta)
-                    .foregroundStyle(model.voiceIsolationIsOn ? Color.flatWarn : Color.flatInk)
-                Button("Change…") { model.showMicModePicker() }
-                    .buttonStyle(.flat)
-                    .controlSize(.small)
-                    .help("Mic modes are set by macOS. Standard keeps your voice as it is; Duvet does the cleaning.")
-            }
         }
         .padding(16)
         .frame(width: 300)
         .onAppear {
             model.refreshMicVolume()
-            model.refreshMicMode()
             model.isCheckingLevel = true
         }
         .onDisappear { model.isCheckingLevel = false }
@@ -257,14 +237,6 @@ struct MicPopover: View {
     private var volumeCaption: String {
         guard let volume = model.micVolume else { return "This mic sets its own volume" }
         return "Drag the handle · \(Int((volume * 100).rounded()))%"
-    }
-
-    private var micModeName: String {
-        switch AVCaptureDevice.activeMicrophoneMode {
-        case .voiceIsolation: "Voice Isolation"
-        case .wideSpectrum: "Wide Spectrum"
-        default: "Standard"
-        }
     }
 }
 
