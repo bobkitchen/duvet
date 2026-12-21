@@ -15,24 +15,29 @@ struct RecorderPill: View {
     private var isRecording: Bool { model.phase == .recording }
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             PillRecordButton()
             timer
-            if !compact {
+            if compact {
+                Spacer(minLength: 0)
+            } else {
+                // Takes whatever room is left, so the parts always fit.
                 PillMeter(meter: model.meter, isActive: model.isCheckingLevel || model.isTakeInProgress)
-                    .frame(width: 96)
+                    .frame(maxWidth: .infinity)
             }
             MicChip()
         }
-        .padding(.horizontal, 5)
-        .frame(width: compact ? Self.compactWidth : Self.width, height: 38)
+        // The same gap all round the round button and the mic chip.
+        .padding(Self.inset)
+        .frame(width: compact ? Self.compactWidth : Self.width, height: 28 + Self.inset * 2)
         .background(Capsule().fill(isRecording ? Color.flatRecord.opacity(0.08) : Color.flatFill))
         .overlay(Capsule().strokeBorder(isRecording ? Color.flatRecord.opacity(0.7) : Color.flatLine))
         .animation(.easeOut(duration: 0.2), value: model.phase)
     }
 
-    static let width: CGFloat = 290
-    static let compactWidth: CGFloat = 186
+    static let inset: CGFloat = 6
+    static let width: CGFloat = 330
+    static let compactWidth: CGFloat = 210
 
     /// The countdown in red, then the time. A dot blinks while recording, in
     /// a slot that's always there so nothing shifts.
