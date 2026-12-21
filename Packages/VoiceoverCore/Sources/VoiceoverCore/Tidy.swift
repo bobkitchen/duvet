@@ -36,9 +36,17 @@ public enum Tidy {
     /// seconds of the take. `roomTone` (frames) is what silence sounds like.
     public static func find(_ samples: [Float], sampleRate: Double, within: ClosedRange<Double>,
                             roomTone: Range<Int>? = nil, words: [WordCheck.Word],
-                            strength: Strength = .normal) -> [EditSuggestions.Suggestion] {
+                            strength: Strength = .normal,
+                            corrections: [EditSuggestions.Suggestion] = []) -> [EditSuggestions.Suggestion] {
         let inside = words.filter { $0.end > within.lowerBound && $0.start < within.upperBound }
         var found = EditSuggestions.find(in: words, within: within).filter { $0.kind != .pause }
+        // Corrections found by reading the words, where the word patterns
+        // found nothing.
+        for correction in corrections
+        where correction.start >= within.lowerBound && correction.end <= within.upperBound
+            && !found.contains(where: { $0.start < correction.end && correction.start < $0.end }) {
+            found.append(correction)
+        }
         guard let track = LevelTrack(samples, sampleRate: sampleRate, within: within, roomTone: roomTone) else {
             return found.sorted { $0.start < $1.start }
         }
@@ -183,7 +191,7 @@ public enum Tidy {
     static func outToQuiet(_ suggestion: EditSuggestions.Suggestion, in track: LevelTrack,
                            words: [WordCheck.Word]) -> EditSuggestions.Suggestion {
         if suggestion.kind == .filler { return fillerExtent(suggestion, in: track, words: words) }
-        guard suggestion.kind == .retake else { return suggestion }
+        guard suggestion.kind == .retake || suggestion.kind == .correction else { return suggestion }
         let quiet = track.threshold(0.35)
         let frame = Double(track.hop) / track.sampleRate
         var result = suggestion

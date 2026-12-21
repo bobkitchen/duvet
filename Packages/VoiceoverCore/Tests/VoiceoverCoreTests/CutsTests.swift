@@ -61,6 +61,36 @@ struct CutsTests {
         #expect(EditSuggestions.find(in: words("I mean what I say and I say what I mean")).isEmpty)
     }
 
+    // What the on-device model reported for real takes, good and bad.
+    typealias Q = EditSuggestions.Quote
+
+    @Test func aQuotedCorrectionWidensToWhereItStartsOver() {
+        let w = words("I'm based in Manchester. No, I'm not. I'm based in Nairobi, Kenya. I'm forty-six, I mean I'm48. And")
+        let found = EditSuggestions.corrections(from: [
+            Q(mistake: "No, I'm not.", correction: "I'm based in Nairobi, Kenya.", reason: "location"),
+            Q(mistake: "I'm forty-six, I mean", correction: "I'm48.", reason: "age 46 → 48"),
+        ], in: w)
+        #expect(found.map(\.removed) == ["I'm based in Manchester. No, I'm not.", "I'm forty-six, I mean"])
+        #expect(found.map(\.kind) == [.correction, .correction])
+        #expect(found.last?.note == "age 46 → 48")
+    }
+
+    @Test func madeUpOrEmptyQuotesAreDropped() {
+        let w = words("Did we finish on time? No. But we finished, and the families got their shelter before the rains. I'm forty-six, I mean I'm48. And more")
+        let found = EditSuggestions.corrections(from: [
+            Q(mistake: "No.", correction: "But we finished", reason: "denial"),                       // only "no"
+            Q(mistake: "before the rains.", correction: "before the rains.", reason: "same"),          // no change
+            Q(mistake: "I'm forty-six, I mean I'm48.", correction: "I'm forty-eight.", reason: "age"), // correction isn't next
+            Q(mistake: "twelve, sorry,", correction: "fifteen", reason: "not in the words"),           // not said
+        ], in: w)
+        #expect(found.isEmpty)
+    }
+
+    @Test func aMiddlePutRightKeepsTheNewOne() {
+        let found = EditSuggestions.find(in: words("We land in Nairobi on the fifth of March, no, the sixth of March, and leave later"))
+        #expect(found.map(\.removed) == ["fifth of March, no, the"])
+    }
+
     @Test func emphasisIsNotACorrection() {
         #expect(EditSuggestions.find(in: words("the food was good. Really good. We ate it all")).isEmpty)
         #expect(EditSuggestions.find(in: words("we work in Kenya, in Somalia and in Sudan")).isEmpty)

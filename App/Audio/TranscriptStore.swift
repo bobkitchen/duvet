@@ -66,12 +66,15 @@ final class TranscriptStore {
         guard force || tidied[take.id]?.key != key, !tidying.contains(take.id) else { return }
         tidying.insert(take.id)
         defer { tidying.remove(take.id) }
+        // Corrections the word patterns can't see, from reading the words.
+        let corrections = await CorrectionReader.find(
+            in: words.filter { $0.end > range.lowerBound && $0.start < range.upperBound })
         let found = await Task.detached(priority: .userInitiated) { () -> [EditSuggestions.Suggestion] in
             guard let samples = try? CleanRenderer.readMono(url) else { return [] }
             let region = take.region(totalFrames: samples.count)
             let tone = region.roomToneFrames > 0 ? region.roomToneStart..<(region.roomToneStart + region.roomToneFrames) : nil
             return Tidy.find(samples, sampleRate: CleanRenderer.sampleRate, within: range,
-                             roomTone: tone, words: words, strength: strength)
+                             roomTone: tone, words: words, strength: strength, corrections: corrections)
         }.value
         // Breaths are usually best left in: only Thorough offers them.
         tidied[take.id] = (key, strength == .thorough ? found : found.filter { $0.kind != .breath })

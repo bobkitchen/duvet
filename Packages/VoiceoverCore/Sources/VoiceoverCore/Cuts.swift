@@ -9,6 +9,9 @@ public struct TakeCut: Codable, Sendable, Equatable, Hashable {
         case retake
         /// "Um", "uh" and the like.
         case filler
+        /// Something said, then put right ("I'm 46, I mean I'm 48"), found
+        /// by reading the words: the first version is cut.
+        case correction
         /// Words the person selected and removed.
         case words
         /// A sound with no word on it: an "um" or false start the
@@ -146,9 +149,13 @@ public enum EditSuggestions {
         /// True when the cut can't land in a quiet moment and may sound
         /// abrupt: left out of Remove All, offered in review.
         public var rough: Bool
+        /// Why it was suggested, when a reading of the words found it
+        /// ("age 46 → 48").
+        public var note: String?
 
         public init(kind: TakeCut.Kind, start: Double, end: Double, removed: String, kept: String,
-                    span: Double? = nil, rough: Bool = false) {
+                    span: Double? = nil, rough: Bool = false, note: String? = nil) {
+            self.note = note
             self.kind = kind
             self.start = start
             self.end = end
@@ -226,7 +233,11 @@ public enum EditSuggestions {
                 let paused = words[j].start - words[j - 1].end >= 0.25
                 // "I live in Manchester. No, I don't. I live in Nairobi": a
                 // spoken correction can put more words between the tries.
-                let corrected = length >= 2 && between <= 8
+                // Only when the first try goes on past the repeated words
+                // ("I live in Manchester"), not when it ends with them ("the
+                // fifth of March, no, the sixth of March").
+                let corrected = length >= 2 && between <= 8 && i + length < j
+                    && !correctionCues.contains(tokens[i + length])
                     && ((i + length)..<j).contains { correctionCues.contains(tokens[$0]) }
                 let isRetake = (length >= 3 && between <= (paused ? 3 : 1))
                     || (length == 2 && between <= (paused ? 1 : 0))
@@ -275,6 +286,36 @@ public enum EditSuggestions {
                 ))
                 break
             }
+        }
+
+        // A middle put right, with the same start and end: "the fifth of
+        // March, no, the sixth of March" → "the sixth of March". The words
+        // from the first difference to the second are taken out.
+        for cue in words.indices where correctionCues.contains(tokens[cue]) && cue > 0 {
+            var restart = cue + 1
+            while restart < words.count, correctionCues.contains(tokens[restart]) || tokens[restart] == "i" && restart + 1 < words.count && tokens[restart + 1] == "mean" {
+                restart += tokens[restart] == "i" ? 2 : 1
+            }
+            let last = cue - 1
+            guard restart < words.count, tokens[last].count >= 2 else { continue }
+            // The first try's ending, said again within a few words.
+            guard let rejoin = (restart..<min(words.count, restart + 6)).first(where: { tokens[$0] == tokens[last] }) else { continue }
+            var ending = 1
+            while last - ending >= 0, rejoin - ending > restart, tokens[last - ending] == tokens[rejoin - ending] { ending += 1 }
+            let secondMiddle = restart..<(rejoin - ending + 1)
+            guard (1...3).contains(secondMiddle.count) else { continue }
+            let firstStart = last - ending + 1 - secondMiddle.count
+            guard firstStart >= 0 else { continue }
+            // The same opening ("the"), then something different.
+            var common = 0
+            while common < secondMiddle.count - 1, tokens[firstStart + common] == tokens[restart + common] { common += 1 }
+            guard common >= 1, tokens[firstStart + common] != tokens[restart + common] else { continue }
+            let from = firstStart + common, to = restart + common
+            guard !found.contains(where: { $0.start < before(to) && before(from) < $0.end }) else { continue }
+            found.append(Suggestion(
+                kind: .retake, start: before(from), end: before(to),
+                removed: text(from..<to), kept: text(to..<min(words.count, to + 4))
+            ))
         }
 
         // Corrections after "I mean", "sorry" or "actually": "I'm forty-six,
@@ -347,6 +388,80 @@ public enum EditSuggestions {
 }
 
 extension EditSuggestions {
+    /// A correction as a reader of the words reported it: the words taken
+    /// back, the words that put them right, and why.
+    public struct Quote: Sendable, Equatable {
+        public var mistake: String
+        public var correction: String
+        public var reason: String
+
+        public init(mistake: String, correction: String, reason: String) {
+            self.mistake = mistake
+            self.correction = correction
+            self.reason = reason
+        }
+    }
+
+    /// Words that only announce or deny ("no", "sorry", "I mean", "I'm
+    /// not"): a cut of nothing but these isn't a correction.
+    static let announcing: Set<String> = [
+        "no", "nope", "yes", "sorry", "actually", "i", "mean", "wait", "oh", "well", "not", "don't", "didn't",
+        "isn't", "wasn't", "i'm", "it's", "that's", "let", "me", "rather", "correction", "and", "so", "um", "uh",
+    ]
+
+    /// Turns `quotes` into suggestions, keeping only those that hold up: the
+    /// mistake is found in `words`, the correction starts within three words
+    /// after it, and the cut holds more than "no" or "sorry". When the
+    /// correction starts over from words said just before the mistake ("I'm
+    /// based in Manchester. No, I'm not. I'm based in Nairobi"), the cut
+    /// starts from there.
+    public static func corrections(from quotes: [Quote], in words: [WordCheck.Word]) -> [Suggestion] {
+        let tokens = words.map { normalize($0.text) }
+        func split(_ text: String) -> [String] {
+            text.split(whereSeparator: \.isWhitespace).map { normalize(String($0)) }.filter { !$0.isEmpty }
+        }
+        func same(_ a: String, _ b: String) -> Bool { a == b || (stem(a) == stem(b) && !stem(a).isEmpty) }
+        func matches(_ needle: [String], at i: Int) -> Bool {
+            i >= 0 && i + needle.count <= tokens.count && zip(needle, tokens[i...]).allSatisfy { same($0, $1) }
+        }
+        func before(_ i: Int) -> Double {
+            i > 0 ? (words[i - 1].end + words[i].start) / 2 : max(0, words[i].start - 0.05)
+        }
+
+        var found: [Suggestion] = []
+        for quote in quotes {
+            let mistake = split(quote.mistake), correction = split(quote.correction)
+            guard !mistake.isEmpty, mistake.count <= 20, let first = correction.first, mistake != correction else { continue }
+            for start in tokens.indices where matches(mistake, at: start) {
+                let end = start + mistake.count
+                // The correction comes right after.
+                guard let restart = (end..<min(tokens.count, end + 4)).first(where: { same(tokens[$0], first) }) else { continue }
+                var from = start
+                // Starting over: the correction's opening words were said
+                // just before the mistake.
+                for length in stride(from: min(4, correction.count), through: 2, by: -1) {
+                    let opening = Array(correction.prefix(length))
+                    if let earlier = stride(from: start, through: max(0, start - 8), by: -1).first(where: { matches(opening, at: $0) }) {
+                        from = earlier
+                        break
+                    }
+                }
+                let cut = from..<restart
+                guard cut.count <= 20, tokens[cut].contains(where: { !announcing.contains($0) && !$0.isEmpty }),
+                      !found.contains(where: { $0.start < before(restart) && before(from) < $0.end })
+                else { break }
+                found.append(Suggestion(
+                    kind: .correction, start: before(from), end: before(restart),
+                    removed: cut.map { words[$0].text }.joined(separator: " "),
+                    kept: (restart..<min(words.count, restart + 4)).map { words[$0].text }.joined(separator: " "),
+                    note: quote.reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : quote.reason
+                ))
+                break
+            }
+        }
+        return found.sorted { $0.start < $1.start }
+    }
+
     /// The stretch to take out when `words[selection]` are removed: from
     /// halfway into the gap before the first to halfway into the gap after
     /// the last, so the pause left behind is the average of the two.
