@@ -55,17 +55,24 @@ enum CorrectionReader {
     /// Corrections in `words`, checked against them. Empty when the model
     /// isn't available, fails or takes too long.
     static func find(in words: [WordCheck.Word]) async -> [EditSuggestions.Suggestion] {
+        let usesChatGPT = await ChatGPTAccount.shared.canUsePlan
+        if usesChatGPT { log.notice("ChatGPT model: \(ChatGPTReader.chosenModel ?? "none chosen", privacy: .public)") }
+        log.notice("Reading \(words.count, privacy: .public) words; ChatGPT plan: \(usesChatGPT, privacy: .public)")
         guard words.count >= 4 else { return [] }
         // Signed in with ChatGPT: a far stronger reader. Falls back to
         // Apple's model if ChatGPT can't answer now.
-        if await ChatGPTAccount.shared.canUsePlan {
+        if usesChatGPT {
             do {
                 let quotes = try await ChatGPTReader.read(words)
                 await ChatGPTAccount.shared.report(nil)
                 let kept = EditSuggestions.corrections(from: quotes, in: words)
-                log.info("ChatGPT read \(words.count) words: \(quotes.count) suggested, \(kept.count) kept")
+                log.notice("ChatGPT read \(words.count, privacy: .public) words: \(quotes.count, privacy: .public) suggested, \(kept.count, privacy: .public) kept")
+                for q in quotes {
+                    log.notice("ChatGPT quote: mistake «\(q.mistake, privacy: .public)» correction «\(q.correction, privacy: .public)»")
+                }
                 return kept
             } catch {
+                log.error("ChatGPT failed: \(String(describing: error), privacy: .public)")
                 await ChatGPTAccount.shared.report(error.localizedDescription)
             }
         }
@@ -80,7 +87,7 @@ enum CorrectionReader {
             start = end - overlap
         }
         let kept = EditSuggestions.corrections(from: quotes, in: words)
-        log.info("Read \(words.count) words: \(quotes.count) corrections suggested, \(kept.count) kept")
+        log.notice("Apple read \(words.count, privacy: .public) words: \(quotes.count, privacy: .public) suggested, \(kept.count, privacy: .public) kept")
         return kept
     }
 

@@ -166,7 +166,7 @@ enum ChatGPTReader {
     private static func failure(code: String?, message: String?) async -> ChatGPTError {
         switch code {
         case "subscription_sharing_usage_limit_exceeded":
-            return .api(code: code!, message: "Your ChatGPT plan's usage limit is reached. Tidy Up used Apple's model instead.")
+            return .api(code: code!, message: "ChatGPT says your plan's usage limit for Duvet is reached, so Apple's model read the words instead.")
         case "subscription_sharing_user_not_eligible":
             return .api(code: code!, message: "This ChatGPT account can't share its plan with apps.")
         case "subscription_sharing_usage_unavailable", "subscription_sharing_user_unavailable":

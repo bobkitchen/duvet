@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import VoiceoverCore
 
@@ -135,6 +136,16 @@ struct EditTab: View {
                         .font(.flatHeading)
                         .foregroundStyle(Color.flatInk)
                     note(subline)
+                    if let problem = ChatGPTAccount.shared.problem {
+                        HStack(spacing: 6) {
+                            Text(problem)
+                                .font(.flatMeta).foregroundStyle(Color.flatWarn)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Button("Manage Usage") { NSWorkspace.shared.open(ChatGPTAccount.manageUsageURL) }
+                                .buttonStyle(.link)
+                                .font(.flatMeta)
+                        }
+                    }
                 }
                 Spacer(minLength: 8)
                 if requested {

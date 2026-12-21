@@ -209,6 +209,23 @@ struct PauseFinderTests {
         // The trailing one is cut to the end of the range, keeping 0.2 s.
         #expect(abs(pauses[1].end - Double(x.count) / rate) < 0.03)
     }
+
+    /// A last word said so softly it's as quiet as the room: the trailing
+    /// pause starts after it instead of cutting it.
+    @Test func aSoftWordIsNotCutAsAPause() {
+        let rate = 16_000.0
+        func noise(_ s: Double, _ amp: Float) -> [Float] { (0..<Int(s * rate)).map { _ in Float.random(in: -amp...amp) } }
+        func voice(_ s: Double) -> [Float] { (0..<Int(s * rate)).map { Float(sin(Double($0) * 0.07)) * 0.3 } }
+        let tone = noise(2, 0.002)
+        let x = tone + voice(2) + noise(3, 0.002)
+        let end = Double(x.count) / rate
+        let story = WordCheck.Word(text: "story.", start: 4.2, end: 4.8)
+        let pauses = PauseFinder.find(x, sampleRate: rate, within: 2...end, roomTone: 0..<tone.count,
+                                      words: [WordCheck.Word(text: "life", start: 3.5, end: 3.95), story])
+        #expect(pauses.count == 1)
+        #expect(pauses.allSatisfy { $0.start >= story.end || $0.end <= story.start })
+        #expect(abs(pauses[0].end - end) < 0.03)
+    }
 }
 
 @Suite("Tidy up")
