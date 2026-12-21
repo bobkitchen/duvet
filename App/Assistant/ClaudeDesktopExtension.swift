@@ -37,11 +37,14 @@ enum ClaudeDesktopExtension {
         let work = fm.temporaryDirectory.appendingPathComponent("duvet-extension-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
 
-        // The connector is included because the format asks for an entry
-        // point, but Claude runs the app's own copy: it starts the app and
-        // shares its sandbox group, wherever the app lives.
+        // Claude runs the connector inside the app itself (mcp_config's
+        // command), so it starts the app and shares its sandbox group,
+        // wherever the app lives. The format still asks for an executable
+        // entry point, so the bundle holds a two-line launcher that points
+        // at the same place, not a copy of the connector: no code leaves
+        // the app (App Store guideline 2.4.5).
         let relay = AssistantHub.relayURL
-        var entries = [ZipWriter.Entry(name: "duvet-mcp", data: try Data(contentsOf: relay), executable: true)]
+        var entries = [ZipWriter.Entry(name: "duvet-mcp", data: launcher(for: relay), executable: true)]
 
         var manifest: [String: Any] = [
             "manifest_version": "0.3",
@@ -72,6 +75,12 @@ enum ClaudeDesktopExtension {
         try ZipWriter.write(entries, to: output)
         guard fm.fileExists(atPath: output.path) else { throw Failure.couldNotPackage }
         return output
+    }
+
+    /// A shell script that runs the connector inside the app.
+    static func launcher(for relay: URL) -> Data {
+        let quoted = "'" + relay.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        return Data("#!/bin/sh\n# Runs Duvet's connector, inside the app.\nexec \(quoted) \"$@\"\n".utf8)
     }
 
     @MainActor

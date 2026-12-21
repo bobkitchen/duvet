@@ -88,6 +88,8 @@ targets:
     settings:
       base:
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: APP_STORE
+        # No Sparkle, so none of its sandbox exceptions either.
+        CODE_SIGN_ENTITLEMENTS: App/Support/Duvet-AppStore.entitlements
 
 
   # A tiny stdio relay: an assistant launches it, and it passes MCP messages to
