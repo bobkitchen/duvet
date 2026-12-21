@@ -15,6 +15,8 @@ struct TidyItem: Identifiable, Equatable {
     var rough: Bool
     /// The cut, once removed.
     var cut: TakeCut?
+    /// Why it was found, for a correction ("age 46 → 48").
+    var note: String? = nil
 
     var length: Double { range.upperBound - range.lowerBound }
 }
@@ -42,7 +44,8 @@ extension TranscriptStore {
         for found in suggestions(for: take) {
             let range = adjustments[take.id]?[found.id] ?? found.start...found.end
             guard !cuts.contains(where: { $0.startSeconds < range.upperBound && range.lowerBound < $0.endSeconds }) else { continue }
-            items.append(TidyItem(id: found.id, kind: found.kind, range: range, state: .found, rough: found.rough, cut: nil))
+            items.append(TidyItem(id: found.id, kind: found.kind, range: range, state: .found, rough: found.rough, cut: nil,
+                                  note: found.note))
         }
         return items.sorted { $0.range.lowerBound < $1.range.lowerBound }
     }
@@ -58,6 +61,7 @@ extension TakeCut.Kind {
     var tag: String {
         switch self {
         case .retake: "Retake"
+        case .correction: "Correction"
         case .fumble: "Fumble"
         case .filler: "Um"
         case .pause: "Pause"
@@ -70,6 +74,7 @@ extension TakeCut.Kind {
     var explanation: String {
         switch self {
         case .retake: "A phrase started, then said again: the earlier attempt is cut"
+        case .correction: "Something said, then put right: the first version is cut. Found by reading the words."
         case .fumble: "A sound with no word on it, like a stumble or an “uhhh” the transcriber left out"
         case .filler: "“Um”, “uh” and the like"
         case .pause: "A long pause, shortened rather than removed"

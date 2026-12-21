@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import VoiceoverCore
 
@@ -135,6 +136,16 @@ struct EditTab: View {
                         .font(.flatHeading)
                         .foregroundStyle(Color.flatInk)
                     note(subline)
+                    if let problem = ChatGPTAccount.shared.problem {
+                        HStack(spacing: 6) {
+                            Text(problem)
+                                .font(.flatMeta).foregroundStyle(Color.flatWarn)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Button("Manage Usage") { NSWorkspace.shared.open(ChatGPTAccount.manageUsageURL) }
+                                .buttonStyle(.link)
+                                .font(.flatMeta)
+                        }
+                    }
                 }
                 Spacer(minLength: 8)
                 if requested {
@@ -228,11 +239,19 @@ struct EditTab: View {
             Text(item.kind.tag)
                 .font(.flatCaption)
                 .foregroundStyle(item.state == .found ? Color.flatWarn : Color.flatInk3)
-                .frame(width: 54, alignment: .leading)
+                .frame(width: 64, alignment: .leading)
                 .help(item.kind.explanation)
             context(item)
                 .lineLimit(1)
                 .truncationMode(.middle)
+                .help(item.note.map { "Why: \($0)" } ?? "")
+            if let note = item.note, item.state == .found {
+                Text(note)
+                    .font(.flatMeta)
+                    .foregroundStyle(Color.flatInk3)
+                    .lineLimit(1)
+                    .layoutPriority(-1)
+            }
             Spacer(minLength: 8)
             if item.rough && item.state == .found {
                 Image(systemName: "exclamationmark.triangle")

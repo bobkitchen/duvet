@@ -19,8 +19,12 @@ struct LevelTrack {
     /// the voice barely stands out from the silence.
     init?(_ samples: [Float], sampleRate: Double, within: ClosedRange<Double>, roomTone: Range<Int>?) {
         let hop = max(1, Int(0.02 * sampleRate))
-        let first = max(0, Int(within.lowerBound * sampleRate)) / hop
-        let last = min(samples.count, Int(within.upperBound * sampleRate)) / hop
+        // A take whose length isn't known yet has an open-ended range.
+        let duration = Double(samples.count) / sampleRate
+        let from = within.lowerBound.isFinite ? min(max(0, within.lowerBound), duration) : 0
+        let to = within.upperBound.isFinite ? min(max(0, within.upperBound), duration) : duration
+        let first = Int(from * sampleRate) / hop
+        let last = min(samples.count, Int(to * sampleRate)) / hop
         guard last - first > 10 else { return nil }
         func level(_ frame: Int) -> Double {
             let a = frame * hop, b = min(samples.count, a + hop)
@@ -107,16 +111,28 @@ public enum PauseFinder {
     static func find(in track: LevelTrack, longerThan: Double, words: [WordCheck.Word],
                      keep: (WordCheck.Word?) -> Double) -> [EditSuggestions.Suggestion] {
         // Quiet runs, bridging blips shorter than 60 ms (a breath click).
-        track.runs(below: track.threshold(0.35)).compactMap { run in
-            let a = track.seconds(run.lowerBound), b = track.seconds(run.upperBound)
-            guard b - a > longerThan else { return nil }
-            let atStart = run.lowerBound == 0, atEnd = run.upperBound >= track.levels.count
-            let kept = keep(words.last { $0.end <= a + 0.15 })
-            let cutStart = atStart ? a : a + kept / 2
-            let cutEnd = atEnd ? b : b - kept / 2
-            guard cutEnd - cutStart > 0.05 else { return nil }
-            let next = words.first { $0.start >= b - 0.15 }?.text ?? ""
-            return EditSuggestions.Suggestion(kind: .pause, start: cutStart, end: cutEnd, removed: "", kept: next, span: b - a)
+        track.runs(below: track.threshold(0.35)).flatMap { run -> [EditSuggestions.Suggestion] in
+            let runStart = track.seconds(run.lowerBound), runEnd = track.seconds(run.upperBound)
+            let runAtStart = run.lowerBound == 0, runAtEnd = run.upperBound >= track.levels.count
+            // A word said softly ("and", a last word trailing off) can be as
+            // quiet as the room: the pause stops at any word heard in it.
+            var gaps: [(Double, Double)] = []
+            var from = runStart
+            for word in words where word.end > runStart + 0.05 && word.start < runEnd - 0.05 {
+                gaps.append((from, max(from, word.start - 0.04)))
+                from = max(from, word.end + 0.04)
+            }
+            gaps.append((from, runEnd))
+            return gaps.compactMap { a, b in
+                guard b - a > longerThan else { return nil }
+                let atStart = runAtStart && a == runStart, atEnd = runAtEnd && b == runEnd
+                let kept = keep(words.last { $0.end <= a + 0.15 })
+                let cutStart = atStart ? a : a + kept / 2
+                let cutEnd = atEnd ? b : b - kept / 2
+                guard cutEnd - cutStart > 0.05 else { return nil }
+                let next = words.first { $0.start >= b - 0.15 }?.text ?? ""
+                return EditSuggestions.Suggestion(kind: .pause, start: cutStart, end: cutEnd, removed: "", kept: next, span: b - a)
+            }
         }
     }
 }

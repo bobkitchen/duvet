@@ -44,6 +44,53 @@ struct CutsTests {
         #expect(found.first?.kept.hasPrefix("I live in Nairobi") == true)
     }
 
+    @Test func iMeanStartsOver() {
+        let found = EditSuggestions.find(in: words("I'm forty-six, I mean I'm48. And my favourite colour is blue"))
+        #expect(found.map(\.removed) == ["I'm forty-six, I mean"])
+        let spaced = EditSuggestions.find(in: words("I'm 46, I mean I'm 48 and I live in Nairobi"))
+        #expect(spaced.map(\.removed) == ["I'm 46, I mean"])
+    }
+
+    @Test func aNumberPutRight() {
+        let found = EditSuggestions.find(in: words("the meeting is at 46, sorry, 48 Kenyatta Avenue"))
+        #expect(found.map(\.removed) == ["46, sorry,"])
+    }
+
+    @Test func iMeanInPassingIsLeftAlone() {
+        #expect(EditSuggestions.find(in: words("it was great, I mean really great fun for everyone")).isEmpty)
+        #expect(EditSuggestions.find(in: words("I mean what I say and I say what I mean")).isEmpty)
+    }
+
+    // What the on-device model reported for real takes, good and bad.
+    typealias Q = EditSuggestions.Quote
+
+    @Test func aQuotedCorrectionWidensToWhereItStartsOver() {
+        let w = words("I'm based in Manchester. No, I'm not. I'm based in Nairobi, Kenya. I'm forty-six, I mean I'm48. And")
+        let found = EditSuggestions.corrections(from: [
+            Q(mistake: "No, I'm not.", correction: "I'm based in Nairobi, Kenya.", reason: "location"),
+            Q(mistake: "I'm forty-six, I mean", correction: "I'm48.", reason: "age 46 → 48"),
+        ], in: w)
+        #expect(found.map(\.removed) == ["I'm based in Manchester. No, I'm not.", "I'm forty-six, I mean"])
+        #expect(found.map(\.kind) == [.correction, .correction])
+        #expect(found.last?.note == "age 46 → 48")
+    }
+
+    @Test func madeUpOrEmptyQuotesAreDropped() {
+        let w = words("Did we finish on time? No. But we finished, and the families got their shelter before the rains. I'm forty-six, I mean I'm48. And more")
+        let found = EditSuggestions.corrections(from: [
+            Q(mistake: "No.", correction: "But we finished", reason: "denial"),                       // only "no"
+            Q(mistake: "before the rains.", correction: "before the rains.", reason: "same"),          // no change
+            Q(mistake: "I'm forty-six, I mean I'm48.", correction: "I'm forty-eight.", reason: "age"), // correction isn't next
+            Q(mistake: "twelve, sorry,", correction: "fifteen", reason: "not in the words"),           // not said
+        ], in: w)
+        #expect(found.isEmpty)
+    }
+
+    @Test func aMiddlePutRightKeepsTheNewOne() {
+        let found = EditSuggestions.find(in: words("We land in Nairobi on the fifth of March, no, the sixth of March, and leave later"))
+        #expect(found.map(\.removed) == ["fifth of March, no, the"])
+    }
+
     @Test func emphasisIsNotACorrection() {
         #expect(EditSuggestions.find(in: words("the food was good. Really good. We ate it all")).isEmpty)
         #expect(EditSuggestions.find(in: words("we work in Kenya, in Somalia and in Sudan")).isEmpty)
@@ -161,6 +208,64 @@ struct PauseFinderTests {
         #expect(abs((pauses[0].end - pauses[0].start) - 1.1) < 0.06)
         // The trailing one is cut to the end of the range, keeping 0.2 s.
         #expect(abs(pauses[1].end - Double(x.count) / rate) < 0.03)
+    }
+
+    /// An exact deletion from a reader that picked the words itself:
+    /// cut just those, even across a number run onto a word.
+    @Test func anExactDeletionCutsJustThoseWords() {
+        var time = 1.0
+        let w = WordCheck.splittingNumbers("We raised$2 million last year, no wait, it was closer to3 million, which is a record"
+            .split(separator: " ").map { defer { time += 0.4 }; return WordCheck.Word(text: String($0), start: time, end: time + 0.3) })
+        let found = EditSuggestions.corrections(from: [
+            .init(mistake: "We raised $2 million last year, no wait,", correction: "it was closer", reason: "2 → 3 million", exact: true),
+        ], in: w)
+        #expect(found.count == 1)
+        #expect(found.first?.removed == "We raised $2 million last year, no wait,")
+        #expect(found.first?.kept.hasPrefix("it was closer") == true)
+        // The kept words must follow at once.
+        #expect(EditSuggestions.corrections(from: [
+            .init(mistake: "We raised $2 million", correction: "it was closer", reason: "", exact: true),
+        ], in: w).isEmpty)
+    }
+
+    /// A number run onto the word before it is a word of its own, so a
+    /// quoted "$2" can be found.
+    @Test func numbersGluedOnAreSplitOff() {
+        let tokens = [("▁We", 0.0, 0.2), ("▁raised", 0.3, 0.6), ("$", 0.7, 0.75), ("2", 0.75, 0.9),
+                      ("▁million", 1.0, 1.4), ("▁to", 2.0, 2.1), ("3", 2.2, 2.4)]
+            .map { WordCheck.Token(text: $0.0, start: $0.1, end: $0.2) }
+        let words = WordCheck.words(from: tokens)
+        #expect(words.map(\.text) == ["We", "raised", "$2", "million", "to", "3"])
+        #expect(words[2].start == 0.7)
+        let saved = WordCheck.splittingNumbers([WordCheck.Word(text: "I'm48.", start: 1, end: 1.6)])
+        #expect(saved.map(\.text) == ["I'm", "48."])
+        #expect(abs(saved[1].end - 1.6) < 1e-9)
+    }
+
+    /// A take whose length isn't known yet is read to the end, not crashed on.
+    @Test func anOpenEndedRangeIsReadToTheEnd() {
+        let rate = 16_000.0
+        let x = [Float](repeating: 0.001, count: Int(2 * rate)) + (0..<Int(2 * rate)).map { Float(sin(Double($0) * 0.07)) * 0.3 }
+            + [Float](repeating: 0.001, count: Int(2 * rate))
+        let found = Tidy.find(x, sampleRate: rate, within: 2...Double.infinity, roomTone: 0..<Int(2 * rate), words: [])
+        #expect(found.contains { $0.kind == .pause })
+    }
+
+    /// A last word said so softly it's as quiet as the room: the trailing
+    /// pause starts after it instead of cutting it.
+    @Test func aSoftWordIsNotCutAsAPause() {
+        let rate = 16_000.0
+        func noise(_ s: Double, _ amp: Float) -> [Float] { (0..<Int(s * rate)).map { _ in Float.random(in: -amp...amp) } }
+        func voice(_ s: Double) -> [Float] { (0..<Int(s * rate)).map { Float(sin(Double($0) * 0.07)) * 0.3 } }
+        let tone = noise(2, 0.002)
+        let x = tone + voice(2) + noise(3, 0.002)
+        let end = Double(x.count) / rate
+        let story = WordCheck.Word(text: "story.", start: 4.2, end: 4.8)
+        let pauses = PauseFinder.find(x, sampleRate: rate, within: 2...end, roomTone: 0..<tone.count,
+                                      words: [WordCheck.Word(text: "life", start: 3.5, end: 3.95), story])
+        #expect(pauses.count == 1)
+        #expect(pauses.allSatisfy { $0.start >= story.end || $0.end <= story.start })
+        #expect(abs(pauses[0].end - end) < 0.03)
     }
 }
 

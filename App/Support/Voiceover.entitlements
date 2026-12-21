@@ -17,6 +17,9 @@
 	<!-- Downloads the Studio model from Hugging Face on first use -->
 	<key>com.apple.security.network.client</key>
 	<true/>
+	<!-- Sign in with ChatGPT: the browser returns to a listener on 127.0.0.1 -->
+	<key>com.apple.security.network.server</key>
+	<true/>
 	<!-- Shared with voiceover-mcp: the socket assistants connect through -->
 	<key>com.apple.security.application-groups</key>
 	<array>
