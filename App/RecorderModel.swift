@@ -31,7 +31,14 @@ final class RecorderModel {
     private(set) var voiceIsolationIsOn = false
     /// The person closed the Voice Isolation hint; it stays closed.
     private(set) var voiceIsolationHintDismissed = UserDefaults.standard.bool(forKey: RecorderModel.voiceIsolationHintKey)
-    var errorMessage: String?
+    /// What to tell the person, shown as a card floating over the window.
+    var notice: Notice?
+    /// The notice as one line, for the assistant tools and the self-test.
+    /// Setting it shows a plain problem notice.
+    var errorMessage: String? {
+        get { notice.map { [$0.title, $0.detail].compactMap { $0 }.joined(separator: " ") } }
+        set { notice = newValue.map { Notice(title: $0) } }
+    }
 
     var showsVoiceIsolationHint: Bool { voiceIsolationIsOn && !voiceIsolationHintDismissed }
 
@@ -326,7 +333,8 @@ final class RecorderModel {
         meter.reset()
         refreshDevices()
         if wasRecording {
-            errorMessage = "The microphone changed, so recording stopped. The take so far has been saved."
+            notice = Notice(title: "Recording stopped because the microphone changed",
+                            detail: "What you recorded up to then is saved as a take.")
         }
         updateEngineForIdle()
     }
@@ -609,7 +617,8 @@ final class RecorderModel {
             return Silence.voicedBounds(samples, sampleRate: CleanRenderer.sampleRate, from: from)
         }.value
         guard let bounds = bounds ?? nil else {
-            errorMessage = "Couldn't tell where the voice starts and ends in “\(take.name)”: it may be too noisy or have no pauses."
+            notice = Notice(title: "Couldn't find where you start and stop talking in “\(take.name)”",
+                            detail: "There may be too much background noise, or no quiet moments. Drag the handles at each end of the waveform instead.")
             return
         }
         setTrim(bounds, for: take)
@@ -671,7 +680,8 @@ final class RecorderModel {
             }
         }
         if !failures.isEmpty {
-            errorMessage = "Couldn't import " + failures.joined(separator: "; ")
+            notice = Notice(title: failures.count == 1 ? "One file couldn't be added" : "\(failures.count) files couldn't be added",
+                            detail: failures.joined(separator: "\n"))
         }
     }
 
@@ -802,8 +812,9 @@ final class RecorderModel {
             pendingOptions[take.fileName] = nil
             lastOptions = options
             if !output.report.reachedTarget, output.report.outputLUFS.isFinite {
-                let level = output.report.outputLUFS.formatted(.number.precision(.fractionLength(0)))
-                errorMessage = "“\(take.name)” was cleaned, but it's quieter than usual (\(level) LUFS): the recording was very quiet or had sharp peaks."
+                notice = Notice(title: "“\(take.name)” is cleaned, but a little quiet",
+                                detail: "The recording was very quiet, or had a few sudden loud moments, so it couldn't be turned all the way up without distorting. It's fine to use. Next time, try speaking a little closer to the mic.",
+                                kind: .info)
             }
         } catch {
             fail(error)
@@ -1236,7 +1247,7 @@ final class RecorderModel {
     }
 
     private func fail(_ error: Error) {
-        errorMessage = error.localizedDescription
+        notice = Notice(title: "Something went wrong", detail: error.localizedDescription)
     }
 }
 
