@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import VoiceoverCore
+import DuvetCore
 
 /// Exports one take: an M4A to send, a Broadcast WAV for an editor, or any
 /// format and set of files.

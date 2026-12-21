@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import VoiceoverCore
+@testable import DuvetCore
 
 @Suite("Teleprompter script")
 struct ScriptTests {

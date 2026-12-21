@@ -1,7 +1,7 @@
 import AVFoundation
 import Observation
 import Synchronization
-import VoiceoverCore
+import DuvetCore
 
 /// Plays a take cleaned in the Clean style while its faders move. The
 /// first play splits the take (a few seconds); after that each change only

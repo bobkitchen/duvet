@@ -1,10 +1,10 @@
 import Foundation
 import Synchronization
-import VoiceoverCore
+import DuvetCore
 
 /// Runs both denoisers on a take once and keeps the split, so the Clean
 /// style's faders can re-mix it near-instantly. The signal processing is in
-/// VoiceoverCore's `VoiceSplit`; this class runs the models and remembers
+/// DuvetCore's `VoiceSplit`; this class runs the models and remembers
 /// the last few results.
 final class VoiceSplitter: Sendable {
     static let shared = VoiceSplitter()

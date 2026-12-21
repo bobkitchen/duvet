@@ -1,6 +1,6 @@
 import FluidAudio
 import Foundation
-import VoiceoverCore
+import DuvetCore
 
 /// NVIDIA's Parakeet TDT 0.6B v3, run on this Mac through FluidAudio. Its
 /// word times follow the audio closely (Apple's transcriber stretches words

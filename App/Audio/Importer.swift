@@ -1,6 +1,6 @@
 import AVFoundation
 import UniformTypeIdentifiers
-import VoiceoverCore
+import DuvetCore
 
 /// Reads any audio file, or the sound of a video, as 48 kHz mono samples.
 enum Importer {

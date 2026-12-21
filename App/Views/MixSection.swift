@@ -1,5 +1,5 @@
 import SwiftUI
-import VoiceoverCore
+import DuvetCore
 
 /// The Clean style's mix: how much of Voice, Room echo and Background noise
 /// to keep, one slider each, and a preview that plays changes as you make

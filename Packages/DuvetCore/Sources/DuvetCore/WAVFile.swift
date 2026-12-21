@@ -3,7 +3,7 @@ import Foundation
 /// Minimal WAV reading and writing, Foundation only. Reads 16-, 24- and
 /// 32-bit integer PCM and 32-bit float (plain or extensible format), and
 /// writes mono 16- or 24-bit PCM or 32-bit float, optionally as a Broadcast
-/// WAV. Used by tests, the `voiceover-clean` tool and the app's WAV export;
+/// WAV. Used by tests, the `duvet-clean` tool and the app's WAV export;
 /// the app otherwise uses AVAudioFile.
 public enum WAVFile {
     public enum WAVError: Error, Equatable {
@@ -13,7 +13,7 @@ public enum WAVFile {
     }
 
     public struct Audio: Sendable, Equatable {
-        /// The first channel only, as Voiceover records input channel 1.
+        /// The first channel only, as Duvet records input channel 1.
         public var samples: [Float]
         public var sampleRate: Double
         public var channelCount: Int

@@ -34,14 +34,14 @@ enum ClaudeDesktopExtension {
     @MainActor
     static func make() throws -> URL {
         let fm = FileManager.default
-        let work = fm.temporaryDirectory.appendingPathComponent("voiceover-extension-\(UUID().uuidString)", isDirectory: true)
+        let work = fm.temporaryDirectory.appendingPathComponent("duvet-extension-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
 
         // The connector is included because the format asks for an entry
         // point, but Claude runs the app's own copy: it starts the app and
         // shares its sandbox group, wherever the app lives.
         let relay = AssistantHub.relayURL
-        var entries = [ZipWriter.Entry(name: "voiceover-mcp", data: try Data(contentsOf: relay), executable: true)]
+        var entries = [ZipWriter.Entry(name: "duvet-mcp", data: try Data(contentsOf: relay), executable: true)]
 
         var manifest: [String: Any] = [
             "manifest_version": "0.3",
@@ -50,12 +50,12 @@ enum ClaudeDesktopExtension {
             "version": Bundle.main.shortVersion,
             "description": "See, hear and control Duvet: clean, trim and export your voice recordings.",
             "long_description": "Lets Claude see what Duvet is doing, look at and listen to your takes, measure them, and use the same controls you do: cleaning, trim, one-off sounds, playback and export. Duvet opens itself when Claude needs it.",
-            "author": ["name": "Bob Kitchen", "url": "https://github.com/bobkitchen/voiceover"],
-            "homepage": "https://github.com/bobkitchen/voiceover",
+            "author": ["name": "Bob Kitchen", "url": "https://github.com/bobkitchen/duvet"],
+            "homepage": "https://github.com/bobkitchen/duvet",
             "license": "MIT",
             "server": [
                 "type": "binary",
-                "entry_point": "voiceover-mcp",
+                "entry_point": "duvet-mcp",
                 "mcp_config": ["command": relay.path, "args": [String]()],
             ],
             "compatibility": ["platforms": ["darwin"]],

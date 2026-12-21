@@ -1,11 +1,11 @@
-# XcodeGen spec for Voiceover. Generate the Xcode project with:
+# XcodeGen spec for Duvet. Generate the Xcode project with:
 #
 #   brew install xcodegen
 #   xcodegen
 #
-# Voiceover.xcodeproj is generated and gitignored; edit this file instead.
+# Duvet.xcodeproj is generated and gitignored; edit this file instead.
 
-name: Voiceover
+name: Duvet
 
 options:
   bundleIdPrefix: com.bobkitchen
@@ -26,8 +26,8 @@ settings:
     DEAD_CODE_STRIPPING: YES
 
 packages:
-  VoiceoverCore:
-    path: Packages/VoiceoverCore
+  DuvetCore:
+    path: Packages/DuvetCore
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     from: "2.9.0"
@@ -39,7 +39,7 @@ packages:
     from: "0.18.0"
 
 targets:
-  Voiceover:
+  Duvet:
     type: application
     platform: macOS
     sources:
@@ -48,12 +48,12 @@ targets:
         type: folder
         buildPhase: resources
     dependencies:
-      - package: VoiceoverCore
+      - package: DuvetCore
       - package: Sparkle
       - package: MCP
       - package: FluidAudio
       # The relay that assistants (Claude Desktop, Claude Code…) launch to reach the app.
-      - target: voiceover-mcp
+      - target: duvet-mcp
         embed: true
         codeSign: true
         copy:
@@ -64,20 +64,20 @@ targets:
     settings:
       base:
         PRODUCT_NAME: Duvet
-        PRODUCT_BUNDLE_IDENTIFIER: com.bobkitchen.voiceover
+        PRODUCT_BUNDLE_IDENTIFIER: com.bobkitchen.duvet
         INFOPLIST_FILE: App/Support/Info.plist
         GENERATE_INFOPLIST_FILE: NO
-        CODE_SIGN_ENTITLEMENTS: App/Support/Voiceover.entitlements
+        CODE_SIGN_ENTITLEMENTS: App/Support/Duvet.entitlements
         ENABLE_APP_SANDBOX: YES
         ENABLE_HARDENED_RUNTIME: YES
         COMBINE_HIDPI_IMAGES: YES
         # macOS 26's Dock reads the icon from the asset catalog (CFBundleIconName);
-        # Voiceover.icns stays as the fallback for Finder and older systems.
+        # Duvet.icns stays as the fallback for Finder and older systems.
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
 
   # A tiny stdio relay: an assistant launches it, and it passes MCP messages to
   # and from the running app over a socket in the shared app group container.
-  voiceover-mcp:
+  duvet-mcp:
     type: tool
     platform: macOS
     sources:
@@ -90,26 +90,26 @@ targets:
       Release: Config/Signing.xcconfig
     settings:
       base:
-        PRODUCT_NAME: voiceover-mcp
-        PRODUCT_BUNDLE_IDENTIFIER: com.bobkitchen.voiceover.mcp
+        PRODUCT_NAME: duvet-mcp
+        PRODUCT_BUNDLE_IDENTIFIER: com.bobkitchen.duvet.mcp
         INFOPLIST_FILE: Helper/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         CREATE_INFOPLIST_SECTION_IN_BINARY: YES
-        CODE_SIGN_ENTITLEMENTS: Helper/voiceover-mcp.entitlements
+        CODE_SIGN_ENTITLEMENTS: Helper/duvet-mcp.entitlements
         ENABLE_APP_SANDBOX: YES
         ENABLE_HARDENED_RUNTIME: YES
         SKIP_INSTALL: YES
 
 schemes:
-  Voiceover:
+  Duvet:
     build:
       targets:
-        Voiceover: all
+        Duvet: all
     run:
       config: Debug
     test:
       config: Debug
       targets:
-        - package: VoiceoverCore/VoiceoverCoreTests
+        - package: DuvetCore/DuvetCoreTests
     archive:
       config: Release

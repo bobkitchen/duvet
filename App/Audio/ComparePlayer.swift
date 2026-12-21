@@ -1,6 +1,6 @@
 import AVFoundation
 import Observation
-import VoiceoverCore
+import DuvetCore
 
 /// Plays a take and its cleaned copy side by side, in sync, at matched
 /// loudness, so switching between Before and After is instant and keeps the

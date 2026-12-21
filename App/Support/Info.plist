@@ -35,10 +35,10 @@
 	<key>SUEnableInstallerLauncherService</key>
 	<true/>
 	<key>SUFeedURL</key>
-	<string>https://github.com/bobkitchen/voiceover/releases/latest/download/appcast.xml</string>
+	<string>https://github.com/bobkitchen/duvet/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>$(SPARKLE_PUBLIC_KEY)</string>
 	<key>VOAppGroup</key>
-	<string>$(TeamIdentifierPrefix)voiceover</string>
+	<string>$(TeamIdentifierPrefix)duvet</string>
 </dict>
 </plist>

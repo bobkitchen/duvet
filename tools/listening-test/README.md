@@ -1,7 +1,7 @@
 # Listening test (milestone M0)
 
 Compare cleaning engines on your own recordings, blind, at matched loudness. The result
-picks Voiceover's default engine and the starting boom-EQ settings for your room.
+picks Duvet's default engine and the starting boom-EQ settings for your room.
 
 Every version is set to −16 LUFS with peaks under −1 dBTP, 48 kHz, so louder never
 sounds "better". Everything runs on your Mac. Nothing is uploaded except what you
@@ -93,7 +93,7 @@ Ratings save in the browser as you go. Press **Reveal** only when you have finis
 
 ## 8. Send back the results
 
-Click **Export results**. This downloads `voiceover-listening-results-….json` to
+Click **Export results**. This downloads `duvet-listening-results-….json` to
 Downloads. Send that file back. It holds your ratings, notes and the exact filter
 settings used. Your audio is not included.
 

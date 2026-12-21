@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import VoiceoverCore
+@testable import DuvetCore
 
 /// A rough stand-in for a voice message: 3 s of quiet room tone, then a
 /// 120 Hz voice with harmonics, opening and closing like syllables, plus

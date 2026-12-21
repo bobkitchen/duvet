@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Voiceover listening test</title>
+<title>Duvet listening test</title>
 <style>
   :root {
     --bg: #f6f6f4; --card: #ffffff; --text: #1d1d1f; --muted: #6e6e73; --line: #e3e3e0;
@@ -71,7 +71,7 @@
 <body>
 <header>
   <div class="bar">
-    <h1>Voiceover listening test</h1>
+    <h1>Duvet listening test</h1>
     <span class="progress" id="progress"></span>
     <span class="spacer"></span>
     <button id="reveal">Reveal</button>
@@ -91,7 +91,7 @@
 <script>
 "use strict";
 const M = JSON.parse(document.getElementById("manifest").textContent);
-const KEY = "voiceover-listening:" + M.run_id;
+const KEY = "duvet-listening:" + M.run_id;
 const state = Object.assign({ ratings: {}, best: {}, notes: {}, revealed: false }, load());
 const clips = [];          // runtime objects
 let active = null;         // clip that keys act on
@@ -269,7 +269,7 @@ function exportResults() {
     summary: summarize(),
   };
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
-  const a = el("a", { href: url, download: "voiceover-listening-results-" + M.run_id + ".json" });
+  const a = el("a", { href: url, download: "duvet-listening-results-" + M.run_id + ".json" });
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }

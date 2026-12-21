@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import VoiceoverCore
+import DuvetCore
 
 /// The list of takes, newest first, drawn like WhoNext's Meetings list: the
 /// length in a right-aligned time column, the name in bold, a grey status line

@@ -1,4 +1,4 @@
-// Code signing for Voiceover.
+// Code signing for Duvet.
 //
 // Don't put your Team ID here. Create Config/Signing.local.xcconfig (it is
 // gitignored) containing one line:

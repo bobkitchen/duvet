@@ -1,5 +1,5 @@
 import Foundation
-import VoiceoverCore
+import DuvetCore
 
 /// Reads a take's words with a ChatGPT model on the person's own plan, to
 /// find where they corrected themselves. Only the words are sent. Every

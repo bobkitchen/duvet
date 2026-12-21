@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 import MCP
-import VoiceoverCore
+import DuvetCore
 
 /// The tools and resources assistants use. Every handler runs on the main
 /// actor and goes through `RecorderModel`, like the window's own controls.

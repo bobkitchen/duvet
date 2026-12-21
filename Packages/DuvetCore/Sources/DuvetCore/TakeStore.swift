@@ -9,6 +9,7 @@ import Foundation
 ///
 /// Not thread-safe. Use it from one actor (the app uses the main actor).
 public struct TakeStore: Sendable {
+    /// Kept from when the app was called Voiceover, so existing take folders still load.
     public static let indexFileName = ".voiceover-takes.json"
 
     public enum StoreError: Error, Equatable {
