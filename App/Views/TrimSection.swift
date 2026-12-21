@@ -16,6 +16,8 @@ struct TrimSection: View {
     /// The line of words under the waveform; off in the editor, where the
     /// Edit tab shows the words itself.
     var showsWords = true
+    /// Clicking a marked change opens it in the Edit tab instead of playing.
+    var selectsChanges = false
 
     /// The handles while being dragged, in seconds; nil when not dragging.
     @State private var dragging: ClosedRange<Double>?
@@ -23,6 +25,8 @@ struct TrimSection: View {
     /// True while a click or drag away from the handles moves the playhead.
     @State private var scrubbing = false
     @State private var nearHandle = false
+    /// True while a click on a marked change opens it.
+    @State private var picked = false
     /// How close to a handle, in points, a drag must start to move it.
     private let handleReach: CGFloat = 8
     @Environment(\.displayScale) private var displayScale
@@ -114,7 +118,8 @@ struct TrimSection: View {
                 }
             }
             .pointerStyle(nearHandle || dragging != nil ? .columnResize : nil)
-            .help("Drag a handle to trim. Click anywhere else to play from there.")
+            .help(selectsChanges ? "Drag a handle to trim. Click a marked change to open it, or anywhere else to play from there."
+                                 : "Drag a handle to trim. Click anywhere else to play from there.")
         }
         .frame(height: 96)
         .background(Color.flatInk.opacity(0.035), in: .rect(cornerRadius: 6))
@@ -228,10 +233,16 @@ struct TrimSection: View {
             let left = x(selection.cut.lowerBound, size.width), right = max(left + 1, x(selection.cut.upperBound, size.width))
             context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: size.height)), with: .color(Color.flatInk.opacity(0.12)))
         }
-        for suggestion in transcripts.pendingSuggestions(for: take) {
-            let left = x(suggestion.start, size.width), right = max(left + 1, x(suggestion.end, size.width))
-            context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: size.height)), with: .color(Color.flatWarn.opacity(0.08)))
-            context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: 2)), with: .color(Color.flatWarn.opacity(0.5)))
+        for item in transcripts.pendingSuggestions(for: take) {
+            let left = x(item.range.lowerBound, size.width), right = max(left + 1, x(item.range.upperBound, size.width))
+            context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: size.height)), with: .color(Color.flatWarn.opacity(0.14)))
+            context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: 3)), with: .color(Color.flatWarn))
+        }
+        // The change open in the Edit tab.
+        if selectsChanges, let id = transcripts.focused, let item = transcripts.items(for: take).first(where: { $0.id == id }) {
+            let left = x(item.range.lowerBound, size.width), right = max(left + 2, x(item.range.upperBound, size.width))
+            context.stroke(Path(roundedRect: CGRect(x: left - 1, y: 1, width: right - left + 2, height: size.height - 2), cornerRadius: 3),
+                           with: .color(Color.flatInk), lineWidth: 1.5)
         }
     }
 
@@ -296,6 +307,13 @@ struct TrimSection: View {
             .onChanged { value in
                 let time = seconds(value.location.x, width)
                 let current = dragging ?? saved
+                if picked { return }
+                if draggingEnd == nil, !scrubbing, selectsChanges,
+                   let item = transcripts.items(for: take).first(where: { $0.range.contains(seconds(value.startLocation.x, width)) }) {
+                    transcripts.focused = item.id
+                    picked = true
+                    return
+                }
                 if draggingEnd == nil, !scrubbing {
                     // Near a handle: move it. Anywhere else: play from there.
                     let toStart = abs(value.startLocation.x - x(current.lowerBound, width))
@@ -321,6 +339,7 @@ struct TrimSection: View {
                 dragging = nil
                 draggingEnd = nil
                 scrubbing = false
+                picked = false
             }
     }
 
@@ -469,8 +488,8 @@ struct WordLane: View {
         let height = (placed.map(\.rect.maxY).max() ?? rowHeight)
         let time = model.playhead(for: take)
         let cuts = (take.cuts ?? []).map(\.seconds)
-        let suggested = transcripts.pendingSuggestions(for: take).map { $0.start...$0.end }
-        let focused = editing ? transcripts.suggestions(for: take).first { $0.id == transcripts.reviewing } : nil
+        let suggested = transcripts.pendingSuggestions(for: take).map(\.range)
+        let focused = editing ? transcripts.items(for: take).first { $0.id == transcripts.focused }?.range : nil
         func outline(_ rect: CGRect, _ context: GraphicsContext) {
             context.stroke(Path(roundedRect: rect.insetBy(dx: -3, dy: 3), cornerRadius: 5),
                            with: .color(Color.flatWarn), lineWidth: 1.5)
@@ -487,7 +506,7 @@ struct WordLane: View {
                 let middle = (item.word.start + item.word.end) / 2
                 let isCut = token.pause == nil ? cuts.contains { Self.covers($0, item.word) } : cuts.contains { $0.contains(middle) }
                 if let found = token.pause {
-                    let off = transcripts.offKinds.contains(found.kind)
+                    let off = false
                     let color = isCut || off ? Color.flatInk3 : Color.flatWarn
                     context.fill(Path(roundedRect: item.rect.insetBy(dx: -3, dy: editing ? 4 : 1.5), cornerRadius: 5),
                                  with: .color(color.opacity(isCut || off ? 0.08 : 0.14)))
@@ -497,7 +516,7 @@ struct WordLane: View {
                         .strikethrough(isCut)
                         .foregroundStyle(color)
                     context.draw(text, at: CGPoint(x: item.rect.minX, y: item.rect.midY), anchor: .leading)
-                    if found.id == focused?.id { outline(item.rect, context) }
+                    if let focused, focused.overlaps(found.start...found.end) { outline(item.rect, context) }
                     continue
                 }
                 let isSuggested = !isCut && suggested.contains { Self.covers($0, item.word) }
@@ -516,7 +535,7 @@ struct WordLane: View {
                                      with: .color(Color.flatWarn.opacity(0.14)))
                     }
                 }
-                if let focused, token.pause == nil, Self.covers(focused.start...focused.end, item.word) {
+                if let focused, token.pause == nil, Self.covers(focused, item.word) {
                     outline(item.rect, context)
                 }
                 if let selected, let w = token.wordIndex, selected.contains(w) {

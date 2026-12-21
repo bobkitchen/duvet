@@ -260,3 +260,25 @@ struct TokenWordsTests {
         #expect(words[0].end == 6.32)
     }
 }
+
+@Suite("Um cuts")
+struct FillerCutTests {
+    @Test func aHeldUhhIsCutWhole() {
+        let rate = 16_000.0
+        func quiet(_ s: Double) -> [Float] { (0..<Int(s * rate)).map { _ in Float.random(in: -0.002...0.002) } }
+        func voice(_ s: Double, _ amp: Float) -> [Float] { (0..<Int(s * rate)).map { Float(sin(Double($0) * 0.07)) * amp } }
+        // "the", a gap, a long quiet "uhhh", a short gap, "roads".
+        let x = quiet(2) + voice(0.4, 0.3) + quiet(0.2) + voice(0.9, 0.05) + quiet(0.15) + voice(0.5, 0.3) + quiet(0.5)
+        // The transcriber gives "uh" only its first moment.
+        let words = [WordCheck.Word(text: "the", start: 2.0, end: 2.35), WordCheck.Word(text: "uh", start: 2.6, end: 2.9),
+                     WordCheck.Word(text: "roads", start: 3.65, end: 4.1)]
+        let found = Tidy.find(x, sampleRate: rate, within: 2...(Double(x.count) / rate), roomTone: 0..<32_000,
+                              words: words, strength: .normal)
+        let um = found.first { $0.kind == .filler }
+        #expect(um != nil, "\(found)")
+        if let um {
+            #expect(um.start > 2.42 && um.start < 2.6, "\(um)")
+            #expect(um.end > 3.5 && um.end < 3.65, "\(um)")
+        }
+    }
+}

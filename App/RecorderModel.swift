@@ -1052,10 +1052,49 @@ final class RecorderModel {
     func playhead(for take: Take) -> Double? {
         if player.playingID == take.id || player.playingID == take.previewID { return player.position }
         if player.playingID == take.cleanedPlaybackID { return cleanedMap(for: take).take(fromEdited: player.position) }
+        if player.playingID == take.editedPreviewID, let map = editedPreviewMap { return map.take(fromEdited: player.position) }
         if mixPreview.state == .playing, mixPreview.takeID == take.id {
             return keptStart(of: take, trim: take.trim) + mixPreview.position
         }
         return nil
+    }
+
+    /// How the edited preview's time maps back to the take's.
+    @ObservationIgnored private var editedPreviewMap: Cuts.Map?
+
+    /// Plays a moment either side of `range` as it will sound edited: with
+    /// the take's cuts taken out, and `removing` too if it isn't cut yet.
+    /// Plays again from the start, or stops if already playing.
+    func previewEdited(_ take: Take, around range: ClosedRange<Double>, removing extra: ClosedRange<Double>? = nil) {
+        if player.playingID == take.editedPreviewID {
+            player.stop()
+            return
+        }
+        do {
+            mixPreview.stop()
+            let rate = CleanRenderer.sampleRate
+            let samples = try CleanRenderer.readMono(store.url(for: take))
+            let total = Double(samples.count) / rate
+            let from = max(0, range.lowerBound - 1.5), to = min(total, range.upperBound + 1.5)
+            let lower = Int(from * rate), upper = max(lower, Int(to * rate))
+            let cuts = ((take.cuts ?? []).map(\.seconds) + (extra.map { [$0] } ?? []))
+                .filter { $0.upperBound > from && $0.lowerBound < to }
+                .map { max($0.lowerBound, from)...min($0.upperBound, to) }
+            let ranges = cuts.map { Int(($0.lowerBound - from) * rate)..<Int(($0.upperBound - from) * rate) }
+            let edited = Cuts.apply(Array(samples[lower..<upper]), removing: ranges, sampleRate: rate)
+            let url = FileManager.default.temporaryDirectory.appending(path: "duvet-edited-preview.wav")
+            try WAVFile.write(edited, sampleRate: rate, to: url)
+            editedPreviewMap = Cuts.Map(origin: from, cuts: cuts)
+            try player.toggle(id: take.editedPreviewID, url: url)
+        } catch {
+            fail(error)
+        }
+    }
+
+    /// Puts `new` in place of the cut `old`, e.g. after its edges are dragged.
+    func replaceCut(_ old: TakeCut, with new: TakeCut, for take: Take) {
+        let others = (take.cuts ?? []).filter { $0 != old }
+        setCuts(others + [new], for: take)
     }
 
     /// Plays a suggested cut with a moment either side, from the recording.
@@ -1208,6 +1247,13 @@ extension Take {
     var previewID: UUID {
         var bytes = id.uuid
         bytes.14 ^= 0xFF
+        return UUID(uuid: bytes)
+    }
+
+    /// An id for previewing part of the take as it will sound edited.
+    var editedPreviewID: UUID {
+        var bytes = id.uuid
+        bytes.13 ^= 0xFF
         return UUID(uuid: bytes)
     }
 
