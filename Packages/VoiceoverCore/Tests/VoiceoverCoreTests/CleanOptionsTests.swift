@@ -106,10 +106,19 @@ import Testing
         var expected = CleanOptions().chainSettings
         expected.noiseReductionDB = NaturalChain.NoiseReduction.high
         #expect(clean.chainSettings == expected)
-        #expect(clean.chainSettings.restoreMix == 0)
         #expect(clean.style.fileLabel == "Deep")
         let back = try JSONDecoder().decode(CleanOptions.self, from: JSONEncoder().encode(clean))
         #expect(back.style == .clean)
+    }
+
+    @Test func savedStudioChoicesUseDeep() throws {
+        let json = #"{"style":"studio","strength":"strong","reduceNoise":"high","loudness":"loud"}"#
+        let o = try JSONDecoder().decode(CleanOptions.self, from: Data(json.utf8))
+        #expect(o.style == .clean)
+        #expect(o.strength == .strong)
+        #expect(o.loudness == .loud)
+        // No faders were saved with Studio: they follow its noise setting.
+        #expect(o.mix == CleanOptions.Mix(reduction: .high))
     }
 
     @Test func oldOrDamagedSavesKeepWhatTheyCan() throws {

@@ -1,7 +1,7 @@
 import Foundation
 
 /// Compares what was said in a take with what the cleaned copy says, to
-/// catch a regenerated voice (Studio) changing a word. The transcribing is
+/// catch cleaning that changed or lost a word. The transcribing is
 /// done by the app (Apple's SpeechAnalyzer); this lines the words up and
 /// reports the differences.
 public enum WordCheck {

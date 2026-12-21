@@ -3,7 +3,7 @@ import Synchronization
 import VoiceoverCore
 
 /// Renders cleaned copies of a take with the cleaning chain (noise removal
-/// included, and for Studio the restored voice): a 48 kHz, 32-bit float WAV
+/// included): a 48 kHz, 32-bit float WAV
 /// and an AAC .m4a for sending. The take itself is never touched.
 ///
 /// Runs off the main actor; everything it takes and returns is Sendable.
@@ -102,12 +102,6 @@ enum CleanRenderer {
         let samples = try readMono(source)
         let region = take.region(totalFrames: samples.count)
         guard region.voiceFrames > 0 else { throw RenderError.empty }
-        var restorer: NaturalChain.Restorer?
-        if settings.restoreMix > 0 {
-            guard StudioModel.isInstalled else { throw RenderError.modelMissing(.studio) }
-            let model = try Restorer.makeModel(predictorURL: StudioModel.predictorURL, vocoderURL: StudioModel.vocoderURL)
-            restorer = { try Sidon.restore($0, model: model) }
-        }
         let denoiser: NaturalChain.Denoiser?
         if options.style == .clean {
             guard CleanModel.isInstalled else { throw RenderError.modelMissing(.clean) }
@@ -117,7 +111,7 @@ enum CleanRenderer {
         }
         var (cleaned, report) = try NaturalChain.render(
             region.chainInput(samples), sampleRate: sampleRate, startFrame: region.roomToneFrames, settings: settings,
-            denoiser: denoiser, restorer: restorer,
+            denoiser: denoiser,
             editor: soundEditor(take: take, region: region, style: options.style, outcomes: soundOutcomes)
         )
         if take.cuts != nil {
@@ -326,7 +320,7 @@ enum CleanRenderer {
 struct CleanedInfo: Codable, Sendable, Equatable {
     var options: CleanOptions
     var report: NaturalChain.Report
-    /// The word check, if it has run (automatically for Studio).
+    /// The word check, if it has run.
     var wordCheck: WordCheck.Result? = nil
     /// The trim the copy was made with; nil if untrimmed (or made before
     /// takes could be trimmed).

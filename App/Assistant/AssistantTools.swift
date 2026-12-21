@@ -116,10 +116,10 @@ final class AssistantTools {
         await server.addTool(tool("set_cleaning", "Set cleaning",
             "Changes how a take will be cleaned. Only the values you pass change. Nothing is rendered until you call clean.",
             ["take": take,
-             "style": ["type": "string", "enum": ["natural", "clean", "studio"]],
-             "strength": ["type": "string", "enum": ["light", "medium", "strong"], "description": "Compression and de-essing (and for studio, how much of the rebuilt voice is used)."],
+             "style": ["type": "string", "enum": ["natural", "clean"]],
+             "strength": ["type": "string", "enum": ["light", "medium", "strong"], "description": "Compression and de-essing."],
              "reduce_boom": ["type": "string", "enum": ["off", "low", "medium", "high"], "description": "Low rumble and proximity boom."],
-             "reduce_noise": ["type": "string", "enum": ["off", "low", "medium", "high"], "description": "Noise reduction for natural and studio. Clean uses the faders instead."],
+             "reduce_noise": ["type": "string", "enum": ["off", "low", "medium", "high"], "description": "Noise reduction for natural. Clean uses the faders instead."],
              "tame_esses": ["type": "boolean", "description": "Turns softening of sharp s sounds off, or on at the usual amount."],
              "esses": ["type": "number", "minimum": 0, "maximum": 1, "description": "How much to soften sharp s sounds: 0 off, 0.5 usual, 1 most (up to 12 dB off the s band)."],
              "remove_clicks": ["type": "boolean", "description": "Soften mouth clicks."],
@@ -140,7 +140,7 @@ final class AssistantTools {
         }
 
         await server.addTool(tool("clean", "Clean",
-            "Renders the take's cleaned copy with its current settings and trim, waits until it's done (a few seconds for natural, longer for clean, a minute or more for studio) and returns the report. The original is never changed.",
+            "Renders the take's cleaned copy with its current settings and trim, waits until it's done (a few seconds for natural, longer for clean) and returns the report. The original is never changed.",
             ["take": take], [.idempotent]), arguments: TakeArgument.self) { [self] args, context in
             await hub.identify(connectionID, as: context.clientInfo?.name)
             return try await clean(args.take, context: context)
@@ -180,7 +180,7 @@ final class AssistantTools {
         }
 
         await server.addTool(tool("check_words", "Check the words",
-            "Transcribes the original and the cleaned copy and lists words that differ, to catch a word the studio style rebuilt wrongly.",
+            "Transcribes the original and the cleaned copy and lists words that differ, to catch a word the cleaning changed or lost.",
             ["take": take], [.idempotent]), arguments: TakeArgument.self) { [self] args, context in
             await hub.identify(connectionID, as: context.clientInfo?.name)
             return try await json(checkWords(args.take))
@@ -411,7 +411,6 @@ final class AssistantTools {
             message: model.errorMessage,
             models: [
                 "clean": Self.modelText(model.cleanModel.state),
-                "studio": Self.modelText(model.studioModel.state),
             ],
             takes: model.takes.count,
             assistantsConnected: hub.connectedNames
@@ -522,7 +521,6 @@ final class AssistantTools {
         var gainDB: Double
         var limitedDB: Double
         var denoised: Bool
-        var restored: Bool
         var roomToneBeforeDB: Double?
         var roomToneAfterDB: Double?
     }
@@ -549,7 +547,7 @@ final class AssistantTools {
         let report = info.map { r in
             Report(inputLUFS: r.report.inputLUFS.finite?.rounded(to: 1), outputLUFS: r.report.outputLUFS.finite?.rounded(to: 1),
                    outputTruePeakDB: r.report.outputTruePeakDB.finite?.rounded(to: 1), gainDB: r.report.gainDB.rounded(to: 1),
-                   limitedDB: r.report.limitedDB.rounded(to: 1), denoised: r.report.denoised, restored: r.report.restored,
+                   limitedDB: r.report.limitedDB.rounded(to: 1), denoised: r.report.denoised,
                    roomToneBeforeDB: r.report.roomToneBeforeDB?.rounded(to: 1), roomToneAfterDB: r.report.roomToneAfterDB?.rounded(to: 1))
         }
         let words = model.wordCheck(for: take).map { result in

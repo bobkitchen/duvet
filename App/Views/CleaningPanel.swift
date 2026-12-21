@@ -179,10 +179,8 @@ private struct TakeCleaningPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             Setting(
                 "Strength",
-                detail: style == .studio ? "How much of the rebuilt voice you hear" : "How strongly the level is evened out",
-                help: style == .studio
-                    ? "Light, Medium and Strong blend in 50 %, 70 % and 85 % of the rebuilt voice, and even out the level more."
-                    : "Sets the compression and how hard harsh sounds are held back."
+                detail: "How strongly the level is evened out",
+                help: "Sets the compression and how hard harsh sounds are held back."
             ) {
                 FlatSegmentedPicker(label: "Strength", selection: options.strength, options: CleanOptions.Strength.allCases) { $0.title }
             }
@@ -582,7 +580,6 @@ extension CleanOptions.Style {
         switch self {
         case .natural: "Natural"
         case .clean: "Deep"
-        case .studio: "Studio"
         }
     }
 
@@ -591,7 +588,6 @@ extension CleanOptions.Style {
         switch self {
         case .natural: "Removes noise and boom with filters. Quick, and your voice stays as recorded."
         case .clean: "A stronger AI noise and echo remover. Your voice stays as recorded; slower."
-        case .studio: "Rebuilds your voice to sound studio-recorded, then checks the words. Slowest."
         }
     }
 }
