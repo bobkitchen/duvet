@@ -35,7 +35,7 @@ private struct TakeCleaningPanel: View {
 
     /// Wide enough to put two columns side by side.
     @State private var isWide = false
-    @AppStorage("editorTab") private var tab: EditorTab = .clean
+    @AppStorage("editorTab") private var tab: EditorTab = .edit
 
     var body: some View {
         VStack(spacing: 0) {
@@ -68,7 +68,13 @@ private struct TakeCleaningPanel: View {
             .onDisappear { model.stopMixPreview(take) }
 
             Hairline()
-            ActionArea(take: take, compare: compare)
+            Group {
+                if tab == .edit {
+                    EditFooter(take: take) { tab = .clean }
+                } else {
+                    ActionArea(take: take, compare: compare)
+                }
+            }
                 .padding(.horizontal, 20)
                 .padding(.top, 14)
                 .padding(.bottom, 16)
@@ -621,15 +627,93 @@ extension CleanOptions.Loudness {
     }
 }
 
-/// The three tabs under the waveform.
+/// Step 1's footer: hear the whole take as edited, before any cleaning,
+/// then go on to cleaning. Edits are kept as they're made.
+private struct EditFooter: View {
+    @Environment(RecorderModel.self) private var model
+    let take: Take
+    let next: () -> Void
+
+    private var isPlaying: Bool { model.isPlayingEdited(take) }
+
+    /// Cuts inside the kept part, and the seconds they take out.
+    private var summary: (count: Int, seconds: Double) {
+        let lower = take.trim?.startSeconds ?? 0, upper = take.trim?.endSeconds ?? .infinity
+        let ranges = Cuts.Map(origin: lower, cuts: (take.cuts ?? []).map(\.seconds)).cuts
+            .map { $0.lowerBound...min($0.upperBound, upper) }
+            .filter { $0.upperBound > $0.lowerBound }
+        return ((take.cuts ?? []).filter { $0.endSeconds > lower && $0.startSeconds < upper }.count,
+                ranges.reduce(0) { $0 + $1.upperBound - $1.lowerBound })
+    }
+
+    var body: some View {
+        let summary = summary
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 16) {
+                status(summary)
+                Spacer(minLength: 0)
+                buttons
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                status(summary)
+                buttons
+            }
+        }
+    }
+
+    private func status(_ summary: (count: Int, seconds: Double)) -> some View {
+        HStack(spacing: 7) {
+            Circle()
+                .fill(summary.count > 0 ? Color.flatGood : Color.flatInk3.opacity(0.6))
+                .frame(width: 7, height: 7)
+            if summary.count > 0 {
+                Text("\(Text(summary.count == 1 ? "1 edit" : "\(summary.count) edits").fontWeight(.semibold).foregroundStyle(Color.flatInk)) · \(String(format: "%.1f", summary.seconds)) s shorter · saved as you go")
+            } else {
+                Text("\(Text("No edits yet").fontWeight(.semibold).foregroundStyle(Color.flatInk)) · tidy up above, or select words to remove")
+            }
+        }
+        .font(.flatMeta)
+        .foregroundStyle(Color.flatInk2)
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 8) {
+            Button {
+                model.toggleEditedPlayback(take)
+            } label: {
+                Label(isPlaying ? "Stop" : "Play Edited", systemImage: isPlaying ? "stop.fill" : "play.fill")
+                    .frame(minWidth: 120)
+            }
+            .buttonStyle(.flat)
+            .help("The whole take with your edits taken out, before cleaning")
+            Button(action: next) {
+                Label("Next: Clean", systemImage: "arrow.right")
+                    .labelStyle(TrailingIconLabelStyle())
+                    .frame(minWidth: 110)
+            }
+            .buttonStyle(.flatProminent)
+            .help("Step 2: choose how the take is cleaned")
+        }
+        .controlSize(.large)
+        .disabled(model.isTakeInProgress)
+    }
+}
+
+private struct TrailingIconLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) { configuration.title; configuration.icon }
+    }
+}
+
+/// The three steps under the waveform.
 enum EditorTab: String, CaseIterable {
     case edit, clean, check
 
     var title: String {
         switch self {
-        case .edit: "Edit"
-        case .clean: "Clean"
-        case .check: "Check"
+        case .edit: "1  Edit"
+        case .clean: "2  Clean"
+        case .check: "3  Check"
         }
     }
 }

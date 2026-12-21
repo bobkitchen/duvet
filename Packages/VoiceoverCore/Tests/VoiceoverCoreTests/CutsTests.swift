@@ -25,6 +25,30 @@ struct CutsTests {
         #expect(s.start < w[0].start && s.end > w[3].end && s.end < w[4].start)
     }
 
+    @Test func aRewordedEndingIsFound() {
+        let w = words("I'm the Vice President of Programming. Emergency Programming at the International Rescue Committee")
+        let found = EditSuggestions.find(in: w)
+        #expect(found.map(\.removed) == ["Programming."])
+        #expect(found.first?.kept.hasPrefix("Emergency Programming") == true)
+    }
+
+    @Test func actuallyIsTakenOutWithTheOldEnding() {
+        let found = EditSuggestions.find(in: words("head of programming, actually emergency programming at the IRC"))
+        #expect(found.map(\.removed) == ["programming, actually"])
+    }
+
+    @Test func aSpokenCorrectionIsFound() {
+        let w = words("and I live in Manchester. No, I don't. I live in Nairobi, Kenya.")
+        let found = EditSuggestions.find(in: w)
+        #expect(found.map(\.removed) == ["I live in Manchester. No, I don't."])
+        #expect(found.first?.kept.hasPrefix("I live in Nairobi") == true)
+    }
+
+    @Test func emphasisIsNotACorrection() {
+        #expect(EditSuggestions.find(in: words("the food was good. Really good. We ate it all")).isEmpty)
+        #expect(EditSuggestions.find(in: words("we work in Kenya, in Somalia and in Sudan")).isEmpty)
+    }
+
     @Test func aStutterIsFound() {
         let found = EditSuggestions.find(in: words("this is the the plan"))
         #expect(found.map(\.removed) == ["the"])

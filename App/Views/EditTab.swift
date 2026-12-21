@@ -177,7 +177,7 @@ struct EditTab: View {
             let saved = removed.reduce(0) { $0 + $1.length }
             parts.append(String(format: "%@ removed, %.1f s shorter.", removed.count == 1 ? "1" : "\(removed.count)", saved))
             if (model.cleanedInfo[take.fileName] ?? nil) != nil, model.cutsChangedSinceCleaning(take) {
-                parts.append("Apply Changes below to hear them in the cleaned copy.")
+                parts.append("Clean again in step 2 to put them in the cleaned copy.")
             }
         }
         return parts.joined(separator: " ")

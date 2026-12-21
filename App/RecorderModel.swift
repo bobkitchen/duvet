@@ -1133,7 +1133,8 @@ final class RecorderModel {
     func playhead(for take: Take) -> Double? {
         if player.playingID == take.id || player.playingID == take.previewID { return player.position }
         if player.playingID == take.cleanedPlaybackID { return cleanedMap(for: take).take(fromEdited: player.position) }
-        if player.playingID == take.editedPreviewID, let map = editedPreviewMap { return map.take(fromEdited: player.position) }
+        if player.playingID == take.editedPreviewID || player.playingID == take.editedPlaybackID,
+           let map = editedPreviewMap { return map.take(fromEdited: player.position) }
         if mixPreview.state == .playing, mixPreview.takeID == take.id {
             return keptStart(of: take, trim: take.trim) + mixPreview.position
         }
@@ -1147,7 +1148,26 @@ final class RecorderModel {
     /// the take's cuts taken out, and `removing` too if it isn't cut yet.
     /// Plays again from the start, or stops if already playing.
     func previewEdited(_ take: Take, around range: ClosedRange<Double>, removing extra: ClosedRange<Double>? = nil) {
-        if player.playingID == take.editedPreviewID {
+        playEdited(take, id: take.editedPreviewID, extra: extra) { total in
+            (max(take.hiddenLeadSeconds, range.lowerBound - 1.5), min(total, range.upperBound + 1.5))
+        }
+    }
+
+    /// Whether the whole take is playing as it will sound edited.
+    func isPlayingEdited(_ take: Take) -> Bool { player.playingID == take.editedPlaybackID }
+
+    /// Plays the whole take as edited: trimmed, with every cut taken out,
+    /// before any cleaning. Stops if already playing.
+    func toggleEditedPlayback(_ take: Take) {
+        playEdited(take, id: take.editedPlaybackID, extra: nil) { total in
+            let from = self.keptStart(of: take, trim: take.trim)
+            return (from, min(total, take.trim?.endSeconds ?? total))
+        }
+    }
+
+    private func playEdited(_ take: Take, id: UUID, extra: ClosedRange<Double>?,
+                            span: (_ total: Double) -> (Double, Double)) {
+        if player.playingID == id {
             player.stop()
             return
         }
@@ -1156,7 +1176,7 @@ final class RecorderModel {
             let rate = CleanRenderer.sampleRate
             let samples = try CleanRenderer.readMono(store.url(for: take))
             let total = Double(samples.count) / rate
-            let from = max(take.hiddenLeadSeconds, range.lowerBound - 1.5), to = min(total, range.upperBound + 1.5)
+            let (from, to) = span(total)
             let lower = Int(from * rate), upper = max(lower, Int(to * rate))
             let cuts = ((take.cuts ?? []).map(\.seconds) + (extra.map { [$0] } ?? []))
                 .filter { $0.upperBound > from && $0.lowerBound < to }
@@ -1166,7 +1186,7 @@ final class RecorderModel {
             let url = FileManager.default.temporaryDirectory.appending(path: "duvet-edited-preview.wav")
             try WAVFile.write(edited, sampleRate: rate, to: url)
             editedPreviewMap = Cuts.Map(origin: from, cuts: cuts)
-            try player.toggle(id: take.editedPreviewID, url: url)
+            try player.toggle(id: id, url: url)
         } catch {
             fail(error)
         }
@@ -1359,6 +1379,13 @@ extension Take {
     var editedPreviewID: UUID {
         var bytes = id.uuid
         bytes.13 ^= 0xFF
+        return UUID(uuid: bytes)
+    }
+
+    /// An id for playing the whole take as edited.
+    var editedPlaybackID: UUID {
+        var bytes = id.uuid
+        bytes.12 ^= 0xFF
         return UUID(uuid: bytes)
     }
 

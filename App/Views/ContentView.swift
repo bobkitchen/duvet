@@ -6,6 +6,7 @@ struct ContentView: View {
     @Environment(RecorderModel.self) private var model
     @Environment(AssistantHub.self) private var assistants
     @AppStorage("showsCleaningPanel") private var showsCleaningPanel = true
+    @AppStorage("editorTab") private var editorTab: EditorTab = .edit
     @State private var waveforms = WaveformStore()
     @State private var transcripts = TranscriptStore()
     @State private var dropTargeted = false
@@ -43,6 +44,10 @@ struct ContentView: View {
         .background(Color.flatWindow)
         .overlay(alignment: .bottom) { NoticeStack() }
         .overlay { CountdownOverlay() }
+        // A new take opens at step 1, Edit.
+        .onChange(of: model.isTakeInProgress) { _, inProgress in
+            if !inProgress { editorTab = .edit }
+        }
         .frame(minWidth: showsCleaningPanel ? Self.railWidth + 1 + Self.editorMinWidth : 520, minHeight: 560)
         .dropDestination(for: URL.self) { urls, _ in
             let files = urls.filter(RecorderModel.canImport)
