@@ -31,10 +31,6 @@ private struct TakeCleaningPanel: View {
         Binding(get: { model.options(for: take) }, set: { model.setOptions($0, for: take) })
     }
 
-    private var style: CleanOptions.Style { options.wrappedValue.style }
-
-    /// Wide enough to put two columns side by side.
-    @State private var isWide = false
     @AppStorage("editorTab") private var tab: EditorTab = .edit
 
     var body: some View {
@@ -54,7 +50,6 @@ private struct TakeCleaningPanel: View {
             .padding(.horizontal, 20)
             .padding(.top, 18)
             .padding(.bottom, 12)
-            .disabled(model.cleaning.contains(take.id))
 
             Hairline()
             ScrollViewReader { scroll in
@@ -62,18 +57,15 @@ private struct TakeCleaningPanel: View {
                 VStack(alignment: .leading, spacing: 0) {
                     switch tab {
                     case .edit: editTab
-                    case .clean: cleanTab
+                    case .clean: SoundTab(take: take, options: options)
                     case .check: CheckTab(take: take, compare: compare)
                     }
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 12)
-                .disabled(model.cleaning.contains(take.id))
-                .onGeometryChange(for: Bool.self) { $0.size.width >= 720 } action: { isWide = $0 }
             }
-            .onChange(of: options.wrappedValue) { model.updateMixPreview(take) }
-            .onChange(of: take.trim) { model.updateMixPreview(take) }
-            .onDisappear { model.stopMixPreview(take) }
+            // The model just arrived: move on to Best quality.
+            .onChange(of: model.cleanModel.isReady) { model.updateResult(for: take) }
             // A change opened from the waveform may be out of sight below.
             .onChange(of: transcripts.focused) { _, focused in
                 guard focused != nil else { return }
@@ -86,7 +78,7 @@ private struct TakeCleaningPanel: View {
                 if tab == .edit {
                     EditFooter(take: take) { tab = .clean }
                 } else {
-                    ActionArea(take: take, compare: compare)
+                    ResultFooter(take: take, compare: compare)
                 }
             }
                 .padding(.horizontal, 20)
@@ -99,70 +91,6 @@ private struct TakeCleaningPanel: View {
 
     private var editTab: some View {
         EditTab(take: take)
-    }
-
-    @ViewBuilder
-    private var cleanTab: some View {
-        if isWide {
-            HStack(alignment: .top, spacing: 32) {
-                VStack(alignment: .leading, spacing: 0) { styleAndMix }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                VStack(alignment: .leading, spacing: 0) { adjust; sounds }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        } else {
-            styleAndMix
-            adjust
-            sounds
-        }
-    }
-
-    @ViewBuilder
-    private var sounds: some View {
-        SectionHeader("Sounds")
-        SoundsSection(take: take, removeClicks: options.removeClicks)
-    }
-
-    @ViewBuilder
-    private var styleAndMix: some View {
-                    SectionHeader("Style")
-                    VStack(spacing: 2) {
-                        ForEach(CleanOptions.Style.allCases, id: \.self) { choice in
-                            StyleChoice(style: choice, isSelected: style == choice) {
-                                options.wrappedValue.style = choice
-                            }
-                        }
-                    }
-                    .padding(.horizontal, -10)
-                    if let downloaded = model.model(for: style), !downloaded.isReady {
-                        ModelRow(style: style, model: downloaded)
-                            .padding(.top, 8)
-                    }
-
-                    if style == .clean, model.cleanModel.isReady {
-                        SectionHeader("Mix") {
-                            Button("Defaults") { options.wrappedValue.mix = CleanOptions.Mix() }
-                                .buttonStyle(.flatQuiet)
-                                .font(.system(size: 12, weight: .medium))
-                                .disabled(options.wrappedValue.mix == CleanOptions.Mix())
-                                .help("Voice all the way up, Room echo and Background noise at −24 dB")
-                        }
-                        MixSection(take: take, mix: options.mix)
-                    }
-    }
-
-    @ViewBuilder
-    private var adjust: some View {
-                    SectionHeader("Adjust") {
-                        Button("Defaults") { options.wrappedValue = adjustDefaults }
-                            .buttonStyle(.flatQuiet)
-                            .font(.system(size: 12, weight: .medium))
-                            .disabled(options.wrappedValue == adjustDefaults)
-                            .help(style == .clean
-                                ? "Put Strength, Room boom, “s” sounds and Loudness back to how they start"
-                                : "Put Strength, Background noise, Room boom, “s” sounds and Loudness back to how they start")
-                    }
-                    adjustments
     }
 
     private var header: some View {
@@ -188,60 +116,6 @@ private struct TakeCleaningPanel: View {
         return parts.joined(separator: " · ")
     }
 
-    @ViewBuilder
-    private var adjustments: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Setting(
-                "Strength",
-                detail: "How strongly the level is evened out",
-                help: "Sets the compression and how hard harsh sounds are held back."
-            ) {
-                FlatSegmentedPicker(label: "Strength", selection: options.strength, options: CleanOptions.Strength.allCases) { $0.title }
-            }
-            if style != .clean {
-                Hairline()
-                backgroundNoise
-            }
-            Hairline()
-            Setting(
-                "Room boom",
-                detail: "A hollow, muddy sound from a small room or a close mic",
-                help: "Cuts the low-mid frequencies (about 150–250 Hz) that make a voice sound boomy."
-            ) {
-                FlatSegmentedPicker(label: "Room boom", selection: options.reduceBoom, options: CleanOptions.Amount.allCases) { $0.title }
-            }
-            Hairline()
-            EssesRow(amount: options.esses)
-            Hairline()
-            Setting(
-                "Loudness",
-                detail: "Loud suits phones in noisy places; Broadcast suits an editor mixing with music",
-                help: "Broadcast is −23 LUFS (EBU R128), Standard −16 LUFS, Loud −14 LUFS. Peaks stay below −1 dBTP in every case."
-            ) {
-                FlatSegmentedPicker(label: "Loudness", selection: options.loudness, options: CleanOptions.Loudness.allCases) { $0.title }
-            }
-        }
-    }
-
-    /// The starting settings for this style, keeping the Clean style's mix
-    /// (which has its own Defaults button) and the Sounds section's switch.
-    private var adjustDefaults: CleanOptions {
-        var defaults = CleanOptions(style: style)
-        defaults.mix = options.wrappedValue.mix
-        defaults.removeClicks = options.wrappedValue.removeClicks
-        return defaults
-    }
-
-    private var backgroundNoise: some View {
-        Setting(
-            "Background noise",
-            detail: "Hum, hiss, fans and traffic",
-            help: "How far background sound is pulled down: Low by 12 dB, Medium by 24 dB, High removes all it can but can sound processed. Off leaves it."
-        ) {
-            FlatSegmentedPicker(label: "Background noise", selection: options.reduceNoise, options: CleanOptions.Amount.allCases) { $0.title }
-        }
-    }
-
     private func compare() {
         model.openComparison(take)
         openWindow(id: CompareWindow.id)
@@ -249,7 +123,7 @@ private struct TakeCleaningPanel: View {
 }
 
 /// A section title, with an optional control at its right.
-private struct SectionHeader<Accessory: View>: View {
+struct SectionHeader<Accessory: View>: View {
     let title: String
     @ViewBuilder let accessory: Accessory
 
@@ -273,50 +147,9 @@ private struct SectionHeader<Accessory: View>: View {
     }
 }
 
-/// One style: a selectable row with a line saying what it does.
-private struct StyleChoice: View {
-    let style: CleanOptions.Style
-    let isSelected: Bool
-    let select: () -> Void
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: select) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Circle()
-                    .strokeBorder(isSelected ? Color.flatInk : Color.flatInk3, lineWidth: isSelected ? 4.5 : 1.5)
-                    .frame(width: 14, height: 14)
-                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(style.title)
-                        .font(.flatHeading)
-                        .foregroundStyle(Color.flatInk)
-                    Text(style.summary)
-                        .font(.flatMeta)
-                        .foregroundStyle(Color.flatInk2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(
-                isSelected ? Color.flatSelection : (isHovered ? Color.flatFill : .clear),
-                in: .rect(cornerRadius: 8)
-            )
-            .contentShape(.rect(cornerRadius: 8))
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-        .accessibilityHint(style.summary)
-    }
-}
-
 /// A labelled choice: the name, a plain line about what it changes, then
 /// the control on its own line so every option stays visible.
-private struct Setting<Control: View>: View {
+struct Setting<Control: View>: View {
     let title: String
     let detail: String
     let help: String
@@ -348,107 +181,17 @@ private struct Setting<Control: View>: View {
     }
 }
 
-/// The take's state and the one thing to do next: Clean, Clean Again, or
-/// listen to and compare the result.
-private struct ActionArea: View {
+/// Under the Sound and Check steps: how the take stands, hearing it with or
+/// without the changes, and exporting it. The cleaned copy keeps itself up
+/// to date, so there's nothing to apply.
+private struct ResultFooter: View {
     @Environment(RecorderModel.self) private var model
     let take: Take
     let compare: () -> Void
 
-    private var options: CleanOptions { model.options(for: take) }
-    private var neededModel: DownloadedModel? { model.model(for: options.style) }
-    private var modelMissing: Bool { neededModel.map { !$0.isReady } ?? false }
-    private var isPlayingCleaned: Bool { model.player.playingID == take.cleanedPlaybackID }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if model.cleaning.contains(take.id) {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(options.style == .natural ? "Cleaning…" : "Cleaning… this takes a few seconds")
-                        .font(.flatMeta)
-                        .foregroundStyle(Color.flatInk2)
-                }
-                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-            } else if model.isCleaned(take) {
-                cleanedState
-            } else {
-                actionRow {
-                    status(Text("Original only").fontWeight(.semibold).foregroundStyle(Color.flatInk), dot: .flatInk3.opacity(0.6))
-                } buttons: {
-                    cleanButton("Clean")
-                }
-            }
-            if modelMissing, !model.cleaning.contains(take.id) {
-                Text("Download the \(options.style.fileLabel) model above to clean with this style.")
-                    .font(.flatMeta)
-                    .foregroundStyle(Color.flatInk2)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var cleanedState: some View {
-        let style = model.cleanedStyles[take.fileName] ?? .natural
-        if model.cleanedWithOtherSettings(take) {
-            actionRow {
-                status(
-                    Text("\(Text("Changes not applied").fontWeight(.semibold).foregroundStyle(Color.flatInk)) · \(model.changeLabel(take))"),
-                    dot: .flatWarn
-                )
-            } buttons: {
-                Button("Revert") { model.revertOptions(for: take) }
-                    .buttonStyle(.flatQuiet)
-                    .font(.system(size: 12, weight: .medium))
-                cleanButton("Apply Changes")
-            }
-        } else {
-            actionRow {
-                VStack(alignment: .leading, spacing: 6) {
-                    status(Text("\(Text("Cleaned · \(style.fileLabel)").fontWeight(.semibold).foregroundStyle(Color.flatInk))\(wordCheckText)"), dot: .flatGood)
-                    wordCheckAction
-                }
-            } buttons: {
-                Group {
-                    Button {
-                        model.toggleCleanedPlayback(take)
-                    } label: {
-                        Label(isPlayingCleaned ? "Stop" : "Play Cleaned", systemImage: isPlayingCleaned ? "stop.fill" : "play.fill")
-                            .frame(minWidth: 120)
-                    }
-                    .buttonStyle(.flatProminent)
-                    Button {
-                        compare()
-                    } label: {
-                        Label("Compare", systemImage: "arrow.left.arrow.right")
-                            .frame(minWidth: 96)
-                    }
-                    .buttonStyle(.flat)
-                    .help("Switch between before and after, at the same loudness")
-                }
-                .disabled(model.isTakeInProgress)
-                Button {
-                    model.exporting = take
-                } label: {
-                    Label("Export…", systemImage: "square.and.arrow.down")
-                        .frame(minWidth: 96)
-                }
-                .buttonStyle(.flat)
-                .help("Save as M4A, a WAV for an editor, or another format. To send it by Mail or Messages, use Share in the take's … menu.")
-            }
-        }
-    }
-
-    /// The status on the left and the buttons on the right, on one line when
-    /// they fit; otherwise the buttons go under the status.
-    private func actionRow<Status: View, Buttons: View>(
-        @ViewBuilder status: () -> Status,
-        @ViewBuilder buttons: () -> Buttons
-    ) -> some View {
-        let status = status()
-        let buttons = HStack(spacing: 8) { buttons() }.controlSize(.large)
-        return ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: 16) {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 16) {
                 status
                 Spacer(minLength: 0)
                 buttons
@@ -460,11 +203,27 @@ private struct ActionArea: View {
         }
     }
 
-    /// " · Words match the recording", or nothing while unknown.
-    private var wordCheckText: Text {
-        if model.checkingWords.contains(take.id) { return Text(" · Checking the words…") }
-        if let check = model.wordCheck(for: take), check.differences.isEmpty { return Text(" · Words match the recording") }
-        return Text("")
+    private var status: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ResultStatus(take: take)
+            wordCheckAction
+        }
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 8) {
+            PlayControls(take: take, isProminent: true)
+            Button {
+                model.exporting = take
+            } label: {
+                Label("Export…", systemImage: "square.and.arrow.down")
+                    .frame(minWidth: 96)
+            }
+            .buttonStyle(.flat)
+            .help("Save as M4A, a WAV for an editor, or another format. To send it by Mail or Messages, use Share in the take's … menu.")
+        }
+        .controlSize(.large)
+        .disabled(model.isTakeInProgress)
     }
 
     @ViewBuilder
@@ -481,39 +240,82 @@ private struct ActionArea: View {
             .font(.flatMeta)
         }
     }
+}
 
-    private func status(_ text: Text, dot: Color) -> some View {
-        HStack(spacing: 7) {
-            StatusDot(color: dot)
-            text
-                .font(.flatMeta)
-                .foregroundStyle(Color.flatInk2)
-                .fixedSize(horizontal: false, vertical: true)
+/// How the take's cleaned copy stands, in a line.
+private struct ResultStatus: View {
+    @Environment(RecorderModel.self) private var model
+    let take: Take
+
+    var body: some View {
+        // Counts down while Best quality is worked out.
+        TimelineView(.periodic(from: .now, by: model.improving[take.id] == nil ? 3600 : 5)) { context in
+            let (title, detail, dot) = parts(now: context.date)
+            HStack(spacing: 7) {
+                StatusDot(color: dot)
+                Text("\(Text(title).fontWeight(.semibold).foregroundStyle(Color.flatInk))\(Text(detail.map { " · \($0)" } ?? ""))")
+                    .font(.flatMeta)
+                    .foregroundStyle(Color.flatInk2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
         }
-        .accessibilityElement(children: .combine)
     }
 
-    private func cleanButton(_ title: String) -> some View {
-        Button {
-            Task { await model.clean(take) }
-        } label: {
-            HStack(spacing: 6) {
-                Text(title)
-                Text("⌘↩").opacity(0.55)
-            }
-            .frame(minWidth: 140)
+    private func parts(now: Date) -> (String, String?, Color) {
+        if let problem = model.resultProblem[take.id] {
+            return (model.isCleaned(take) ? "Playing the quick version" : "Couldn't clean this take", problem, .flatWarn)
         }
-        .buttonStyle(.flatProminent)
-        .controlSize(.large)
-        .keyboardShortcut(.return, modifiers: .command)
-        .disabled(model.isTakeInProgress || modelMissing)
-        .help("Clean with these settings (⌘↩). The original is kept as it is.")
+        guard model.isCleaned(take) else { return ("Getting it ready…", nil, .flatInk3.opacity(0.6)) }
+        if model.improving[take.id] != nil {
+            return ("Ready to play", "better quality \(Self.wait(model.improveSecondsLeft(take, now: now)))", .flatGood)
+        }
+        if model.checkingWords.contains(take.id) { return ("Ready", "checking the words…", .flatGood) }
+        if let check = model.wordCheck(for: take), check.differences.isEmpty { return ("Ready", "words match the recording", .flatGood) }
+        return ("Ready", "changes are saved as you make them", .flatGood)
+    }
+
+    static func wait(_ seconds: Double?) -> String {
+        guard let seconds, seconds > 5 else { return "in a moment" }
+        if seconds < 55 { return "in about \(Int((seconds / 10).rounded(.up)) * 10) s" }
+        let minutes = Int((seconds / 60).rounded())
+        return minutes <= 1 ? "in about a minute" : "in about \(minutes) minutes"
+    }
+}
+
+/// Play, and whether it plays the result or the recording as it was made.
+/// The switch works while playing, at the same place.
+private struct PlayControls: View {
+    @Environment(RecorderModel.self) private var model
+    let take: Take
+    var isProminent = false
+
+    var body: some View {
+        @Bindable var model = model
+        FlatSegmentedPicker(label: "Hear", selection: $model.hearsOriginal, options: [false, true]) { $0 ? "Original" : "Result" }
+            .frame(width: 170)
+            .help("Result: the sound as you've set it. Original: the recording's own sound. Your edits apply to both.")
+        if isProminent {
+            playButton.buttonStyle(.flatProminent)
+        } else {
+            playButton.buttonStyle(.flat)
+        }
+    }
+
+    private var playButton: some View {
+        let isPlaying = model.isPlaying(take)
+        return Button {
+            model.toggleCurrentPlayback(take)
+        } label: {
+            Label(isPlaying ? "Stop" : "Play", systemImage: isPlaying ? "stop.fill" : "play.fill")
+                .frame(minWidth: 80)
+        }
+        .help(isPlaying ? "Stop" : "\(model.currentVersion(of: take).playHelp) (Space pauses)")
     }
 }
 
 /// Installs the model a style needs, with its progress.
-private struct ModelRow: View {
-    let style: CleanOptions.Style
+struct ModelRow: View {
     let model: DownloadedModel
     @Environment(\.openURL) private var openURL
 
@@ -526,7 +328,7 @@ private struct ModelRow: View {
                 EmptyView()
             case .notInstalled:
                 HStack(spacing: 10) {
-                    Text("\(style.fileLabel) needs a one-time \(size) download.")
+                    Text("Best quality and Room sound need a one-time \(size) download.")
                         .font(.flatMeta)
                         .foregroundStyle(Color.flatInk)
                         .fixedSize(horizontal: false, vertical: true)
@@ -571,7 +373,7 @@ private struct ModelRow: View {
 
     /// The RE-USE weights' licence (OpenMDW-1.1), shipped with the app.
     @ViewBuilder var licenseLink: some View {
-        if style == .clean, let url = CleanModel.licenseURL {
+        if let url = CleanModel.licenseURL {
             Button("NVIDIA RE-USE licence (OpenMDW 1.1)") { openURL(url) }
                 .buttonStyle(.plain)
                 .font(.flatMeta)
@@ -592,16 +394,8 @@ extension CleanOptions {
 extension CleanOptions.Style {
     var title: String {
         switch self {
-        case .natural: "Natural"
-        case .clean: "Deep"
-        }
-    }
-
-    /// What the style does, in plain words.
-    var summary: String {
-        switch self {
-        case .natural: "Removes noise and boom with filters. Quick, and your voice stays as recorded."
-        case .clean: "A stronger AI noise and echo remover. Your voice stays as recorded; slower."
+        case .natural: "Fast"
+        case .clean: "Best"
         }
     }
 }
@@ -637,14 +431,12 @@ extension CleanOptions.Loudness {
     }
 }
 
-/// Step 1's footer: hear the whole take as edited, before any cleaning,
-/// then go on to cleaning. Edits are kept as they're made.
+/// Step 1's footer: hear the take, then go on to its sound. Edits are kept
+/// as they're made.
 private struct EditFooter: View {
     @Environment(RecorderModel.self) private var model
     let take: Take
     let next: () -> Void
-
-    private var isPlaying: Bool { model.isPlaying(take) }
 
     /// Cuts inside the kept part, and the seconds they take out.
     private var summary: (count: Int, seconds: Double) {
@@ -689,21 +481,14 @@ private struct EditFooter: View {
 
     private var buttons: some View {
         HStack(spacing: 8) {
-            Button {
-                model.toggleCurrentPlayback(take)
-            } label: {
-                Label(isPlaying ? "Stop" : "Play", systemImage: isPlaying ? "stop.fill" : "play.fill")
-                    .frame(minWidth: 120)
-            }
-            .buttonStyle(.flat)
-            .help(isPlaying ? "Stop" : "\(model.currentVersion(of: take).playHelp) (Space pauses)")
+            PlayControls(take: take)
             Button(action: next) {
-                Label("Next: Clean", systemImage: "arrow.right")
+                Label("Next: Sound", systemImage: "arrow.right")
                     .labelStyle(TrailingIconLabelStyle())
                     .frame(minWidth: 110)
             }
             .buttonStyle(.flatProminent)
-            .help("Step 2: choose how the take is cleaned")
+            .help("Step 2: background noise, room sound and tone")
         }
         .controlSize(.large)
         .disabled(model.isTakeInProgress)
@@ -723,7 +508,7 @@ enum EditorTab: String, CaseIterable {
     var title: String {
         switch self {
         case .edit: "1  Edit"
-        case .clean: "2  Clean"
+        case .clean: "2  Sound"
         case .check: "3  Check"
         }
     }
@@ -746,7 +531,7 @@ private struct CheckTab: View {
         recording
             .task(id: take.fileName) { await analyze() }
 
-        SectionHeader("Cleaned")
+        SectionHeader("Result")
         loudness
 
         if take.scriptCheck != nil || model.checkingScript.contains(take.id) {
@@ -762,7 +547,7 @@ private struct CheckTab: View {
                 .buttonStyle(.flatQuiet)
                 .font(.system(size: 12, weight: .medium))
                 .disabled(model.checkingWords.contains(take.id))
-                .help("Transcribe the recording and the cleaned copy and compare the words")
+                .help("Transcribe the recording and the result and compare the words")
             }
         }
         words
@@ -846,7 +631,7 @@ private struct CheckTab: View {
     @ViewBuilder
     private var words: some View {
         if !model.isCleaned(take) {
-            note("Clean the take, then check that every word came through.")
+            note("You can check the words once the take is ready to play.")
         } else if model.checkingWords.contains(take.id) {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.mini)
@@ -898,7 +683,7 @@ private struct CheckTab: View {
             VStack(alignment: .leading, spacing: 0) {
                 row("Recording", lufs(report.inputLUFS))
                 Hairline()
-                row("Cleaned", lufs(report.outputLUFS) + (report.reachedTarget ? "" : " · under the target, so it isn't squashed"))
+                row("Result", lufs(report.outputLUFS) + (report.reachedTarget ? "" : " · under the target, so it isn't squashed"))
                 Hairline()
                 row("Loudest peak", String(format: "%.1f dBTP", report.outputTruePeakDB))
                 Hairline()
@@ -907,7 +692,7 @@ private struct CheckTab: View {
                 row("Peaks limited by", String(format: "%.1f dB", report.limitedDB))
             }
         } else {
-            note("Clean the take to see how loud it comes out.")
+            note("You'll see how loud it comes out once the take is ready to play.")
         }
     }
 
@@ -933,7 +718,7 @@ private struct CheckTab: View {
 }
 
 /// How much to soften sharp "s" sounds, from off to the most.
-private struct EssesRow: View {
+struct EssesRow: View {
     @Binding var amount: Double
 
     private var valueText: String {

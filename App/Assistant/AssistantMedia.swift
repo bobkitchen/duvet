@@ -60,19 +60,21 @@ enum AssistantMedia {
         let count = AVAudioFrameCount(max(0, (to - from) * rate))
         guard count > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count) else { throw MediaError.empty }
         file.framePosition = first
-        try file.read(into: buffer, frameCount: count)
-        guard let channels = buffer.floatChannelData else { throw MediaError.unreadable }
-        let length = Int(buffer.frameLength)
-        let channelCount = Int(format.channelCount)
-        var mono = [Float](repeating: 0, count: length)
-        for c in 0..<channelCount {
-            let p = channels[c]
-            for i in 0..<length { mono[i] += p[i] }
+        let channelCount = Int(format.channelCount), scale = 1 / Float(format.channelCount)
+        var mono: [Float] = []
+        mono.reserveCapacity(Int(count))
+        // One read can stop a little short of the end, so read until there.
+        while mono.count < Int(count) {
+            try file.read(into: buffer, frameCount: count - AVAudioFrameCount(mono.count))
+            guard buffer.frameLength > 0 else { break }
+            guard let channels = buffer.floatChannelData else { throw MediaError.unreadable }
+            for i in 0..<Int(buffer.frameLength) {
+                var sum: Float = 0
+                for c in 0..<channelCount { sum += channels[c][i] }
+                mono.append(sum * scale)
+            }
         }
-        if channelCount > 1 {
-            let scale = 1 / Float(channelCount)
-            for i in 0..<length { mono[i] *= scale }
-        }
+        let length = mono.count
         return (mono, rate, from, from + Double(length) / rate)
     }
 

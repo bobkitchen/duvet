@@ -2,109 +2,145 @@ import Foundation
 import Synchronization
 import DuvetCore
 
-/// Runs both denoisers on a take once and keeps the split, so the Clean
-/// style's faders can re-mix it near-instantly. The signal processing is in
-/// DuvetCore's `VoiceSplit`; this class runs the models and remembers
-/// the last few results.
+/// Runs the noise removers on a take once and keeps what they made, so a
+/// slider only re-mixes it near-instantly. The signal processing is in
+/// DuvetCore's `VoiceSplit`; this class runs the models and remembers the
+/// last few results. The slow model's result is also kept on disk, so a
+/// take opened again another day is ready in a moment.
 final class VoiceSplitter: Sendable {
     static let shared = VoiceSplitter()
 
-    /// Each minute of audio keeps about 70 MB, so only the latest few.
-    static let keep = 3
+    /// Each minute of audio keeps about 80 MB, so only the latest few.
+    static let keep = 2
 
     enum SplitError: LocalizedError {
         case modelMissing
 
         var errorDescription: String? {
-            "Splitting voice, echo and noise needs the Deep model. Download it in the Deep style."
+            "Best quality needs a one-time download. Get it in the Sound tab."
         }
     }
 
-    private struct Entry {
+    private struct Entry<Value: Sendable>: Sendable {
         let key: Key
-        let analysis: VoiceSplit.Analysis
+        let value: Value
     }
 
-    private struct Key: Equatable {
+    fileprivate struct Key: Equatable, Sendable {
         let count: Int
         let hash: UInt64
     }
 
-    private struct State: ~Copyable {
-        var entries: [Entry] = []
-        var engine: ReuseEngine?
-        var timings = ""
+    private struct Cache<Value: Sendable>: Sendable {
+        var entries: [Entry<Value>] = []
+
+        mutating func value(for key: Key) -> Value? {
+            guard let i = entries.firstIndex(where: { $0.key == key }) else { return nil }
+            let entry = entries.remove(at: i)
+            entries.append(entry)
+            return entry.value
+        }
+
+        mutating func add(_ value: Value, for key: Key) {
+            entries.removeAll { $0.key == key }
+            entries.append(Entry(key: key, value: value))
+            if entries.count > VoiceSplitter.keep { entries.removeFirst(entries.count - VoiceSplitter.keep) }
+        }
     }
 
+    private struct Engine: ~Copyable {
+        var reuse: ReuseEngine?
+    }
+
+    private let analyses = Mutex(Cache<VoiceSplit.Analysis>())
+    private let denoised = Mutex(Cache<[Float]>())
+    private let timings = Mutex("")
+    /// Held while the slow model runs, so the same take is never split twice
+    /// at once. The caches have their own locks: a slider can still re-mix
+    /// one take while another is being split.
+    private let engine = Mutex(Engine())
+    /// The same for the quick noise remover.
+    private let denoising = Mutex(())
+
     /// How long the last split's steps took, for the self-test.
-    var lastTimings: String { state.withLock { $0.timings } }
+    var lastTimings: String { timings.withLock { $0 } }
 
-    /// Held while the models run, so the same take is never split twice at
-    /// once and the GPU engine is used by one caller at a time.
-    private let state = Mutex(State())
-
-    /// True if `samples` (as the denoiser gets them) are already split.
-    func hasAnalysis(for samples: [Float]) -> Bool {
+    /// True if `samples` (as the denoiser gets them) are already split, or
+    /// can be in a moment.
+    func isReady(for samples: [Float]) -> Bool {
         let key = Self.key(samples)
-        return state.withLock { s in s.entries.contains { $0.key == key } }
+        return analyses.withLock { $0.value(for: key) != nil } || SplitStore.has(key.name, count: key.count)
     }
 
     /// The split of `samples`, from the cache or by running both models.
     func analysis(for samples: [Float]) throws -> VoiceSplit.Analysis {
         let key = Self.key(samples)
-        return try state.withLock { s in
-            if let i = s.entries.firstIndex(where: { $0.key == key }) {
-                let entry = s.entries.remove(at: i)
-                s.entries.append(entry)
-                return entry.analysis
-            }
-            guard CleanModel.isInstalled, let dfnURL = NoiseRemover.modelURL else { throw SplitError.modelMissing }
-            let engine = try s.engine ?? ReuseEngine(weightsURL: CleanModel.weightsURL)
-            s.engine = engine
+        if let known = analyses.withLock({ $0.value(for: key) }) { return known }
+        let start = Date()
+        // A saved result doesn't wait for the model, which may be busy with
+        // another take for a minute or more.
+        let voiceOnly = try SplitStore.read(key.name, count: key.count) ?? engine.withLock { engine in
+            // Another caller may have split it while this one waited.
+            if let saved = SplitStore.read(key.name, count: key.count) { return saved }
+            guard CleanModel.isInstalled else { throw SplitError.modelMissing }
+            let reuse = try engine.reuse ?? ReuseEngine(weightsURL: CleanModel.weightsURL)
+            engine.reuse = reuse
             let model: ReUse.Model = { magnitude, phase, frames, bins in
-                try engine.run(magnitude: magnitude, phase: phase, frames: frames, bins: bins)
+                try reuse.run(magnitude: magnitude, phase: phase, frames: frames, bins: bins)
             }
-            // RE-USE runs on the GPU and DeepFilterNet through Core ML, so
-            // they run side by side: the split takes about as long as RE-USE.
-            final class Results: @unchecked Sendable {
-                var voiceOnly: Result<[Float], any Error>?
-                var noiseRemoved: Result<[Float], any Error>?
-                var seconds = [0.0, 0.0]
-            }
-            let results = Results()
-            let rate = CleanRenderer.sampleRate
-            DispatchQueue.concurrentPerform(iterations: 2) { job in
-                let start = Date()
-                if job == 0 {
-                    results.voiceOnly = Result { try ReUse.enhance(samples, sampleRate: rate, model: model) }
-                } else {
-                    results.noiseRemoved = Result { try NoiseRemover.denoise(samples, attenuationLimitDB: .infinity, modelURL: dfnURL) }
-                }
-                results.seconds[job] = Date().timeIntervalSince(start)
-            }
-            guard let voiceResult = results.voiceOnly, let noiseResult = results.noiseRemoved else { throw SplitError.modelMissing }
-            let voiceOnly = try voiceResult.get(), noiseRemoved = try noiseResult.get()
-            let maskStart = Date()
-            let analysis = VoiceSplit.analyze(original: samples, noiseRemoved: noiseRemoved, voiceOnly: voiceOnly)
-            s.timings = String(format: "RE-USE %.2f s, DeepFilterNet %.2f s (side by side), masks %.2f s",
-                               results.seconds[0], results.seconds[1], Date().timeIntervalSince(maskStart))
-            s.entries.append(Entry(key: key, analysis: analysis))
-            if s.entries.count > Self.keep { s.entries.removeFirst(s.entries.count - Self.keep) }
-            return analysis
+            let voiceOnly = try ReUse.enhance(samples, sampleRate: CleanRenderer.sampleRate, model: model)
+            SplitStore.write(voiceOnly, name: key.name)
+            return voiceOnly
+        }
+        let noiseRemoved = try noiseRemoved(from: samples)
+        let modelSeconds = Date().timeIntervalSince(start)
+        let maskStart = Date()
+        let analysis = VoiceSplit.analyze(original: samples, noiseRemoved: noiseRemoved, voiceOnly: voiceOnly)
+        timings.withLock {
+            $0 = String(format: "models %.2f s, masks %.2f s", modelSeconds, Date().timeIntervalSince(maskStart))
+        }
+        analyses.withLock { $0.add(analysis, for: key) }
+        return analysis
+    }
+
+    /// `samples` with all the noise DeepFilterNet can find taken out, from
+    /// the cache or by running it (about four seconds a minute).
+    func noiseRemoved(from samples: [Float]) throws -> [Float] {
+        let key = Self.key(samples)
+        if let known = denoised.withLock({ $0.value(for: key) }) { return known }
+        guard let url = NoiseRemover.modelURL else { throw NoiseRemover.NoiseRemoverError.unexpectedOutput }
+        return try denoising.withLock { _ in
+            if let known = denoised.withLock({ $0.value(for: key) }) { return known }
+            let result = try NoiseRemover.denoise(samples, attenuationLimitDB: .infinity, modelURL: url)
+            denoised.withLock { $0.add(result, for: key) }
+            return result
         }
     }
 
-    /// A denoiser for `NaturalChain.render` that mixes the split at the
-    /// faders' levels, for the cleaned copy: solo is ignored.
-    func denoiser(mix: CleanOptions.Mix) -> NaturalChain.Denoiser {
-        let gains = mix.renderGains
-        return { [self] samples, _ in
-            VoiceSplit.mix(try analysis(for: samples), gains: gains)
+    /// A denoiser for `NaturalChain.render` with the levels in `options`.
+    func denoiser(options: CleanOptions) -> NaturalChain.Denoiser {
+        if options.style == .clean {
+            let gains = options.mix.renderGains
+            return { [self] samples, _ in VoiceSplit.mix(try analysis(for: samples), gains: gains) }
+        }
+        // DeepFilterNet's own limit blends the original back in, so blending
+        // its full result gives the same sound without running it again.
+        return { [self] samples, limitDB in
+            let clean = try noiseRemoved(from: samples)
+            guard clean.count == samples.count, limitDB.isFinite else { return clean }
+            let kept = Float(pow(10, -abs(limitDB) / 20))
+            var out = clean
+            out.withUnsafeMutableBufferPointer { out in
+                samples.withUnsafeBufferPointer { original in
+                    for i in out.indices { out[i] = out[i] * (1 - kept) + original[i] * kept }
+                }
+            }
+            return out
         }
     }
 
     /// FNV-1a over every sample's bits: cheap next to the models, and any
-    /// change to the take, its trim or the chain's input gives a new key.
+    /// change to the take or the chain's input gives a new key.
     private static func key(_ samples: [Float]) -> Key {
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325
         samples.withUnsafeBufferPointer { buffer in
@@ -113,5 +149,60 @@ final class VoiceSplitter: Sendable {
             }
         }
         return Key(count: samples.count, hash: hash)
+    }
+}
+
+fileprivate extension VoiceSplitter.Key {
+    /// The file name of its saved result: a new model gives a new name.
+    var name: String { "\(CleanModel.spec.revision.prefix(8))-\(count)-\(String(hash, radix: 16))" }
+}
+
+/// The slow model's results on disk, in the app's Caches folder: macOS may
+/// clear them, and then the model just runs again.
+private enum SplitStore {
+    static let maxBytes = 500_000_000
+    static let maxAge: TimeInterval = 30 * 24 * 3600
+
+    static let folder = URL.cachesDirectory.appendingPathComponent("Splits", isDirectory: true)
+
+    static func url(_ name: String) -> URL { folder.appendingPathComponent(name + ".f32") }
+
+    static func has(_ name: String, count: Int) -> Bool {
+        let size = (try? FileManager.default.attributesOfItem(atPath: url(name).path))?[.size] as? Int
+        return size == count * MemoryLayout<Float>.size
+    }
+
+    static func read(_ name: String, count: Int) -> [Float]? {
+        guard has(name, count: count), let data = try? Data(contentsOf: url(name)) else { return nil }
+        // Used again, so it's kept longer.
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url(name).path)
+        return [Float](unsafeUninitializedCapacity: count) { buffer, initialized in
+            _ = data.copyBytes(to: UnsafeMutableRawBufferPointer(buffer))
+            initialized = count
+        }
+    }
+
+    static func write(_ samples: [Float], name: String) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? samples.withUnsafeBytes { Data($0) }.write(to: url(name), options: .atomic)
+        prune()
+    }
+
+    /// Drops results not used for a month, then the oldest past the limit.
+    static func prune() {
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
+        let files = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))) ?? [])
+            .map { url -> (url: URL, date: Date, size: Int) in
+                let values = try? url.resourceValues(forKeys: keys)
+                return (url, values?.contentModificationDate ?? .distantPast, values?.fileSize ?? 0)
+            }
+            .sorted { $0.date > $1.date }
+        var total = 0
+        for (index, file) in files.enumerated() {
+            total += file.size
+            if index > 0, total > maxBytes || Date().timeIntervalSince(file.date) > maxAge {
+                try? FileManager.default.removeItem(at: file.url)
+            }
+        }
     }
 }

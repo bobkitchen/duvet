@@ -178,7 +178,13 @@ struct VoiceSplitTests {
         let decoded = try JSONDecoder().decode(CleanOptions.self, from: Data(old.utf8))
         #expect(decoded.mix.echo.levelDB == -12 && decoded.mix.noise.levelDB == -12 && decoded.mix.voice.levelDB == 0)
         let natural = #"{"style":"natural","reduceNoise":"low"}"#
-        #expect(try JSONDecoder().decode(CleanOptions.self, from: Data(natural.utf8)).mix == CleanOptions.Mix())
+        // Both styles share the noise slider now; Natural never used room echo.
+        let shared = try JSONDecoder().decode(CleanOptions.self, from: Data(natural.utf8))
+        #expect(shared.mix.noise.levelDB == -12 && shared.mix.echo == CleanOptions.Mix().echo)
+        #expect(shared.chainSettings.noiseReductionDB == NaturalChain.NoiseReduction.low)
+        // Natural went by its steps even when Deep's sliders were saved too.
+        let both = #"{"style":"natural","reduceNoise":"high","mix":{"noise":{"levelDB":-6}}}"#
+        #expect(try JSONDecoder().decode(CleanOptions.self, from: Data(both.utf8)).mix.noise.levelDB == CleanOptions.Mix.offDB)
         let partial = #"{"voice":{"levelDB":-3},"echo":{"levelDB":-200,"muted":true}}"#
         let mix = try JSONDecoder().decode(CleanOptions.Mix.self, from: Data(partial.utf8))
         // An old muted part reads as off, unmuted.
@@ -211,5 +217,23 @@ struct VoiceSplitTests {
         let expected = try #require(NaturalChain.denoiserInput(input, sampleRate: rate, startFrame: 4_800, settings: settings))
         #expect(expected == box.seen)
         #expect(NaturalChain.denoiserInput([Float](repeating: 0, count: 48_000), sampleRate: rate) == nil)
+    }
+
+    /// A trim is taken after the denoiser, which always gets the whole take.
+    @Test func keepingPartOfATakeStillDenoisesAllOfIt() throws {
+        let rate = 48_000.0
+        let input = (0..<Int(rate * 4)).map { Float(0.2 * sin(2 * .pi * 220 * Double($0) / rate)) }
+        let prepared = NaturalChain.prepare(input, sampleRate: rate, startFrame: Int(rate))
+        final class Seen: @unchecked Sendable { var count = 0 }
+        let seen = Seen()
+        let keep = Int(rate / 2)..<Int(rate * 2)
+        let (part, _) = try NaturalChain.render(prepared, keep: keep) { samples, _ in
+            seen.count = samples.count
+            return samples
+        }
+        #expect(seen.count == input.count)
+        #expect(part.count == keep.count)
+        let (all, _) = try NaturalChain.render(prepared, keep: 0..<Int(rate * 100)) { samples, _ in samples }
+        #expect(all.count == Int(rate * 3))
     }
 }

@@ -155,7 +155,7 @@ private struct TakeRow: View {
 
     private var statusLine: some View {
         HStack(spacing: 6) {
-            if isCleaning {
+            if isCleaning, !model.isCleaned(take) {
                 ProgressView().controlSize(.mini)
             } else {
                 StatusDot(color: statusColor)
@@ -175,19 +175,19 @@ private struct TakeRow: View {
     }
 
     private var statusColor: Color {
-        if model.cleanedWithOtherSettings(take) { return .flatWarn }
+        if model.resultProblem[take.id] != nil { return .flatWarn }
         if model.isCleaned(take) { return .flatGood }
         return .flatInk3.opacity(0.6)
     }
 
     private var statusText: String {
         var parts: [String] = []
-        if isCleaning {
-            parts.append("Cleaning…")
-        } else if model.cleanedWithOtherSettings(take) {
-            parts.append("Changes not applied")
+        if model.improving[take.id] != nil {
+            parts.append("Ready · improving")
         } else if model.isCleaned(take) {
-            parts.append("Cleaned · \((model.cleanedStyles[take.fileName] ?? .natural).fileLabel)")
+            parts.append("Ready")
+        } else if isCleaning {
+            parts.append("Getting ready…")
         } else {
             parts.append("Original only")
         }
@@ -281,20 +281,15 @@ private struct TakeRow: View {
         Button("Rename…", systemImage: "pencil") { onRename() }
         Button("Show in Finder", systemImage: "folder") { model.revealInFinder(take) }
         if model.isCleaned(take) {
-            Button("Compare Original and Cleaned", systemImage: "square.split.2x1") { compare() }
+            Button("Compare Original and Result", systemImage: "square.split.2x1") { compare() }
                 .disabled(model.isTakeInProgress)
             Button("Check Words", systemImage: "text.badge.checkmark") { Task { await model.checkWords(take) } }
                 .disabled(model.checkingWords.contains(take.id))
-            Button("Show Cleaned File in Finder", systemImage: "wand.and.sparkles") { model.revealCleaned(take) }
-            Button("Apply Changes", systemImage: "arrow.clockwise") { Task { await model.clean(take) } }
-                .disabled(isCleaning)
-        } else {
-            Button("Clean", systemImage: "wand.and.sparkles") { Task { await model.clean(take) } }
-                .disabled(isCleaning)
+            Button("Show Result in Finder", systemImage: "wand.and.sparkles") { model.revealCleaned(take) }
         }
         Divider()
         ShareLink(item: model.shareURL(for: take)) {
-            Label(model.isCleaned(take) ? "Share Cleaned…" : "Share Recording…", systemImage: "square.and.arrow.up")
+            Label(model.isCleaned(take) ? "Share…" : "Share Recording…", systemImage: "square.and.arrow.up")
         }
         Button("Export…", systemImage: "square.and.arrow.down") { model.exporting = take }
         Divider()
@@ -339,7 +334,7 @@ extension RecorderModel.Version {
     /// What pressing Play gives, for its help tag.
     var playHelp: String {
         switch self {
-        case .cleaned: "Play the cleaned take"
+        case .cleaned: "Play the take with your edits and sound settings"
         case .edited: "Play the take with your edits taken out, before cleaning"
         case .original: "Play the recording"
         }

@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import DuvetCore
 
@@ -98,15 +99,15 @@ import Testing
     }
 
     @Test func longFilesAreRunInChunksWithoutSeams() throws {
-        // 70 s: three chunks. Each call must stay within Core ML's limit.
+        // 70 s in 10 s chunks, 2 s of each shared with the one before.
         let long: [Float] = (0..<(70 * 48_000)).map { Float(0.2 * sin(Double($0) * 0.031)) }
-        var calls: [Int] = []
+        let calls = Mutex<[Int]>([])
         let out = try DeepFilterNet.enhance(long) { features in
-            calls.append(features.frames)
+            calls.withLock { $0.append(features.frames) }
             return Self.identity(features)
         }
-        #expect(calls.count == 3)
-        #expect(calls.allSatisfy { $0 <= 3_000 })
+        #expect(calls.withLock { $0.count } == 9)
+        #expect(calls.withLock { $0.allSatisfy { $0 <= DeepFilterNet.chunkFrames } })
         let worst = zip(out, long).map { abs($0 - $1) }.max()!
         #expect(worst < 1e-5)
     }

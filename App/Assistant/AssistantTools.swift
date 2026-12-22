@@ -114,33 +114,33 @@ final class AssistantTools {
         }
 
         await server.addTool(tool("set_cleaning", "Set cleaning",
-            "Changes how a take will be cleaned. Only the values you pass change. Nothing is rendered until you call clean.",
+            "Changes how a take sounds. Only the values you pass change. The cleaned copy updates itself, and playback follows; call clean to wait until it's done.",
             ["take": take,
-             "style": ["type": "string", "enum": ["natural", "clean"]],
+             "style": ["type": "string", "enum": ["natural", "clean"], "description": "natural is Fast in the app, clean is Best: it also takes out room echo, but needs a minute or two per minute of audio the first time, and a model the person downloads."],
              "strength": ["type": "string", "enum": ["light", "medium", "strong"], "description": "Compression and de-essing."],
              "reduce_boom": ["type": "string", "enum": ["off", "low", "medium", "high"], "description": "Low rumble and proximity boom."],
-             "reduce_noise": ["type": "string", "enum": ["off", "low", "medium", "high"], "description": "Noise reduction for natural. Clean uses the faders instead."],
+             "reduce_noise": ["type": "string", "enum": ["off", "low", "medium", "high"], "description": "Background noise in steps; noise_db sets it exactly."],
              "tame_esses": ["type": "boolean", "description": "Turns softening of sharp s sounds off, or on at the usual amount."],
              "esses": ["type": "number", "minimum": 0, "maximum": 1, "description": "How much to soften sharp s sounds: 0 off, 0.5 usual, 1 most (up to 12 dB off the s band)."],
              "remove_clicks": ["type": "boolean", "description": "Soften mouth clicks."],
              "loudness": ["type": "string", "enum": ["broadcast", "standard", "loud"], "description": "-23, -16 or -14 LUFS."],
-             "voice_db": ["type": "number", "description": "Deep style (clean): the voice fader, -60 (off) to 0."],
-             "echo_db": ["type": "number", "description": "Deep style (clean): the room echo fader, -60 (off) to 0."],
-             "noise_db": ["type": "number", "description": "Deep style (clean): the background noise fader, -60 (off) to 0."]],
+             "voice_db": ["type": "number", "description": "Style clean only: the voice's level, -60 (off) to 0. The app has no slider for it; leave it at 0."],
+             "echo_db": ["type": "number", "description": "Style clean only: the level room echo is left at, -60 (all removed) to 0 (untouched)."],
+             "noise_db": ["type": "number", "description": "The level background noise is left at, -60 (all removed) to 0 (untouched)."]],
             [.idempotent]), arguments: CleaningArguments.self) { [self] args, context in
             await hub.identify(connectionID, as: context.clientInfo?.name)
             return try await json(setCleaning(args))
         }
 
-        await server.addTool(tool("revert_cleaning", "Revert cleaning settings",
-            "Puts a take's cleaning settings back to what its cleaned copy was made with.",
+        await server.addTool(tool("revert_cleaning", "Reset sound settings",
+            "Puts a take's sound settings back to how they start. Its style and edits stay.",
             ["take": take], [.idempotent]), arguments: TakeArgument.self) { [self] args, context in
             await hub.identify(connectionID, as: context.clientInfo?.name)
             return try await json(revertCleaning(args.take))
         }
 
         await server.addTool(tool("clean", "Clean",
-            "Renders the take's cleaned copy with its current settings and trim, waits until it's done (a few seconds for natural, longer for clean) and returns the report. The original is never changed.",
+            "Waits until the take's cleaned copy matches its settings and edits, in its full quality (a few seconds for natural, a minute or more the first time for clean), and returns the report. The app does this by itself; call it to be sure before you listen or export. The original is never changed.",
             ["take": take], [.idempotent]), arguments: TakeArgument.self) { [self] args, context in
             await hub.identify(connectionID, as: context.clientInfo?.name)
             return try await clean(args.take, context: context)
@@ -187,9 +187,9 @@ final class AssistantTools {
         }
 
         await server.addTool(tool("play", "Play",
-            "Plays a take on the Mac's speakers or headphones: the original, the cleaned copy, a live preview of the clean style's mix, or only what the clean style's sliders remove. Playing something else stops what was playing.",
+            "Plays a take on the Mac's speakers or headphones: the original, the cleaned result, or only the noise and room sound being taken out. Playing something else stops what was playing.",
             ["take": take,
-             "what": ["type": "string", "enum": ["original", "edited", "cleaned", "preview", "removed"], "description": "Default: the take as it stands now, with its edits taken out: the cleaned copy if it is up to date, else the edited recording."]]),
+             "what": ["type": "string", "enum": ["original", "edited", "cleaned", "removed"], "description": "Default: the take as it stands now, with its edits taken out: the cleaned copy if it is up to date, else the edited recording."]]),
             arguments: PlayArguments.self) { [self] args, context in
             await hub.identify(connectionID, as: context.clientInfo?.name)
             return try await json(play(args))
@@ -346,14 +346,11 @@ final class AssistantTools {
     }
 
     static func playbackText(_ model: RecorderModel) -> String? {
-        if let id = model.mixPreview.takeID, model.mixPreview.state != .idle,
-           let take = model.takes.first(where: { $0.id == id }) {
-            return "a preview of the mix of “\(take.name)”"
-        }
         guard let id = model.player.playingID else { return nil }
         if let take = model.takes.first(where: { $0.id == id }) { return "“\(take.name)” (original)" }
         if let take = model.takes.first(where: { $0.editedPlaybackID == id }) { return "“\(take.name)” (edited)" }
         if let take = model.takes.first(where: { $0.cleanedPlaybackID == id }) { return "“\(take.name)” (cleaned)" }
+        if let take = model.takes.first(where: { $0.removedPlaybackID == id }) { return "what's taken out of “\(take.name)”" }
         return "a sound"
     }
 
@@ -564,7 +561,7 @@ final class AssistantTools {
             files: files,
             settings: Settings(model.options(for: take)),
             cleanedWith: cleaned ? Settings(model.appliedOptions(for: take)) : nil,
-            changesSinceCleaning: cleaned && model.cleanedWithOtherSettings(take) ? model.changeLabel(take) : nil,
+            changesSinceCleaning: cleaned && model.cleanedWithOtherSettings(take) ? (model.isWaitingForBest(take) ? "Playing the quick version until its full quality is ready" : "Updating") : nil,
             report: report,
             trim: take.trim.map { Span(start: $0.startSeconds.rounded(to: 3), end: $0.endSeconds.rounded(to: 3)) },
             sounds: take.sounds.map { sounds in
@@ -679,13 +676,12 @@ final class AssistantTools {
         if let v = args.echo_db { o.mix.setLevel(v, for: .echo) }
         if let v = args.noise_db { o.mix.setLevel(v, for: .noise) }
         model.setOptions(o, for: take)
-        model.updateMixPreview(take)
-        return Done(done: "Settings for “\(take.name)” are now: \(o.summary). Call clean to render them.", take: try takeDetail(take.id.uuidString))
+        return Done(done: "Settings for “\(take.name)” are now: \(o.summary). The cleaned copy is updating itself; call clean to wait for it.", take: try takeDetail(take.id.uuidString))
     }
 
     func revertCleaning(_ reference: String?) throws -> Done {
         let take = try resolve(reference)
-        model.revertOptions(for: take)
+        model.resetOptions(for: take)
         return Done(done: "Settings for “\(take.name)” are back to \(model.options(for: take).summary).", take: nil)
     }
 
@@ -729,7 +725,6 @@ final class AssistantTools {
         guard end <= duration else { throw ToolError.message("The trim must keep at least half a second.") }
         let trim = TakeTrim(startFrame: Int64((start * rate).rounded()), endFrame: Int64((end * rate).rounded()), sampleRate: rate)
         model.setTrim(trim, for: take)
-        model.updateMixPreview(fresh(take))
         var note = ""
         if let asked = args.start, asked < earliest { note = " The start can't be before \(earliest.rounded(to: 3)) s: that's the room tone." }
         return Done(done: "“\(take.name)” keeps \(start.rounded(to: 3))–\(end.rounded(to: 3)) s.\(note)", take: nil)
@@ -767,7 +762,7 @@ final class AssistantTools {
             guard let sound = current.sounds?[number - 1] else { continue }
             model.setRemove(args.remove, sound: sound, in: current)
         }
-        return Done(done: "\(numbers.count) sound(s) in “\(take.name)” will be \(args.remove ? "removed" : "kept") when it's next cleaned.", take: nil)
+        return Done(done: "\(numbers.count) sound(s) in “\(take.name)” are now \(args.remove ? "removed" : "kept").", take: nil)
     }
 
     func checkWords(_ reference: String?) async throws -> Done {
@@ -793,13 +788,8 @@ final class AssistantTools {
         case "cleaned":
             guard model.isCleaned(take) else { throw ToolError.message("“\(take.name)” isn't cleaned yet.") }
             model.toggleCleanedPlayback(take)
-        case "preview", "removed":
-            guard model.options(for: take).style == .clean else {
-                throw ToolError.message("The live preview is for the clean style. Set style clean first, or play the original or cleaned copy.")
-            }
-            model.hearRemoved = what == "removed"
-            model.toggleMixPreview(take)
-        default: throw ToolError.message("Play original, edited, cleaned, preview or removed.")
+        case "removed": model.toggleRemovedPlayback(take)
+        default: throw ToolError.message("Play original, edited, cleaned or removed.")
         }
         if let message = model.errorMessage { throw ToolError.message(message) }
         return Done(done: "Playing “\(take.name)” (\(what)).", take: nil)
@@ -807,7 +797,6 @@ final class AssistantTools {
 
     private func stopAll() {
         model.player.stop()
-        model.mixPreview.stop()
     }
 
     func stopPlayback() -> Done {

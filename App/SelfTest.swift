@@ -139,6 +139,21 @@ enum SelfTest {
                 lines.append(String(format: "SOURCE %.2f s, quiet stretch %@", Double(samples.count) / rate,
                                     take.roomTone.map { String(format: "%.2f s", $0.durationSeconds) } ?? "none"))
 
+                // Fast: the noise remover runs once, then a slider only re-mixes.
+                var quick = CleanOptions()
+                let (whole, prepareSeconds) = try time { try CleanRenderer.prepare(source: source, take: take) }
+                for level in [-24.0, -40, -10] {
+                    quick.mix.setLevel(level, for: .noise)
+                    let (result, seconds) = try time { try CleanRenderer.process(whole, take: take, options: quick) }
+                    lines.append(String(format: "FAST noise %.0f dB: %.3f s (prepared in %.3f s), %.1f LUFS", level, seconds, prepareSeconds, result.report.outputLUFS))
+                }
+                if let input = whole.chain.samples, let denoise = NoiseRemover.makeDenoiser() {
+                    let direct = try denoise(input, 10), blended = try VoiceSplitter.shared.denoiser(options: quick)(input, 10)
+                    let worst = zip(direct, blended).map { abs($0 - $1) }.max() ?? 0
+                    lines.append(String(format: "FAST blend against the network's own limit: max difference %.2e", worst))
+                }
+                guard CleanModel.isInstalled else { return lines + ["BEST skipped: its model isn't installed"] }
+
                 var options = CleanOptions(style: .clean)
                 let (first, firstSeconds) = try time { try CleanRenderer.process(source: source, take: take, options: options) }
                 lines.append(String(format: "FIRST CLEAN %.2f s (split and mix), %.1f LUFS", firstSeconds, first.report.outputLUFS))
@@ -152,13 +167,13 @@ enum SelfTest {
                     let (again, seconds) = try time { try CleanRenderer.process(source: source, take: take, options: options) }
                     lines.append(String(format: "FADER %@ re-render %.3f s, %.1f LUFS", label, seconds, again.report.outputLUFS))
                 }
-                let preview = try CleanRenderer.preparePreview(source: source, take: take, options: options)
+                let preview = try CleanRenderer.prepare(source: source, take: take)
                 for (label, change) in [
                     ("echo -10", { (o: inout CleanOptions) in o.mix.voice.solo = false; o.mix.setLevel(-10, for: .echo) }),
                     ("noise off", { (o: inout CleanOptions) in o.mix.noise.muted = false; o.mix.setLevel(-60, for: .noise) }),
                 ] {
                     change(&options)
-                    let (fast, seconds) = try time { try CleanRenderer.renderPreview(preview, options: options) }
+                    let (fast, seconds) = try time { try CleanRenderer.process(preview, take: take, options: options).samples }
                     let (full, _) = try time { try CleanRenderer.process(source: source, take: take, options: options) }
                     let diff = zip(fast, full.samples).map { abs($0 - $1) }.max() ?? 0
                     lines.append(String(format: "PREVIEW %@ re-mix %.3f s, max difference from a full clean %.2e, lengths %d %d",

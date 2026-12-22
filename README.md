@@ -2,13 +2,13 @@
 
 A free, open-source Mac app that records voice messages and cleans them in one place: background noise out, room boom gone, level set, ready to send.
 
-Status: early. The recorder (M1) works, and the first cleaning style, Natural, is in: a Clean button removes background noise (DeepFilterNet 3, on device), tames boom and harsh "s" sounds, and turns a take into a level-matched WAV and an .m4a ready to send. A settings panel sets strength, boom and noise reduction, "s" taming and loudness, and a Compare window switches between the original and the cleaned copy at matched loudness. The Deep style removes noise and room echo with NVIDIA's RE-USE (a one-time download from Hugging Face, run on device), and a word check transcribes the take and the cleaned copy on device and points out any words that differ.
+Status: early. The recorder (M1) works, and every take is cleaned by itself, on device: two sliders set how much background noise and room sound to take out, and changes are heard as they're made. Under Fine-tune are evenness, boominess, "s" sounds, loudness and quality. Fast quality (DeepFilterNet 3) is ready in seconds; Best quality (NVIDIA's RE-USE, a one-time download from Hugging Face) also removes room sound, and takes over when it's ready. The result is a level-matched WAV and an .m4a ready to send. A Result/Original switch compares the two while playing, and a word check transcribes the take and the result on device and points out any words that differ.
 
 ## What it will do
 
 - **Record** at 48 kHz with a level meter, a list of takes, and a short room-tone capture before each take.
 - **Clean** with one button. A filter chain fixes the boom and evens out the level, and a small on-device AI model removes background noise.
-- **Stay simple.** Pick a style (Natural or Deep) and a strength, then switch boom reduction, noise reduction and "s" taming on or off. A Before/After toggle compares the two at matched loudness.
+- **Stay simple.** Two sliders do most of the work, and everything else is tucked under Fine-tune. There is nothing to apply: what you hear is what you export.
 - **Keep your words.** Both styles clean your voice; they never rebuild it, and a word check flags anything that changed.
 - **Run offline.** Everything happens on your Mac.
 

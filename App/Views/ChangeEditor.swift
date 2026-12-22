@@ -82,7 +82,7 @@ struct ChangeEditor: View {
                     Button("Remove", action: remove)
                         .buttonStyle(.flatProminent)
                         .keyboardShortcut(.defaultAction)
-                        .help("Take this out of the cleaned copy (Return)")
+                        .help("Take this out (Return)")
                 } else {
                     Button("Put Back", action: putBack)
                         .buttonStyle(.flat)

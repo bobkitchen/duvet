@@ -195,7 +195,7 @@ struct EditTab: View {
                             .font(.flatHeading)
                             .foregroundStyle(Color.flatInk)
                     }
-                    if requested || needsCleaning { note(subline) }
+                    if requested { note(subline) }
                     problemNote
                 }
                 Spacer(minLength: 8)
@@ -222,11 +222,6 @@ struct EditTab: View {
         return String(format: "%d removed, %.1f s shorter", inside.count, inside.reduce(0) { $0 + $1.length })
     }
 
-    /// The cleaned copy was made before the latest edits.
-    private var needsCleaning: Bool {
-        (model.cleanedInfo[take.fileName] ?? nil) != nil && model.cutsChangedSinceCleaning(take)
-    }
-
     private var headline: String {
         if !found.isEmpty { return found.count == 1 ? "Found 1 thing to tidy" : "Found \(found.count) things to tidy" }
         if !removed.isEmpty { return "All tidied" }
@@ -242,7 +237,6 @@ struct EditTab: View {
         }
         if !removed.isEmpty {
             if requested { parts.append(removedSummary + ".") }
-            if needsCleaning { parts.append("Clean again in step 2 to put them in the cleaned copy.") }
         }
         return parts.joined(separator: " ")
     }
@@ -473,7 +467,7 @@ struct EditTab: View {
             Button("Remove") { model.removeSelectedWords() }
                 .buttonStyle(.flatProminent)
                 .keyboardShortcut(.delete, modifiers: [])
-                .help("Remove these words from the cleaned copy (Delete)")
+                .help("Remove these words (Delete)")
             Button {
                 model.wordSelection = nil
             } label: {

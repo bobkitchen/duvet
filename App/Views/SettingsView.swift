@@ -44,7 +44,7 @@ private struct GeneralSettings: View {
                     Button("Show in Finder") { model.openTakesFolder() }
                         .buttonStyle(.flat)
                 }
-                Text("Your recordings, their cleaned copies and exports live here. Originals are never changed.")
+                Text("Your recordings, the finished versions and exports live here. Originals are never changed.")
                     .font(.flatMeta).foregroundStyle(Color.flatInk2)
             }
             Hairline()

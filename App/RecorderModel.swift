@@ -92,7 +92,6 @@ final class RecorderModel {
 
     let player = TakePlayer()
     /// Plays the Clean style's mix while its faders move.
-    let mixPreview = MixPreview()
     let scriptModel = ScriptModel()
     /// Takes being compared with their script.
     private(set) var checkingScript: Set<UUID> = []
@@ -204,7 +203,6 @@ final class RecorderModel {
     private func applyOutputDevice() {
         let device = activeOutputDevice
         player.outputDeviceUID = device?.uid
-        mixPreview.outputDeviceID = device?.id
         if let device, device.name != selectedOutputName {
             selectedOutputName = device.name
             UserDefaults.standard.set(device.name, forKey: Self.outputNameDefaultsKey)
@@ -254,7 +252,6 @@ final class RecorderModel {
     }
 
     private func startTake() async {
-        mixPreview.stop()
         errorMessage = nil
         guard await requestPermission(), phase == .idle else { return }
         player.stop()
@@ -483,6 +480,7 @@ final class RecorderModel {
             }
             cleanedStyles = styles
             cleanedInfo = cleaned
+            if let selectedTake { updateResult(for: selectedTake) }
         } catch {
             fail(error)
         }
@@ -490,7 +488,7 @@ final class RecorderModel {
 
     // MARK: Cleaning
 
-    /// Takes being cleaned right now.
+    /// Takes whose cleaned copy is being brought up to date.
     private(set) var cleaning: Set<UUID> = []
     /// Takes whose words are being checked.
     private(set) var checkingWords: Set<UUID> = []
@@ -500,19 +498,26 @@ final class RecorderModel {
     /// Takes with a cleaned copy, by file name, with what made it (nil if unknown).
     private(set) var cleanedInfo: [String: CleanedInfo?] = [:]
 
-    /// The take the cleaning panel shows.
-    var selectedTakeID: UUID?
+    /// The take the editor shows.
+    var selectedTakeID: UUID? {
+        didSet {
+            guard selectedTakeID != oldValue, let selectedTake else { return }
+            hearsOriginal = false
+            updateResult(for: selectedTake)
+        }
+    }
 
     var selectedTake: Take? { takes.first { $0.id == selectedTakeID } }
 
-    /// The settings of the last clean, remembered on this Mac. A take that
-    /// hasn't been cleaned or changed starts from these.
-    private(set) var lastOptions: CleanOptions = RecorderModel.load(CleanOptions.self, key: RecorderModel.lastOptionsKey) ?? CleanOptions() {
+    /// The last settings chosen, remembered on this Mac. A new take starts
+    /// from these.
+    private(set) var lastOptions: CleanOptions = RecorderModel.startingOptions() {
         didSet { Self.save(lastOptions, key: Self.lastOptionsKey) }
     }
 
-    /// Settings changed on a take but not yet used to clean it, by file
-    /// name, remembered on this Mac.
+    /// The settings wanted for a take while its cleaned copy was made with
+    /// others, by file name, remembered on this Mac: until the next render
+    /// lands, or while Best quality is still being worked out.
     private(set) var pendingOptions: [String: CleanOptions] = RecorderModel.load([String: CleanOptions].self, key: RecorderModel.pendingOptionsKey) ?? [:] {
         didSet { Self.save(pendingOptions, key: Self.pendingOptionsKey) }
     }
@@ -521,6 +526,22 @@ final class RecorderModel {
     // settings were per take, so earlier choices carry over.
     private static let lastOptionsKey = "cleanOptions"
     private static let pendingOptionsKey = "pendingCleanOptions"
+    private static let bestByDefaultKey = "bestQualityByDefault"
+
+    /// Natural used to be the starting style. Now takes play that way at
+    /// once and move to Best by themselves, so everyone starts from Best;
+    /// choosing Fast after that is remembered.
+    private static func startingOptions() -> CleanOptions {
+        var options = load(CleanOptions.self, key: lastOptionsKey) ?? CleanOptions()
+        if !UserDefaults.standard.bool(forKey: bestByDefaultKey) {
+            UserDefaults.standard.set(true, forKey: bestByDefaultKey)
+            options.style = .clean
+            // The Voice slider is gone, so a lowered voice couldn't be put back.
+            options.mix.voice.levelDB = 0
+            save(options, key: lastOptionsKey)
+        }
+        return options
+    }
 
     private static func load<T: Decodable>(_ type: T.Type, key: String) -> T? {
         UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(type, from: $0) }
@@ -545,7 +566,8 @@ final class RecorderModel {
     func setOptions(_ options: CleanOptions, for take: Take) {
         let previous = self.options(for: take)
         guard options != previous else { return }
-        pendingOptions[take.fileName] = options == appliedOptions(for: take) ? nil : options
+        pendingOptions[take.fileName] = isCleaned(take) && options == appliedOptions(for: take) ? nil : options
+        lastOptions = options
         // A drag along a slider sets many values; one undo takes it back.
         let now = Date.now
         let isSameDrag = !isUndoingOrRedoing && lastOptionsEdit?.takeID == take.id
@@ -554,6 +576,17 @@ final class RecorderModel {
             registerUndo("Sound Settings", for: take) { $0.setOptions(previous, for: $1) }
         }
         lastOptionsEdit = isUndoingOrRedoing ? nil : (take.id, now)
+        // Asked for again, so worth another try.
+        if options.style == .clean, previous.style != .clean { cannotImprove[take.id] = nil }
+        updateResult(for: take)
+    }
+
+    /// Puts the take's sound settings back to how they start. The quality
+    /// chosen stays.
+    func resetOptions(for take: Take) {
+        lastOptionsEdit = nil
+        setOptions(CleanOptions(style: options(for: take).style), for: take)
+        undoManager?.setActionName("Reset Sound")
     }
 
     // MARK: Undo
@@ -594,11 +627,10 @@ final class RecorderModel {
         undoManager?.removeAllActions(withTarget: target)
     }
 
-    /// Makes a change to a take's cuts or trim. A version that no longer
-    /// matches stops playing; the edited take carries on from the same place.
+    /// Makes a change to a take's cuts or trim. What's playing carries on:
+    /// the recording changes at once, the cleaned copy when it has caught up.
     private func edit(_ take: Take, _ change: () throws -> Void) -> Bool {
-        let resume = isPlayingEdited(take) && !player.isPaused ? playhead(for: take) : nil
-        let isStale = isPlayingEdited(take) || player.playingID == take.cleanedPlaybackID
+        let oldMap = playingMap(of: take)
         do {
             try change()
         } catch {
@@ -607,30 +639,10 @@ final class RecorderModel {
             return false
         }
         reloadTakes()
-        if isStale {
-            player.stop()
-            if let resume, let current = takes.first(where: { $0.id == take.id }), keptRange(of: current).contains(resume) {
-                play(current, at: resume)
-            }
-        }
+        guard let current = takes.first(where: { $0.id == take.id }) else { return true }
+        updateResult(for: current)
+        if isPlayingEdited(take) || (player.playingID == take.id && !choseOriginal) { followTake(current, from: oldMap) }
         return true
-    }
-
-    /// Drops changes not yet applied to the take: its settings, and its
-    /// trim if it was cleaned with another.
-    func revertOptions(for take: Take) {
-        lastOptionsEdit = nil
-        setOptions(appliedOptions(for: take), for: take)
-        if trimChangedSinceCleaning(take) { setTrim((cleanedInfo[take.fileName] ?? nil)?.trim, for: take) }
-        if cutsChangedSinceCleaning(take) { setCuts((cleanedInfo[take.fileName] ?? nil)?.cuts, for: take) }
-        if soundsChangedSinceCleaning(take), let info = cleanedInfo[take.fileName] ?? nil, let sounds = take.sounds {
-            // Copies cleaned before sounds were found removed none.
-            let removed = Set(info.removedSounds ?? [])
-            for sound in sounds where sound.remove != removed.contains(sound.id) {
-                setRemove(!sound.remove, sound: sound, in: take)
-            }
-        }
-        undoManager?.setActionName("Revert")
     }
 
     /// True if the take has a cleaned copy and its settings or trim have
@@ -645,18 +657,6 @@ final class RecorderModel {
     func soundsChangedSinceCleaning(_ take: Take) -> Bool {
         guard let info = cleanedInfo[take.fileName] else { return false }
         return Set(info?.removedSounds ?? []) != Set(take.soundsToRemove.map(\.id))
-    }
-
-    /// What changed since cleaning: "Trim changed", "Settings changed", or
-    /// both.
-    func changeLabel(_ take: Take) -> String {
-        var parts: [String] = []
-        if pendingOptions[take.fileName] != nil || soundsChangedSinceCleaning(take) { parts.append("settings") }
-        if trimChangedSinceCleaning(take) { parts.append("trim") }
-        if cutsChangedSinceCleaning(take) { parts.append("cuts") }
-        guard let first = parts.first else { return "Settings changed" }
-        let joined = parts.count == 1 ? first : parts.dropLast().joined(separator: ", ") + " and " + parts.last!
-        return joined.prefix(1).uppercased() + joined.dropFirst() + " changed"
     }
 
     // MARK: Trimming
@@ -848,7 +848,10 @@ final class RecorderModel {
     /// cleaned.
     func shareURL(for take: Take) -> URL {
         let m4a = cleanedURL(for: take, fileExtension: "m4a")
-        if isCleaned(take), FileManager.default.fileExists(atPath: m4a.path) { return m4a.resolvingSymlinksInPath() }
+        if isCleaned(take) {
+            let ready = FileManager.default.fileExists(atPath: m4a.path)
+            return (ready ? m4a : cleanedURL(for: take)).resolvingSymlinksInPath()
+        }
         return store.url(for: take).resolvingSymlinksInPath()
     }
 
@@ -923,46 +926,201 @@ final class RecorderModel {
         folder.appendingPathComponent(cleanedBaseName(forFileName: fileName, style: style) + "." + fileExtension)
     }
 
-    /// Cleans a take with the chosen style. The take itself is left as it
-    /// is; a cleaned copy in another style is replaced.
-    func clean(_ take: Take) async {
-        guard !cleaning.contains(take.id) else { return }
-        cleaning.insert(take.id)
-        defer { cleaning.remove(take.id) }
-        if player.playingID == take.cleanedPlaybackID { player.stop() }
+    // MARK: Keeping the cleaned copy up to date
 
-        // The latest copy, so a trim made since the list was drawn is used.
-        let take = takes.first { $0.id == take.id } ?? take
-        let source = store.url(for: take)
-        let folder = cleanedFolder
-        let options = options(for: take)
-        let baseName = Self.cleanedBaseName(forFileName: take.fileName, style: options.style)
-        if let needed = model(for: options.style), !needed.isReady {
-            errorMessage = CleanRenderer.RenderError.modelMissingMessage(options.style)
+    /// Takes whose Best quality is being worked out, with when it started.
+    private(set) var improving: [UUID: Date] = [:]
+    /// Why a take's cleaned copy couldn't be made or improved.
+    private(set) var resultProblem: [UUID: String] = [:]
+    @ObservationIgnored private var resultTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var askedAgain: Set<UUID> = []
+    /// Takes waiting for Best quality, which is worked out one at a time.
+    @ObservationIgnored private var improveQueue: [UUID] = []
+    @ObservationIgnored private var improveTask: Task<Void, Never>?
+    /// What was asked for when it failed, so it isn't tried again until
+    /// something changes.
+    @ObservationIgnored private var failedGoal: [UUID: ResultGoal] = [:]
+    @ObservationIgnored private var cannotImprove: [UUID: String] = [:]
+    /// The takes last prepared, newest last.
+    @ObservationIgnored private var preparedTakes: [(id: UUID, prepared: CleanRenderer.Prepared)] = []
+
+    /// Everything that decides how a cleaned copy sounds.
+    private struct ResultGoal: Equatable {
+        var options: CleanOptions
+        var trim: TakeTrim?
+        var cuts: Set<TakeCut>
+        var removed: Set<UUID>
+    }
+
+    private func goal(for take: Take) -> ResultGoal {
+        ResultGoal(options: options(for: take), trim: take.trim, cuts: Set(take.cuts ?? []), removed: Set(take.soundsToRemove.map(\.id)))
+    }
+
+    /// Makes or remakes the take's cleaned copy if it doesn't match its
+    /// settings and edits. Changes made while it renders are picked up next.
+    func updateResult(for take: Take) {
+        let id = take.id
+        // Already on it: look again when it's done.
+        guard resultTasks[id] == nil else {
+            askedAgain.insert(id)
             return
         }
-        let previous = cleanedFiles(forFileName: take.fileName).filter { $0.style != options.style }.map(\.url)
-            + retiredStudioFiles(forFileName: take.fileName)
-        do {
-            let output = try await Task.detached(priority: .userInitiated) {
-                try CleanRenderer.render(
-                    source: source, take: take, to: folder, baseName: baseName, options: options
-                )
-            }.value
-            for url in previous { try? FileManager.default.removeItem(at: url) }
-            pendingOptions[take.fileName] = nil
-            lastOptions = options
-            if !output.report.reachedTarget, output.report.outputLUFS.isFinite {
-                notice = Notice(title: "“\(take.name)” is cleaned, but a little quiet",
-                                detail: "The recording was very quiet, or had a few sudden loud moments, so it couldn't be turned all the way up without distorting. It's fine to use. Next time, try speaking a little closer to the mic.",
-                                kind: .info)
+        resultTasks[id] = Task {
+            repeat {
+                askedAgain.remove(id)
+                await bringUpToDate(id)
+                cleaning.remove(id)
+            } while askedAgain.contains(id)
+            resultTasks[id] = nil
+        }
+    }
+
+    private func bringUpToDate(_ id: UUID) async {
+        while let take = takes.first(where: { $0.id == id }) {
+            let goal = goal(for: take)
+            guard failedGoal[id] != goal else { return }
+            // Up to date, down to the quality.
+            if isCleaned(take), !cleanedWithOtherSettings(take) { break }
+            var options = goal.options
+            let waitsForModel = options.style == .clean && (!cleanModel.isReady || cannotImprove[id] != nil)
+            if waitsForModel { options.style = .natural }
+            if waitsForModel, isUpToDate(take, with: options) { break }
+            cleaning.insert(id)
+            do {
+                let prepared = try await prepared(take)
+                if options.style == .clean {
+                    let ready = await Task.detached(priority: .userInitiated) { prepared.isSplit }.value
+                    if !ready {
+                        // Play it the quick way until Best is worked out.
+                        improve(id)
+                        options.style = .natural
+                        if isUpToDate(take, with: options) { break }
+                    }
+                }
+                try await render(take, prepared: prepared, options: options, wanted: goal.options)
+                resultProblem[id] = cannotImprove[id]
+                failedGoal[id] = nil
+            } catch {
+                failedGoal[id] = goal
+                resultProblem[id] = error.localizedDescription
+                return
             }
-        } catch {
-            fail(error)
-            reloadTakes()
+        }
+        cleaning.remove(id)
+        if let take = takes.first(where: { $0.id == id }), isCleaned(take) { await writeCopyToSend(take) }
+    }
+
+    /// Whether the cleaned copy was made with `options` and the take's edits.
+    private func isUpToDate(_ take: Take, with options: CleanOptions) -> Bool {
+        isCleaned(take) && appliedOptions(for: take) == options && !trimChangedSinceCleaning(take)
+            && !cutsChangedSinceCleaning(take) && !soundsChangedSinceCleaning(take)
+    }
+
+    private func prepared(_ take: Take) async throws -> CleanRenderer.Prepared {
+        let source = store.url(for: take)
+        if let known = preparedTakes.first(where: { $0.id == take.id && $0.prepared.source == source }) { return known.prepared }
+        let prepared = try await Task.detached(priority: .userInitiated) {
+            try CleanRenderer.prepare(source: source, take: take)
+        }.value
+        preparedTakes.removeAll { $0.id == take.id }
+        preparedTakes.append((take.id, prepared))
+        if preparedTakes.count > VoiceSplitter.keep { preparedTakes.removeFirst() }
+        return prepared
+    }
+
+    /// Writes the cleaned copy, then moves whatever is playing over to it.
+    private func render(_ take: Take, prepared: CleanRenderer.Prepared, options: CleanOptions, wanted: CleanOptions) async throws {
+        let folder = cleanedFolder
+        let baseName = Self.cleanedBaseName(forFileName: take.fileName, style: options.style)
+        // Remembered first: quitting just as the copy is saved would
+        // otherwise leave the take on the quick way for good.
+        if options != wanted, pendingOptions[take.fileName] == nil { pendingOptions[take.fileName] = wanted }
+        let info = try await Task.detached(priority: .userInitiated) {
+            try CleanRenderer.render(prepared, take: take, to: folder, baseName: baseName, options: options)
+        }.value
+        // Renamed or moved to the Trash meanwhile: these files belong to nothing.
+        guard let current = takes.first(where: { $0.id == take.id }), current.fileName == take.fileName else {
+            for ext in ["wav", "json"] { try? FileManager.default.removeItem(at: folder.appendingPathComponent("\(baseName).\(ext)")) }
             return
         }
-        reloadTakes()
+        let oldMap = playingMap(of: current)
+        // The settings wanted now: they may have moved on while it rendered.
+        let latest = pendingOptions[take.fileName] ?? wanted
+        cleanedInfo[take.fileName] = info
+        cleanedStyles[take.fileName] = options.style
+        pendingOptions[take.fileName] = latest == options ? nil : latest
+        for file in cleanedFiles(forFileName: take.fileName) where file.style != options.style || file.url.pathExtension == "m4a" {
+            try? FileManager.default.removeItem(at: file.url)
+        }
+        for url in retiredStudioFiles(forFileName: take.fileName) { try? FileManager.default.removeItem(at: url) }
+        followTake(current, from: oldMap)
+    }
+
+    /// The M4A to send, once the cleaned copy has settled.
+    private func writeCopyToSend(_ take: Take) async {
+        let wav = cleanedURL(for: take), m4a = cleanedURL(for: take, fileExtension: "m4a")
+        guard !FileManager.default.fileExists(atPath: m4a.path) else { return }
+        try? await Task.detached(priority: .utility) {
+            try CleanRenderer.write(CleanRenderer.readMono(wav), to: m4a, settings: CleanRenderer.aacSettings)
+        }.value
+        // Changed or gone while it was written.
+        if let current = takes.first(where: { $0.id == take.id }), current.fileName == take.fileName, cleanedURL(for: current) == wav,
+           !cleaning.contains(take.id) { return }
+        try? FileManager.default.removeItem(at: m4a)
+    }
+
+    /// Works out Best quality for a take in the background; the cleaned copy
+    /// moves to it when it's ready.
+    private func improve(_ id: UUID) {
+        guard improving[id] == nil, !improveQueue.contains(id) else { return }
+        improveQueue.append(id)
+        guard improveTask == nil else { return }
+        improveTask = Task {
+            while !improveQueue.isEmpty {
+                // The take on screen first.
+                let next = improveQueue.remove(at: improveQueue.firstIndex(where: { $0 == selectedTakeID }) ?? 0)
+                guard let take = takes.first(where: { $0.id == next }), options(for: take).style == .clean else { continue }
+                improving[next] = .now
+                do {
+                    let prepared = try await prepared(take)
+                    try await Task.detached(priority: .utility) { try prepared.split() }.value
+                    if let started = improving[next], let duration = take.duration, duration > 1 {
+                        UserDefaults.standard.set(Date.now.timeIntervalSince(started) / duration, forKey: Self.improveRateKey)
+                    }
+                } catch {
+                    cannotImprove[next] = "Best quality didn\u{2019}t work for this take: \(error.localizedDescription)"
+                    resultProblem[next] = cannotImprove[next]
+                }
+                improving[next] = nil
+                if let take = takes.first(where: { $0.id == next }) { updateResult(for: take) }
+            }
+            improveTask = nil
+        }
+    }
+
+    private static let improveRateKey = "bestQualitySecondsPerSecond"
+
+    /// Seconds until the take's Best quality should be ready, going by how
+    /// long the last one took on this Mac.
+    func improveSecondsLeft(_ take: Take, now: Date) -> Double? {
+        guard let started = improving[take.id], let duration = take.duration else { return nil }
+        let rate = UserDefaults.standard.double(forKey: Self.improveRateKey)
+        return max(0, duration * (rate > 0 ? rate : 1.4) - now.timeIntervalSince(started))
+    }
+
+    /// True while the take plays the quick way although Best was chosen.
+    func isWaitingForBest(_ take: Take) -> Bool {
+        options(for: take).style == .clean && cleanedStyles[take.fileName] != .clean
+    }
+
+    /// Waits until the take's cleaned copy is as good as it can be. For
+    /// Claude and the self-tests; the app itself never waits.
+    func clean(_ take: Take) async {
+        failedGoal[take.id] = nil
+        updateResult(for: take)
+        while resultTasks[take.id] != nil || improving[take.id] != nil || improveQueue.contains(take.id) {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
     }
 
     // MARK: Script
@@ -1018,6 +1176,7 @@ final class RecorderModel {
             fail(error)
         }
         reloadTakes()
+        if let current = takes.first(where: { $0.id == take.id }) { updateResult(for: current) }
     }
 
     /// Sets one sound to Remove (true) or Keep.
@@ -1033,7 +1192,6 @@ final class RecorderModel {
     /// Plays one sound in the original take, with a little either side.
     func playSound(_ sound: SoundEvent, in take: Take) {
         do {
-            mixPreview.stop()
             let start = max(0, sound.startSeconds - 0.4)
             try player.toggle(id: sound.id, url: store.url(for: take), from: start, seconds: sound.endSeconds + 0.4 - start)
         } catch {
@@ -1051,40 +1209,6 @@ final class RecorderModel {
         let ids = Set(cleanedInfo[take.fileName]??.stillAudible ?? [])
         guard !ids.isEmpty, !soundsChangedSinceCleaning(take) else { return [] }
         return (take.sounds ?? []).filter { ids.contains($0.id) }
-    }
-
-    // MARK: Mix preview
-
-    /// What the Clean style's preview plays for `take`: its latest trim and
-    /// the panel's settings.
-    private func mixPreviewJob(for take: Take) -> MixPreview.Job {
-        let take = takes.first { $0.id == take.id } ?? take
-        return MixPreview.Job(source: store.url(for: take), take: take, options: options(for: take), removed: hearRemoved)
-    }
-
-    /// The preview plays only what the faders take away.
-    var hearRemoved = false {
-        didSet {
-            guard hearRemoved != oldValue, let id = mixPreview.takeID,
-                  let take = takes.first(where: { $0.id == id }) else { return }
-            mixPreview.update(mixPreviewJob(for: take))
-        }
-    }
-
-    func toggleMixPreview(_ take: Take) {
-        player.stop()
-        mixPreview.toggle(mixPreviewJob(for: take))
-    }
-
-    /// Call when the take's settings or trim change.
-    func updateMixPreview(_ take: Take) {
-        guard mixPreview.takeID == take.id else { return }
-        let job = mixPreviewJob(for: take)
-        if job.options.style == .clean { mixPreview.update(job) } else { mixPreview.stop() }
-    }
-
-    func stopMixPreview(_ take: Take) {
-        if mixPreview.takeID == take.id { mixPreview.stop() }
     }
 
     /// The downloaded model a style needs, if any.
@@ -1106,19 +1230,24 @@ final class RecorderModel {
         guard isCleaned(take), !checkingWords.contains(take.id) else { return }
         checkingWords.insert(take.id)
         defer { checkingWords.remove(take.id) }
-        let original = store.url(for: take)
         let cleaned = cleanedURL(for: take)
         let sidecar = cleanedURL(for: take, fileExtension: "json")
+        let checked = cleanedInfo[take.fileName] ?? nil
         do {
-            let total = try AVAudioFile(forReading: original).length
+            let total = try AVAudioFile(forReading: store.url(for: take)).length
             let region = asCleaned(take).region(totalFrames: Int(total))
             let rate = CleanRenderer.sampleRate
+            let start = Double(region.start) / rate, end = Double(region.end) / rate
+            // With the same words taken out as in the cleaned copy, so only
+            // what cleaning did counts as a difference.
+            let edited = try renderEdited(asCleaned(take), extra: nil, to: Self.temporaryURL("duvet-word-check")) { _ in (start, end) }
+            defer { try? FileManager.default.removeItem(at: edited.url) }
             let result = try await WordChecker.check(
-                original: original, startSeconds: Double(region.start) / rate,
-                lengthSeconds: Double(region.voiceFrames) / rate, cleaned: cleaned
+                original: edited.url, startSeconds: 0, lengthSeconds: .infinity, cleaned: cleaned
             )
             // Copies cleaned before settings were saved have no sidecar to add to.
-            if let data = try? Data(contentsOf: sidecar), var info = try? CleanedInfo.decode(data) {
+            if let data = try? Data(contentsOf: sidecar), var info = try? CleanedInfo.decode(data),
+               info.options == checked?.options, info.trim == checked?.trim, info.cuts == checked?.cuts {
                 info.wordCheck = result
                 try info.encoded().write(to: sidecar, options: .atomic)
             }
@@ -1153,7 +1282,6 @@ final class RecorderModel {
 
     func toggleCleanedPlayback(_ take: Take) {
         do {
-            mixPreview.stop()
             try player.toggle(id: take.cleanedPlaybackID, url: cleanedURL(for: take))
         } catch {
             fail(error)
@@ -1211,16 +1339,104 @@ final class RecorderModel {
     func playhead(for take: Take) -> Double? {
         if player.playingID == take.id || player.playingID == take.previewID { return player.position }
         if player.playingID == take.cleanedPlaybackID { return cleanedMap(for: take).take(fromEdited: player.position) }
-        if player.playingID == take.editedPreviewID || player.playingID == take.editedPlaybackID,
+        if [take.editedPreviewID, take.editedPlaybackID, take.removedPlaybackID].contains(player.playingID),
            let map = editedPreviewMap { return map.take(fromEdited: player.position) }
-        if mixPreview.state == .playing, mixPreview.takeID == take.id {
-            return keptStart(of: take, trim: take.trim) + mixPreview.position
-        }
         return nil
     }
 
     /// How the edited preview's time maps back to the take's.
     @ObservationIgnored private var editedPreviewMap: Cuts.Map?
+
+    /// How the time of whichever whole version is playing maps to the take's.
+    private func playingMap(of take: Take) -> Cuts.Map? {
+        switch player.playingID {
+        case take.id: Cuts.Map(origin: 0, cuts: [])
+        case take.cleanedPlaybackID: cleanedMap(for: take)
+        case take.editedPlaybackID, take.removedPlaybackID: editedPreviewMap
+        default: nil
+        }
+    }
+
+    /// Hear the recording as it was made instead of the cleaned copy, edits
+    /// and all. Switches at the same place while playing.
+    var hearsOriginal = false {
+        didSet {
+            guard hearsOriginal != oldValue, let take = selectedTake, isPlaying(take) else { return }
+            choseOriginal = false
+            followTake(take, from: playingMap(of: take))
+        }
+    }
+
+    /// Moves playback to the take as it stands now, at the same place.
+    /// `oldMap` is how the version still playing maps to the take.
+    private func followTake(_ take: Take, from oldMap: Cuts.Map?) {
+        guard let oldMap, isPlaying(take), !(player.playingID == take.id && choseOriginal) else { return }
+        do {
+            if player.playingID == take.removedPlaybackID {
+                playRemoved(take, from: oldMap)
+                return
+            }
+            let id: UUID, url: URL, map: Cuts.Map
+            switch currentVersion(of: take) {
+            case .cleaned: (id, url, map) = (take.cleanedPlaybackID, cleanedURL(for: take), cleanedMap(for: take))
+            case .edited:
+                let edited = try editedCopy(of: take)
+                (id, url, map) = (take.editedPlaybackID, edited.url, edited.map)
+                editedPreviewMap = map
+            case .original: (id, url, map) = (take.id, store.url(for: take), Cuts.Map(origin: 0, cuts: []))
+            }
+            // Trimmed off where it was playing: nothing left to go on from.
+            guard keptRange(of: take).contains(oldMap.take(fromEdited: player.position)) else {
+                if player.playingID != take.id { player.stop() }
+                return
+            }
+            try player.swap(to: id, url: url) { map.edited(fromTake: oldMap.take(fromEdited: $0)) }
+        } catch {
+            fail(error)
+        }
+    }
+
+    // MARK: What's taken out
+
+    @ObservationIgnored private var removedTask: Task<Void, Never>?
+
+    func isPlayingRemoved(_ take: Take) -> Bool { player.playingID == take.removedPlaybackID }
+
+    /// Plays only what the sound settings take out of the take, to check
+    /// it's noise and not voice. Moving a slider is heard here too.
+    func toggleRemovedPlayback(_ take: Take) {
+        if isPlayingRemoved(take) { player.stop() } else { playRemoved(take, from: nil) }
+    }
+
+    private func playRemoved(_ take: Take, from oldMap: Cuts.Map?) {
+        removedTask?.cancel()
+        removedTask = Task {
+            do {
+                let prepared = try await prepared(take)
+                let options = appliedOptions(for: take)
+                let url = Self.temporaryURL("duvet-removed")
+                try await Task.detached(priority: .userInitiated) {
+                    try WAVFile.write(CleanRenderer.removed(prepared, take: take, options: options), sampleRate: CleanRenderer.sampleRate, to: url)
+                }.value
+                defer { try? FileManager.default.removeItem(at: url) }
+                guard !Task.isCancelled else { return }
+                let map = Cuts.Map(origin: keptStart(of: take, trim: take.trim), cuts: (take.cuts ?? []).map(\.seconds))
+                if let oldMap {
+                    guard isPlayingRemoved(take) else { return }
+                    try player.swap(to: take.removedPlaybackID, url: url) { map.edited(fromTake: oldMap.take(fromEdited: $0)) }
+                } else {
+                    try player.play(id: take.removedPlaybackID, url: url, from: 0)
+                }
+                editedPreviewMap = map
+            } catch {
+                fail(error)
+            }
+        }
+    }
+
+    private static func temporaryURL(_ name: String) -> URL {
+        FileManager.default.temporaryDirectory.appending(path: "\(name)-\(UUID().uuidString).wav")
+    }
 
     /// Plays a moment either side of `range` as it will sound edited: with
     /// the take's cuts taken out, and `removing` too if it isn't cut yet.
@@ -1248,7 +1464,6 @@ final class RecorderModel {
     /// its start.
     private func playEdited(_ take: Take, from seconds: Double?) {
         do {
-            mixPreview.stop()
             let edited = try editedCopy(of: take)
             editedPreviewMap = edited.map
             try player.play(id: take.editedPlaybackID, url: edited.url, from: seconds.map(edited.map.edited(fromTake:)) ?? 0)
@@ -1264,7 +1479,9 @@ final class RecorderModel {
     private func editedCopy(of take: Take) throws -> (url: URL, map: Cuts.Map) {
         if let copy = editedCopy, copy.take == take.id, copy.trim == take.trim, copy.cuts == take.cuts,
            FileManager.default.fileExists(atPath: copy.url.path) { return (copy.url, copy.map) }
-        let copy = try renderEdited(take, extra: nil, fileName: "duvet-edited.wav") { total in
+        // A new file each time: the last one may still be playing.
+        if let old = editedCopy { try? FileManager.default.removeItem(at: old.url) }
+        let copy = try renderEdited(take, extra: nil, to: Self.temporaryURL("duvet-edited")) { total in
             (self.keptStart(of: take, trim: take.trim), min(total, take.trim?.endSeconds ?? total))
         }
         editedCopy = (take.id, take.trim, take.cuts, copy.url, copy.map)
@@ -1278,16 +1495,16 @@ final class RecorderModel {
         case cleaned, edited, original
     }
 
-    /// The cleaned copy while it still matches the edits, otherwise the
-    /// recording with the edits taken out, otherwise just the recording.
+    /// The cleaned copy while it still matches the edits, otherwise (or with
+    /// Original chosen) the recording with the edits taken out.
     func currentVersion(of take: Take) -> Version {
-        if isCleaned(take), !trimChangedSinceCleaning(take), !cutsChangedSinceCleaning(take) { return .cleaned }
+        if !(hearsOriginal && take.id == selectedTakeID), isCleaned(take), !trimChangedSinceCleaning(take), !cutsChangedSinceCleaning(take) { return .cleaned }
         return take.trim != nil || !(take.cuts ?? []).isEmpty ? .edited : .original
     }
 
     /// True while any whole version of `take` is playing or paused.
     func isPlaying(_ take: Take) -> Bool {
-        [take.id, take.cleanedPlaybackID, take.editedPlaybackID].contains(player.playingID)
+        [take.id, take.cleanedPlaybackID, take.editedPlaybackID, take.removedPlaybackID].contains(player.playingID)
     }
 
     /// Plays the take as it stands, or stops it.
@@ -1299,7 +1516,9 @@ final class RecorderModel {
         switch currentVersion(of: take) {
         case .cleaned: toggleCleanedPlayback(take)
         case .edited: toggleEditedPlayback(take)
-        case .original: togglePlayback(take)
+        case .original:
+            togglePlayback(take)
+            choseOriginal = false
         }
     }
 
@@ -1316,8 +1535,7 @@ final class RecorderModel {
             return
         }
         do {
-            mixPreview.stop()
-            let edited = try renderEdited(take, extra: extra, fileName: "duvet-edited-preview.wav", span: span)
+            let edited = try renderEdited(take, extra: extra, to: FileManager.default.temporaryDirectory.appending(path: "duvet-edited-preview.wav"), span: span)
             editedPreviewMap = edited.map
             try player.toggle(id: id, url: edited.url)
         } catch {
@@ -1326,19 +1544,18 @@ final class RecorderModel {
     }
 
     /// Writes part of the recording with the take's cuts, and `extra`, taken out.
-    private func renderEdited(_ take: Take, extra: ClosedRange<Double>?, fileName: String,
+    private func renderEdited(_ take: Take, extra: ClosedRange<Double>?, to url: URL,
                               span: (_ total: Double) -> (Double, Double)) throws -> (url: URL, map: Cuts.Map) {
         let rate = CleanRenderer.sampleRate
         let samples = try CleanRenderer.readMono(store.url(for: take))
         let total = Double(samples.count) / rate
         let (from, to) = span(total)
-        let lower = Int(from * rate), upper = max(lower, Int(to * rate))
+        let lower = min(Int(from * rate), samples.count), upper = min(max(lower, Int(to * rate)), samples.count)
         let cuts = ((take.cuts ?? []).map(\.seconds) + (extra.map { [$0] } ?? []))
             .filter { $0.upperBound > from && $0.lowerBound < to }
             .map { max($0.lowerBound, from)...min($0.upperBound, to) }
         let ranges = cuts.map { Int(($0.lowerBound - from) * rate)..<Int(($0.upperBound - from) * rate) }
         let edited = Cuts.apply(Array(samples[lower..<upper]), removing: ranges, sampleRate: rate)
-        let url = FileManager.default.temporaryDirectory.appending(path: fileName)
         try WAVFile.write(edited, sampleRate: rate, to: url)
         return (url, Cuts.Map(origin: from, cuts: cuts))
     }
@@ -1352,7 +1569,6 @@ final class RecorderModel {
     /// Plays a suggested cut with a moment either side, from the recording.
     func previewCut(_ take: Take, start: Double, end: Double) {
         do {
-            mixPreview.stop()
             let from = max(take.hiddenLeadSeconds, start - 1.2)
             try player.toggle(id: take.previewID, url: store.url(for: take), from: from, seconds: end + 1.2 - from)
         } catch {
@@ -1364,10 +1580,6 @@ final class RecorderModel {
     /// stands now.
     func togglePlayPause() {
         guard let take = selectedTake, !isTakeInProgress else { return }
-        if mixPreview.state != .idle, mixPreview.takeID == take.id {
-            mixPreview.stop()
-            return
-        }
         if isPlaying(take) {
             if player.isPaused { player.resume() } else { player.pause() }
             return
@@ -1383,7 +1595,6 @@ final class RecorderModel {
     /// Parts trimmed off, and `original`, play from the recording itself.
     func play(_ take: Take, at seconds: Double, original: Bool = false) {
         do {
-            mixPreview.stop()
             let staysOriginal = original || (player.playingID == take.id && choseOriginal)
             let version = staysOriginal || !keptRange(of: take).contains(seconds) ? .original : currentVersion(of: take)
             switch version {
@@ -1403,7 +1614,6 @@ final class RecorderModel {
     /// Plays or stops the recording itself, edits and all.
     func togglePlayback(_ take: Take) {
         do {
-            mixPreview.stop()
             // From the voice: the room tone before it is kept out of sight.
             try player.toggle(id: take.id, url: store.url(for: take), startingAt: take.hiddenLeadSeconds)
             choseOriginal = true
@@ -1545,6 +1755,13 @@ extension Take {
     var editedPlaybackID: UUID {
         var bytes = id.uuid
         bytes.12 ^= 0xFF
+        return UUID(uuid: bytes)
+    }
+
+    /// An id for playing only what the sound settings take out.
+    var removedPlaybackID: UUID {
+        var bytes = id.uuid
+        bytes.11 ^= 0xFF
         return UUID(uuid: bytes)
     }
 
