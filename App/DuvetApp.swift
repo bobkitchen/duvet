@@ -90,6 +90,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { await SelfTest.runSplit(model: model) }
         } else if CommandLine.arguments.contains(SelfTest.importArgument) {
             Task { await SelfTest.runImport(model: model) }
+        } else if CommandLine.arguments.contains(SelfTest.listenArgument) {
+            Task { await SelfTest.runListen(model: model) }
         } else if CommandLine.arguments.contains(SelfTest.exportArgument) {
             Task { await SelfTest.runExport(model: model) }
         } else if CommandLine.arguments.contains(SelfTest.argument) {

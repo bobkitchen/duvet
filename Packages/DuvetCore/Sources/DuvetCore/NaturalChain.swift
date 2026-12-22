@@ -24,6 +24,9 @@ public enum NaturalChain {
         /// How far above the voice's usual "s" level the de-esser starts
         /// working; lower catches more.
         public var deEssOffsetDB: Double = 5
+        /// Most a sharp, harsh tone (3–6 kHz) may be turned down, in dB; how
+        /// much depends on the recording. 0 turns it off.
+        public var harshMaxDB: Double = 8
         /// Lift near 2.5 kHz, in dB. 0 turns it off.
         public var presenceDB: Double = 0
         public var targetLUFS: Double = -16
@@ -61,6 +64,8 @@ public enum NaturalChain {
             compressionRatio = try c.decodeIfPresent(Double.self, forKey: .compressionRatio) ?? d.compressionRatio
             deEssMaxDB = try c.decodeIfPresent(Double.self, forKey: .deEssMaxDB) ?? d.deEssMaxDB
             deEssOffsetDB = try c.decodeIfPresent(Double.self, forKey: .deEssOffsetDB) ?? d.deEssOffsetDB
+            // Settings saved before this existed were made without it.
+            harshMaxDB = try c.decodeIfPresent(Double.self, forKey: .harshMaxDB) ?? 0
             presenceDB = try c.decodeIfPresent(Double.self, forKey: .presenceDB) ?? d.presenceDB
             targetLUFS = try c.decodeIfPresent(Double.self, forKey: .targetLUFS) ?? d.targetLUFS
             truePeakCeilingDB = try c.decodeIfPresent(Double.self, forKey: .truePeakCeilingDB) ?? d.truePeakCeilingDB
@@ -99,6 +104,47 @@ public enum NaturalChain {
         public static let medium = 24.0
         /// As much as the network removes.
         public static let high = 100.0
+    }
+
+    /// How far below the body of a voice (0.5–2 kHz) its 3–6 kHz should be, in
+    /// dB. Eight voices measured −7 to −16, most near −12; a bright microphone
+    /// puts it higher.
+    static let usualBrightnessDB = -12.0
+
+    /// How much brighter than usual the voice is, in dB; negative if it's darker.
+    static func excessBrightness(_ x: [Float], at speech: Loudness.Measurement, sampleRate: Double) -> Double? {
+        guard sampleRate > 16_000, !speech.activeBlockStarts.isEmpty else { return nil }
+        func level(from low: Double, to high: Double) -> Double {
+            var band = x
+            // Fourth-order Butterworth edges.
+            var filters = FilterCascade([0.541_196, 1.306_563].flatMap { q in
+                [Biquad.highPass(frequency: low, q: q, sampleRate: sampleRate), Biquad.lowPass(frequency: high, q: q, sampleRate: sampleRate)]
+            })
+            filters.process(&band)
+            return Loudness.levelDB(band, blockStarts: speech.activeBlockStarts, blockLength: speech.blockLength)
+        }
+        let excess = level(from: 3_000, to: 6_000) - level(from: 500, to: 2_000) - usualBrightnessDB
+        return excess.isFinite ? excess : nil
+    }
+
+    /// Turns down 3–6 kHz until the voice is no brighter than usual, by at
+    /// most `most` dB. A voice that isn't bright is left exactly as it was.
+    static func soften(_ x: inout [Float], at speech: Loudness.Measurement, sampleRate: Double, atMost most: Double) {
+        guard let excess = excessBrightness(x, at: speech, sampleRate: sampleRate), excess > 0.5 else { return }
+        var cut = min(excess, most), result = x
+        // The filter takes a little less off the band than its peak, so
+        // measure what it did and make up the rest.
+        for _ in 0..<3 {
+            result = x
+            var harsh = Biquad.peaking(frequency: 4_400, q: 0.8, gainDB: -cut, sampleRate: sampleRate)
+            harsh.process(&result)
+            var edge = Biquad.peaking(frequency: 2_700, q: 1.2, gainDB: -cut * 0.35, sampleRate: sampleRate)
+            edge.process(&result)
+            guard let left = excessBrightness(result, at: speech, sampleRate: sampleRate), abs(left) > 0.25,
+                  cut < most || left < 0 else { break }
+            cut = min(most, max(0, cut + left))
+        }
+        x = result
     }
 
     /// RMS level of the room tone in `x[0..<end]`, leaving out its first and
@@ -262,6 +308,10 @@ public enum NaturalChain {
                 ratio: 4, maxReductionDB: settings.deEssMaxDB, attack: 0.0005, release: 0.05
             )
             stage.process(&x, sampleRate: sampleRate)
+        }
+
+        if settings.mastering, settings.harshMaxDB > 0 {
+            soften(&x, at: speech, sampleRate: sampleRate, atMost: settings.harshMaxDB)
         }
 
         if settings.presenceDB != 0 {

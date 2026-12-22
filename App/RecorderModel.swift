@@ -747,12 +747,24 @@ final class RecorderModel {
 
     /// Removes the selected words (from the cleaned copy and exports; the
     /// recording is untouched).
-    func removeSelectedWords() {
+    func removeSelectedWords(of words: [WordCheck.Word]) {
         guard let selection = wordSelection, let take = takes.first(where: { $0.id == selection.takeID }) else { return }
-        let cut = TakeCut(start: selection.cut.lowerBound, end: selection.cut.upperBound,
-                          sampleRate: CleanRenderer.sampleRate, kind: .words)
         wordSelection = nil
-        setCuts((take.cuts ?? []) + [cut], for: take)
+        let url = store.url(for: take), rate = CleanRenderer.sampleRate
+        let within = TranscriptStore.keptRange(of: take)
+        Task {
+            let range = await Task.detached(priority: .userInitiated) { () -> ClosedRange<Double> in
+                guard words.indices.contains(selection.words.upperBound),
+                      let samples = try? CleanRenderer.readMono(url) else { return selection.cut }
+                let cut = Tidy.cut(removing: selection.words, of: words, from: samples, sampleRate: rate,
+                                   within: within, roomTone: take.roomToneFrames(in: samples.count))
+                let checked = await ParakeetTranscriber.shared.checkJoins([cut], in: samples, sampleRate: rate)[0]
+                return checked.start...checked.end
+            }.value
+            guard let now = takes.first(where: { $0.id == selection.takeID }) else { return }
+            let cut = TakeCut(start: range.lowerBound, end: range.upperBound, sampleRate: rate, kind: .words)
+            setCuts((now.cuts ?? []) + [cut], for: now)
+        }
     }
 
     /// Puts back whatever cut covers `seconds`.

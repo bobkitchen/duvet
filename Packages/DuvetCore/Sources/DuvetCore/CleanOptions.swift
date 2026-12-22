@@ -84,13 +84,15 @@ public struct CleanOptions: Codable, Sendable, Equatable {
     /// The Voice, Room echo and Background noise levels. Natural can only
     /// turn down the noise, so it ignores the other two.
     public var mix = Mix()
+    /// Turn down a sharp, harsh tone, as much as the recording needs.
+    public var softenTone = true
     /// Soften mouth clicks (lip smacks, tongue clicks).
     public var removeClicks = false
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case style, strength, reduceBoom, reduceNoise, esses, tameEsses, loudness, mix, removeClicks
+        case style, strength, reduceBoom, reduceNoise, esses, tameEsses, loudness, mix, removeClicks, softenTone
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -104,6 +106,7 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         try c.encode(loudness, forKey: .loudness)
         try c.encode(mix, forKey: .mix)
         try c.encode(removeClicks, forKey: .removeClicks)
+        try c.encode(softenTone, forKey: .softenTone)
     }
 
     public init(from decoder: any Decoder) throws {
@@ -128,6 +131,7 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         }
         loudness = (try? c.decode(Loudness.self, forKey: .loudness)) ?? d.loudness
         removeClicks = (try? c.decode(Bool.self, forKey: .removeClicks)) ?? d.removeClicks
+        softenTone = (try? c.decode(Bool.self, forKey: .softenTone)) ?? d.softenTone
         // Written until both styles shared the noise slider. Natural went by
         // it; Deep only did before it had faders.
         let steps = try? c.decode(Amount.self, forKey: .reduceNoise)
@@ -149,6 +153,7 @@ public struct CleanOptions: Codable, Sendable, Equatable {
             parts.append("noise \(mix.summary(for: .noise))")
         }
         parts.append(tameEsses ? "s sounds softened \(Int((esses * 100).rounded()))%" : "s sounds left")
+        if softenTone { parts.append("harsh tone softened if needed") }
         if removeClicks { parts.append("mouth clicks softened") }
         parts.append("\(Int(loudness.lufs)) LUFS")
         return parts.joined(separator: ", ")
@@ -185,6 +190,7 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         // Loud asks for a denser sound, so it may limit harder.
         if loudness == .loud { s.maxLimitingDB = 6 }
         s.declick = removeClicks
+        s.harshMaxDB = softenTone ? NaturalChain.Settings().harshMaxDB : 0
         return s
     }
 }

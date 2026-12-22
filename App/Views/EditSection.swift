@@ -471,7 +471,7 @@ struct EditSection: View {
             .buttonStyle(.flatQuiet)
             .help("Hear this part of the recording, with a moment either side")
             .accessibilityLabel("Hear this part")
-            Button("Remove") { model.removeSelectedWords() }
+            Button("Remove") { model.removeSelectedWords(of: words) }
                 .buttonStyle(.flatProminent)
                 .keyboardShortcut(.delete, modifiers: [])
                 .help("Remove these words (Delete)")

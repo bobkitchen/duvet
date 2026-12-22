@@ -109,6 +109,20 @@ struct SoundSection: View {
         Hairline()
         EssesRow(amount: $options.esses)
         Hairline()
+        Toggle(isOn: $options.softenTone) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Soften a harsh tone")
+                    .font(.flatLabel)
+                    .foregroundStyle(Color.flatInk)
+                Text("Takes the hard edge off a voice, if it has one")
+                    .font(.flatMeta)
+                    .foregroundStyle(Color.flatInk2)
+            }
+        }
+        .toggleStyle(.flatSwitch)
+        .padding(.vertical, 10)
+        .help("Measures the sharp 3–6 kHz part of the voice and turns it down only as far as this recording needs. A voice that isn't harsh stays as it is.")
+        Hairline()
         Setting(
             "Loudness",
             detail: "How loud the recording plays, and is when you send it. Loud suits phones in noisy places.",

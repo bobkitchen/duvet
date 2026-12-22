@@ -75,7 +75,8 @@ public enum Tidy {
             found.append(pause)
         }
         return found.map { suggestion in
-            var smoothed = smooth(outToQuiet(suggestion, in: track, words: words), in: track)
+            var smoothed = betweenWords(suggestion, samples: samples, in: track, within: within, words: words)
+                ?? smooth(outToQuiet(suggestion, in: track, words: words), in: track)
             // The track starts on a 20 ms frame; keep cuts inside the range.
             smoothed.start = max(smoothed.start, within.lowerBound)
             smoothed.end = min(smoothed.end, within.upperBound)
@@ -180,6 +181,45 @@ public enum Tidy {
         var count = 0
         for i in (lower + 1)..<upper where (samples[i] >= 0) != (samples[i - 1] >= 0) { count += 1 }
         return Double(count) / (Double(upper - lower) / sampleRate)
+    }
+
+    /// Where to cut to take out `words[selection]`, placed by the sound so
+    /// the join is hard to hear.
+    public static func cut(removing selection: ClosedRange<Int>, of words: [WordCheck.Word], from samples: [Float],
+                           sampleRate: Double, within: ClosedRange<Double>, roomTone: Range<Int>?) -> EditSuggestions.Suggestion {
+        let plain = EditSuggestions.cutRange(removing: selection, of: words)
+        let suggestion = EditSuggestions.Suggestion(kind: .words, start: plain.lowerBound, end: plain.upperBound, removed: "", kept: "")
+        guard let track = LevelTrack(samples, sampleRate: sampleRate, within: within, roomTone: roomTone) else { return suggestion }
+        var placed = betweenWords(suggestion, samples: samples, in: track, within: within, words: words) ?? smooth(suggestion, in: track)
+        placed.start = max(placed.start, within.lowerBound)
+        placed.end = min(placed.end, within.upperBound)
+        return placed.start < placed.end ? placed : suggestion
+    }
+
+    /// A cut made from words, placed by its sound: see `CutPlacer`. Nil for
+    /// the cuts that are found by their sound in the first place.
+    static func betweenWords(_ suggestion: EditSuggestions.Suggestion, samples: [Float], in track: LevelTrack,
+                             within: ClosedRange<Double>, words: [WordCheck.Word]) -> EditSuggestions.Suggestion? {
+        guard [.retake, .correction, .words].contains(suggestion.kind) else { return nil }
+        // The first word cut and the first word kept after it.
+        let middle = (suggestion.start + suggestion.end) / 2
+        guard let first = words.indices.min(by: { abs(words[$0].start - suggestion.start) < abs(words[$1].start - suggestion.start) }),
+              let next = words.indices.min(by: { abs(words[$0].start - suggestion.end) < abs(words[$1].start - suggestion.end) }),
+              first < next, words[first].start < middle, words[next].start > middle else { return nil }
+        func edge(_ i: Int) -> CutPlacer.Edge {
+            CutPlacer.Edge(seconds: words[i].start, earliest: i > 0 ? (words[i - 1].start + words[i - 1].end) / 2 : 0)
+        }
+        let placer = CutPlacer(samples, sampleRate: track.sampleRate, within: within, silence: track.silence, speech: track.speech)
+        let repeated = EditSuggestions.normalize(words[first].text) == EditSuggestions.normalize(words[next].text)
+        let places = placer.places(start: edge(first), end: edge(next), repeated: repeated)
+        guard let placed = places.first else { return nil }
+        var result = suggestion
+        result.start = placed.start
+        result.end = placed.end
+        result.span = placed.end - placed.start
+        result.rough = !placed.clean
+        result.check = JoinCheck(removing: first..<next, of: words, within: within, places: places.map { $0.start...$0.end })
+        return result
     }
 
     /// Moves each edge of a cut to the quietest moment within 60 ms, so the

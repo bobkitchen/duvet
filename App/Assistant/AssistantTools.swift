@@ -123,6 +123,7 @@ final class AssistantTools {
              "tame_esses": ["type": "boolean", "description": "Turns softening of sharp s sounds off, or on at the usual amount."],
              "esses": ["type": "number", "minimum": 0, "maximum": 1, "description": "How much to soften sharp s sounds: 0 off, 0.5 usual, 1 most (up to 12 dB off the s band)."],
              "remove_clicks": ["type": "boolean", "description": "Soften mouth clicks."],
+             "soften_tone": ["type": "boolean", "description": "Turn down a sharp, harsh tone (3-6 kHz) as much as the recording needs."],
              "loudness": ["type": "string", "enum": ["broadcast", "standard", "loud"], "description": "-23, -16 or -14 LUFS."],
              "voice_db": ["type": "number", "description": "Style clean only: the voice's level, -60 (off) to 0. The app has no slider for it; leave it at 0."],
              "echo_db": ["type": "number", "description": "Style clean only: the level room echo is left at, -60 (all removed) to 0 (untouched)."],
@@ -271,6 +272,7 @@ final class AssistantTools {
         var tame_esses: Bool?
         var esses: Double?
         var remove_clicks: Bool?
+        var soften_tone: Bool?
         var loudness: CleanOptions.Loudness?
         var voice_db: Double?
         var echo_db: Double?
@@ -486,6 +488,7 @@ final class AssistantTools {
         var tameEsses: Bool
         var esses: Double
         var removeClicks: Bool
+        var softenTone: Bool
         var loudness: String
         var targetLUFS: Double
         var faders: Faders?
@@ -505,6 +508,7 @@ final class AssistantTools {
             tameEsses = o.tameEsses
             esses = o.esses
             removeClicks = o.removeClicks
+            softenTone = o.softenTone
             loudness = o.loudness.rawValue
             targetLUFS = o.loudness.lufs
             faders = o.style == .clean ? Faders(
@@ -671,6 +675,7 @@ final class AssistantTools {
         if let v = args.tame_esses { o.tameEsses = v }
         if let v = args.esses { o.esses = v }
         if let v = args.remove_clicks { o.removeClicks = v }
+        if let v = args.soften_tone { o.softenTone = v }
         if let v = args.loudness { o.loudness = v }
         if let v = args.voice_db { o.mix.setLevel(v, for: .voice) }
         if let v = args.echo_db { o.mix.setLevel(v, for: .echo) }

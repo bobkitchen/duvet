@@ -72,10 +72,9 @@ final class TranscriptStore {
         let corrections = await Task { await CorrectionReader.find(in: inRange) }.value
         let found = await Task.detached(priority: .userInitiated) { () -> [EditSuggestions.Suggestion] in
             guard let samples = try? CleanRenderer.readMono(url) else { return [] }
-            let region = take.region(totalFrames: samples.count)
-            let tone = region.roomToneFrames > 0 ? region.roomToneStart..<(region.roomToneStart + region.roomToneFrames) : nil
-            return Tidy.find(samples, sampleRate: CleanRenderer.sampleRate, within: range,
-                             roomTone: tone, words: words, strength: strength, corrections: corrections)
+            let found = Tidy.find(samples, sampleRate: CleanRenderer.sampleRate, within: range,
+                             roomTone: take.roomToneFrames(in: samples.count), words: words, strength: strength, corrections: corrections)
+            return await ParakeetTranscriber.shared.checkJoins(found, in: samples, sampleRate: CleanRenderer.sampleRate)
         }.value
         // Breaths are usually best left in: only Thorough offers them.
         tidied[take.id] = (key, strength == .thorough ? found : found.filter { $0.kind != .breath })
@@ -184,5 +183,13 @@ final class TranscriptStore {
         if let data = try? JSONEncoder().encode(words) {
             try? data.write(to: file(for: id, engine: engine), options: .atomic)
         }
+    }
+}
+
+extension Take {
+    /// Where its room tone is, in frames; nil without any.
+    func roomToneFrames(in total: Int) -> Range<Int>? {
+        let region = region(totalFrames: total)
+        return region.roomToneFrames > 0 ? region.roomToneStart..<(region.roomToneStart + region.roomToneFrames) : nil
     }
 }

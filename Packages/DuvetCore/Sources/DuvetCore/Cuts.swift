@@ -152,6 +152,8 @@ public enum EditSuggestions {
         /// Why it was suggested, when a reading of the words found it
         /// ("age 46 → 48").
         public var note: String?
+        /// Other places the cut could go, to choose from by listening.
+        public var check: JoinCheck?
 
         public init(kind: TakeCut.Kind, start: Double, end: Double, removed: String, kept: String,
                     span: Double? = nil, rough: Bool = false, note: String? = nil) {
