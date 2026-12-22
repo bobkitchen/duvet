@@ -39,18 +39,27 @@ private struct TakeCleaningPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // Stays put while the steps below scroll.
+            VStack(alignment: .leading, spacing: 0) {
+                header
+                    .padding(.bottom, 14)
+
+                TrimSection(take: take, showsControls: false, showsWords: false, selectsChanges: tab == .edit)
+
+                FlatSegmentedPicker(label: "Editor", selection: $tab, options: EditorTab.allCases) { $0.title }
+                    .frame(maxWidth: 300)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 14)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 12)
+            .disabled(model.cleaning.contains(take.id))
+
+            Hairline()
+            ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    header
-                        .padding(.bottom, 14)
-
-                    TrimSection(take: take, showsControls: false, showsWords: false, selectsChanges: tab == .edit)
-
-                    FlatSegmentedPicker(label: "Editor", selection: $tab, options: EditorTab.allCases) { $0.title }
-                        .frame(maxWidth: 300)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 18)
-
                     switch tab {
                     case .edit: editTab
                     case .clean: cleanTab
@@ -58,7 +67,6 @@ private struct TakeCleaningPanel: View {
                     }
                 }
                 .padding(.horizontal, 20)
-                .padding(.top, 18)
                 .padding(.bottom, 12)
                 .disabled(model.cleaning.contains(take.id))
                 .onGeometryChange(for: Bool.self) { $0.size.width >= 720 } action: { isWide = $0 }
@@ -66,6 +74,12 @@ private struct TakeCleaningPanel: View {
             .onChange(of: options.wrappedValue) { model.updateMixPreview(take) }
             .onChange(of: take.trim) { model.updateMixPreview(take) }
             .onDisappear { model.stopMixPreview(take) }
+            // A change opened from the waveform may be out of sight below.
+            .onChange(of: transcripts.focused) { _, focused in
+                guard focused != nil else { return }
+                Task { withAnimation { scroll.scrollTo(EditTab.changeEditorID) } }
+            }
+            }
 
             Hairline()
             Group {
@@ -630,14 +644,15 @@ private struct EditFooter: View {
     let take: Take
     let next: () -> Void
 
-    private var isPlaying: Bool { model.isPlayingEdited(take) }
+    private var isPlaying: Bool { model.isPlaying(take) }
 
     /// Cuts inside the kept part, and the seconds they take out.
     private var summary: (count: Int, seconds: Double) {
         let lower = take.trim?.startSeconds ?? 0, upper = take.trim?.endSeconds ?? .infinity
+        // A cut can lie wholly in the part trimmed off the end.
         let ranges = Cuts.Map(origin: lower, cuts: (take.cuts ?? []).map(\.seconds)).cuts
+            .filter { $0.lowerBound < upper }
             .map { $0.lowerBound...min($0.upperBound, upper) }
-            .filter { $0.upperBound > $0.lowerBound }
         return ((take.cuts ?? []).filter { $0.endSeconds > lower && $0.startSeconds < upper }.count,
                 ranges.reduce(0) { $0 + $1.upperBound - $1.lowerBound })
     }
@@ -675,13 +690,13 @@ private struct EditFooter: View {
     private var buttons: some View {
         HStack(spacing: 8) {
             Button {
-                model.toggleEditedPlayback(take)
+                model.toggleCurrentPlayback(take)
             } label: {
-                Label(isPlaying ? "Stop" : "Play Edited", systemImage: isPlaying ? "stop.fill" : "play.fill")
+                Label(isPlaying ? "Stop" : "Play", systemImage: isPlaying ? "stop.fill" : "play.fill")
                     .frame(minWidth: 120)
             }
             .buttonStyle(.flat)
-            .help("The whole take with your edits taken out, before cleaning")
+            .help(isPlaying ? "Stop" : "\(model.currentVersion(of: take).playHelp) (Space pauses)")
             Button(action: next) {
                 Label("Next: Clean", systemImage: "arrow.right")
                     .labelStyle(TrailingIconLabelStyle())

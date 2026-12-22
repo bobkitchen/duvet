@@ -16,6 +16,10 @@ struct EditTab: View {
     @AppStorage("tidyStrength") private var strength: Tidy.Strength = .normal
     /// Found changes ticked for Remove Selected, by item id.
     @State private var ticked: Set<String> = []
+    /// Whether the list of what was removed is open, once nothing is left to tidy.
+    @State private var showsRemoved = false
+
+    static let changeEditorID = "changeEditor"
 
     private var items: [TidyItem] { transcripts.items(for: take) }
     private var found: [TidyItem] { items.filter { $0.state == .found } }
@@ -40,18 +44,20 @@ struct EditTab: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if !requested {
-                startCard
-            } else if busy {
+            if busy {
                 busyCard
-            }
-            if (requested && !busy) || !removed.isEmpty {
+            } else if !found.isEmpty {
                 list
+            } else if requested || !removed.isEmpty {
+                doneCard
+            } else {
+                startCard
             }
             if let focusedItem {
                 ChangeEditor(take: take, item: focusedItem, context: context(focusedItem),
                              remove: { remove([focusedItem], keepOpen: true) },
                              putBack: { putBack(focusedItem) })
+                    .id(Self.changeEditorID)
             }
             wordsSection
         }
@@ -64,6 +70,7 @@ struct EditTab: View {
         .onChange(of: take.id) {
             transcripts.focused = nil
             ticked = []
+            showsRemoved = false
             model.wordSelection = nil
         }
     }
@@ -136,39 +143,88 @@ struct EditTab: View {
                         .font(.flatHeading)
                         .foregroundStyle(Color.flatInk)
                     note(subline)
-                    if let problem = ChatGPTAccount.shared.problem {
-                        HStack(spacing: 6) {
-                            Text(problem)
-                                .font(.flatMeta).foregroundStyle(Color.flatWarn)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Button("Manage Usage") { NSWorkspace.shared.open(ChatGPTAccount.manageUsageURL) }
-                                .buttonStyle(.link)
-                                .font(.flatMeta)
-                        }
-                    }
+                    problemNote
                 }
                 Spacer(minLength: 8)
-                if requested {
-                    strengthMenu
-                    Button("Tidy Up Again") { start() }
-                        .buttonStyle(.flatQuiet)
-                        .font(.system(size: 12, weight: .medium))
-                        .help("Look again, e.g. after changing how hard to look")
-                }
+                lookMenu
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 11)
-            if !items.isEmpty {
-                Hairline()
-                VStack(spacing: 0) {
-                    ForEach(items) { item in row(item) }
-                }
-                .padding(.vertical, 4)
-                Hairline()
-                footer
-            }
+            itemRows
         }
         .background(Color.flatFill, in: .rect(cornerRadius: 8))
+    }
+
+    @ViewBuilder
+    private var itemRows: some View {
+        Hairline()
+        VStack(spacing: 0) {
+            ForEach(items) { item in row(item) }
+        }
+        .padding(.vertical, 4)
+        Hairline()
+        footer
+    }
+
+    @ViewBuilder
+    private var problemNote: some View {
+        if let problem = ChatGPTAccount.shared.problem {
+            HStack(spacing: 6) {
+                Text(problem)
+                    .font(.flatMeta).foregroundStyle(Color.flatWarn)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Manage Usage") { NSWorkspace.shared.open(ChatGPTAccount.manageUsageURL) }
+                    .buttonStyle(.link)
+                    .font(.flatMeta)
+            }
+        }
+    }
+
+    /// Nothing left to decide: one line, so the words have the room.
+    private var doneCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        if requested || !removed.isEmpty {
+                            Image(systemName: "checkmark").foregroundStyle(Color.flatGood)
+                                .font(.system(size: 11, weight: .semibold))
+                                .accessibilityHidden(true)
+                        }
+                        Text(requested ? headline : removedSummary)
+                            .font(.flatHeading)
+                            .foregroundStyle(Color.flatInk)
+                    }
+                    if requested || needsCleaning { note(subline) }
+                    problemNote
+                }
+                Spacer(minLength: 8)
+                if !removed.isEmpty {
+                    Button(showsRemoved ? "Hide" : "Show") { showsRemoved.toggle() }
+                        .buttonStyle(.flatQuiet)
+                        .font(.system(size: 12, weight: .medium))
+                        .help(showsRemoved ? "Hide what was removed" : "List what was removed, to hear it or put it back")
+                        .accessibilityLabel(showsRemoved ? "Hide what was removed" : "Show what was removed")
+                }
+                lookMenu
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            if showsRemoved, !removed.isEmpty { itemRows }
+        }
+        .background(Color.flatFill, in: .rect(cornerRadius: 8))
+    }
+
+    private var removedSummary: String {
+        // Cuts in a part trimmed off no longer count.
+        let kept = TranscriptStore.keptRange(of: take)
+        let inside = removed.filter { $0.range.upperBound > kept.lowerBound && $0.range.lowerBound < kept.upperBound }
+        return String(format: "%d removed, %.1f s shorter", inside.count, inside.reduce(0) { $0 + $1.length })
+    }
+
+    /// The cleaned copy was made before the latest edits.
+    private var needsCleaning: Bool {
+        (model.cleanedInfo[take.fileName] ?? nil) != nil && model.cutsChangedSinceCleaning(take)
     }
 
     private var headline: String {
@@ -185,31 +241,32 @@ struct EditTab: View {
             parts.append(strength == .thorough ? "Nothing stood out." : "Nothing stood out. Thorough looks harder.")
         }
         if !removed.isEmpty {
-            let saved = removed.reduce(0) { $0 + $1.length }
-            parts.append(String(format: "%@ removed, %.1f s shorter.", removed.count == 1 ? "1" : "\(removed.count)", saved))
-            if (model.cleanedInfo[take.fileName] ?? nil) != nil, model.cutsChangedSinceCleaning(take) {
-                parts.append("Clean again in step 2 to put them in the cleaned copy.")
-            }
+            if requested { parts.append(removedSummary + ".") }
+            if needsCleaning { parts.append("Clean again in step 2 to put them in the cleaned copy.") }
         }
         return parts.joined(separator: " ")
     }
 
-    private var strengthMenu: some View {
+    /// Tidy Up again, choosing how hard to look.
+    private var lookMenu: some View {
         Menu {
-            ForEach(Tidy.Strength.allCases, id: \.self) { option in
-                Button {
-                    strength = option
-                } label: {
-                    if option == strength { Label(option.title, systemImage: "checkmark") } else { Text(option.title) }
+            Section("How hard to look") {
+                ForEach(Tidy.Strength.allCases, id: \.self) { option in
+                    Button {
+                        strength = option
+                        start()
+                    } label: {
+                        if option == strength { Label(option.title, systemImage: "checkmark") } else { Text(option.title) }
+                    }
                 }
             }
         } label: {
-            Text("Look: \(strength.title)")
+            Text(requested ? "Look Again" : "Tidy Up")
                 .font(.system(size: 12, weight: .medium))
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .help("How hard Tidy Up looks: Gentle finds only the obvious, Thorough also short pauses and breaths")
+        .help("Gentle finds only the obvious; Thorough also short pauses and breaths")
     }
 
     private func row(_ item: TidyItem) -> some View {

@@ -12,6 +12,7 @@ struct ContentView: View {
     @State private var dropTargeted = false
     @State private var spaceMonitor: Any?
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.undoManager) private var undoManager
 
     /// The recording rail's width while the editor is showing.
     static let railWidth: CGFloat = 300
@@ -45,6 +46,7 @@ struct ContentView: View {
         .overlay(alignment: .bottom) { NoticeStack() }
         .overlay { CountdownOverlay() }
         // A new take opens at step 1, Edit.
+        .onChange(of: undoManager, initial: true) { model.undoManager = undoManager }
         .onChange(of: model.isTakeInProgress) { _, inProgress in
             if !inProgress { editorTab = .edit }
         }

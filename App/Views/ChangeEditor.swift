@@ -258,7 +258,7 @@ struct ChangeEditor: View {
                 if let range = dragging {
                     commit(range)
                 } else if abs(value.translation.width) < 3 {
-                    model.play(take, at: seconds(value.location.x, width))
+                    model.play(take, at: seconds(value.location.x, width), original: true)
                 }
                 dragging = nil
                 draggingEnd = nil

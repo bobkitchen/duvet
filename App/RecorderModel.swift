@@ -543,21 +543,94 @@ final class RecorderModel {
     }
 
     func setOptions(_ options: CleanOptions, for take: Take) {
+        let previous = self.options(for: take)
+        guard options != previous else { return }
         pendingOptions[take.fileName] = options == appliedOptions(for: take) ? nil : options
+        // A drag along a slider sets many values; one undo takes it back.
+        let now = Date.now
+        let isSameDrag = !isUndoingOrRedoing && lastOptionsEdit?.takeID == take.id
+            && now.timeIntervalSince(lastOptionsEdit?.at ?? .distantPast) < 0.6
+        if !isSameDrag {
+            registerUndo("Sound Settings", for: take) { $0.setOptions(previous, for: $1) }
+        }
+        lastOptionsEdit = isUndoingOrRedoing ? nil : (take.id, now)
+    }
+
+    // MARK: Undo
+
+    /// The main window's, so Edit > Undo takes back edits. Set by ContentView.
+    @ObservationIgnored weak var undoManager: UndoManager?
+    /// One per take, so a trashed take's edits can be forgotten.
+    @ObservationIgnored private var undoTargets: [UUID: UndoTarget] = [:]
+    @ObservationIgnored private var lastOptionsEdit: (takeID: UUID, at: Date)?
+
+    private final class UndoTarget {}
+
+    private var isUndoingOrRedoing: Bool {
+        undoManager.map { $0.isUndoing || $0.isRedoing } ?? false
+    }
+
+    /// Registers how to take back a change to `take`. `undo` gets the take as
+    /// it is by then, selected so the change can be seen. Going through the
+    /// same setter again is what makes redo work.
+    private func registerUndo(_ name: String, for take: Take, _ undo: @escaping @MainActor (RecorderModel, Take) -> Void) {
+        lastOptionsEdit = nil
+        guard let undoManager else { return }
+        let id = take.id
+        let target = undoTargets[id] ?? UndoTarget()
+        undoTargets[id] = target
+        undoManager.registerUndo(withTarget: target) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let take = self.takes.first(where: { $0.id == id }) else { return }
+                self.selectedTakeID = id
+                undo(self, take)
+            }
+        }
+        if !isUndoingOrRedoing { undoManager.setActionName(name) }
+    }
+
+    private func forgetUndo(for take: Take) {
+        guard let target = undoTargets.removeValue(forKey: take.id) else { return }
+        undoManager?.removeAllActions(withTarget: target)
+    }
+
+    /// Makes a change to a take's cuts or trim. A version that no longer
+    /// matches stops playing; the edited take carries on from the same place.
+    private func edit(_ take: Take, _ change: () throws -> Void) -> Bool {
+        let resume = isPlayingEdited(take) && !player.isPaused ? playhead(for: take) : nil
+        let isStale = isPlayingEdited(take) || player.playingID == take.cleanedPlaybackID
+        do {
+            try change()
+        } catch {
+            fail(error)
+            reloadTakes()
+            return false
+        }
+        reloadTakes()
+        if isStale {
+            player.stop()
+            if let resume, let current = takes.first(where: { $0.id == take.id }), keptRange(of: current).contains(resume) {
+                play(current, at: resume)
+            }
+        }
+        return true
     }
 
     /// Drops changes not yet applied to the take: its settings, and its
     /// trim if it was cleaned with another.
     func revertOptions(for take: Take) {
-        pendingOptions[take.fileName] = nil
+        lastOptionsEdit = nil
+        setOptions(appliedOptions(for: take), for: take)
         if trimChangedSinceCleaning(take) { setTrim((cleanedInfo[take.fileName] ?? nil)?.trim, for: take) }
         if cutsChangedSinceCleaning(take) { setCuts((cleanedInfo[take.fileName] ?? nil)?.cuts, for: take) }
-        if soundsChangedSinceCleaning(take), let info = cleanedInfo[take.fileName] ?? nil, var sounds = take.sounds {
+        if soundsChangedSinceCleaning(take), let info = cleanedInfo[take.fileName] ?? nil, let sounds = take.sounds {
             // Copies cleaned before sounds were found removed none.
             let removed = Set(info.removedSounds ?? [])
-            for index in sounds.indices { sounds[index].remove = removed.contains(sounds[index].id) }
-            setSounds(sounds, for: take)
+            for sound in sounds where sound.remove != removed.contains(sound.id) {
+                setRemove(!sound.remove, sound: sound, in: take)
+            }
         }
+        undoManager?.setActionName("Revert")
     }
 
     /// True if the take has a cleaned copy and its settings or trim have
@@ -604,12 +677,13 @@ final class RecorderModel {
 
     /// Sets a take's cuts. The recording is untouched.
     func setCuts(_ cuts: [TakeCut]?, for take: Take) {
-        do {
-            try store.setCuts(take, to: cuts)
-        } catch {
-            fail(error)
+        let previous = (takes.first { $0.id == take.id } ?? take).cuts
+        let before = previous?.count ?? 0, after = cuts?.count ?? 0
+        guard Set(previous ?? []) != Set(cuts ?? []),
+              edit(take, { try store.setCuts(take, to: cuts) }) else { return }
+        registerUndo(after > before ? "Remove" : after < before ? "Put Back" : "Adjust Edges", for: take) {
+            $0.setCuts(previous, for: $1)
         }
-        reloadTakes()
     }
 
     /// Words selected in the Edit tab, ready to remove.
@@ -665,12 +739,9 @@ final class RecorderModel {
 
     /// Sets or clears (nil) a take's trim. The recording is untouched.
     func setTrim(_ trim: TakeTrim?, for take: Take) {
-        do {
-            try store.setTrim(take, to: trim)
-        } catch {
-            fail(error)
-        }
-        reloadTakes()
+        let previous = (takes.first { $0.id == take.id } ?? take).trim
+        guard previous != trim, edit(take, { try store.setTrim(take, to: trim) }) else { return }
+        registerUndo("Trim", for: take) { $0.setTrim(previous, for: $1) }
     }
 
     /// Trims the take to just before its first sound and just after its
@@ -953,8 +1024,10 @@ final class RecorderModel {
     func setRemove(_ remove: Bool, sound: SoundEvent, in take: Take) {
         let take = takes.first { $0.id == take.id } ?? take
         guard var sounds = take.sounds, let index = sounds.firstIndex(where: { $0.id == sound.id }) else { return }
+        guard sounds[index].remove != remove else { return }
         sounds[index].remove = remove
         setSounds(sounds, for: take)
+        registerUndo(remove ? "Remove Sound" : "Keep Sound", for: take) { $0.setRemove(!remove, sound: sound, in: $1) }
     }
 
     /// Plays one sound in the original take, with a little either side.
@@ -1164,10 +1237,76 @@ final class RecorderModel {
     /// Plays the whole take as edited: trimmed, with every cut taken out,
     /// before any cleaning. Stops if already playing.
     func toggleEditedPlayback(_ take: Take) {
-        playEdited(take, id: take.editedPlaybackID, extra: nil) { total in
-            let from = self.keptStart(of: take, trim: take.trim)
-            return (from, min(total, take.trim?.endSeconds ?? total))
+        if isPlayingEdited(take) {
+            player.stop()
+            return
         }
+        playEdited(take, from: nil)
+    }
+
+    /// Plays the whole edited take from `seconds` of the recording, or from
+    /// its start.
+    private func playEdited(_ take: Take, from seconds: Double?) {
+        do {
+            mixPreview.stop()
+            let edited = try editedCopy(of: take)
+            editedPreviewMap = edited.map
+            try player.play(id: take.editedPlaybackID, url: edited.url, from: seconds.map(edited.map.edited(fromTake:)) ?? 0)
+        } catch {
+            fail(error)
+        }
+    }
+
+    /// The edited take last rendered for playing, kept until it changes so
+    /// moving along the waveform is instant.
+    @ObservationIgnored private var editedCopy: (take: UUID, trim: TakeTrim?, cuts: [TakeCut]?, url: URL, map: Cuts.Map)?
+
+    private func editedCopy(of take: Take) throws -> (url: URL, map: Cuts.Map) {
+        if let copy = editedCopy, copy.take == take.id, copy.trim == take.trim, copy.cuts == take.cuts,
+           FileManager.default.fileExists(atPath: copy.url.path) { return (copy.url, copy.map) }
+        let copy = try renderEdited(take, extra: nil, fileName: "duvet-edited.wav") { total in
+            (self.keptStart(of: take, trim: take.trim), min(total, take.trim?.endSeconds ?? total))
+        }
+        editedCopy = (take.id, take.trim, take.cuts, copy.url, copy.map)
+        return copy
+    }
+
+    // MARK: Playing a take
+
+    /// What Play plays: the take as it stands now.
+    enum Version {
+        case cleaned, edited, original
+    }
+
+    /// The cleaned copy while it still matches the edits, otherwise the
+    /// recording with the edits taken out, otherwise just the recording.
+    func currentVersion(of take: Take) -> Version {
+        if isCleaned(take), !trimChangedSinceCleaning(take), !cutsChangedSinceCleaning(take) { return .cleaned }
+        return take.trim != nil || !(take.cuts ?? []).isEmpty ? .edited : .original
+    }
+
+    /// True while any whole version of `take` is playing or paused.
+    func isPlaying(_ take: Take) -> Bool {
+        [take.id, take.cleanedPlaybackID, take.editedPlaybackID].contains(player.playingID)
+    }
+
+    /// Plays the take as it stands, or stops it.
+    func toggleCurrentPlayback(_ take: Take) {
+        if isPlaying(take) {
+            player.stop()
+            return
+        }
+        switch currentVersion(of: take) {
+        case .cleaned: toggleCleanedPlayback(take)
+        case .edited: toggleEditedPlayback(take)
+        case .original: togglePlayback(take)
+        }
+    }
+
+    /// The part of the recording the take keeps.
+    private func keptRange(of take: Take) -> ClosedRange<Double> {
+        let start = keptStart(of: take, trim: take.trim)
+        return start...max(start, take.trim?.endSeconds ?? .infinity)
     }
 
     private func playEdited(_ take: Take, id: UUID, extra: ClosedRange<Double>?,
@@ -1178,23 +1317,30 @@ final class RecorderModel {
         }
         do {
             mixPreview.stop()
-            let rate = CleanRenderer.sampleRate
-            let samples = try CleanRenderer.readMono(store.url(for: take))
-            let total = Double(samples.count) / rate
-            let (from, to) = span(total)
-            let lower = Int(from * rate), upper = max(lower, Int(to * rate))
-            let cuts = ((take.cuts ?? []).map(\.seconds) + (extra.map { [$0] } ?? []))
-                .filter { $0.upperBound > from && $0.lowerBound < to }
-                .map { max($0.lowerBound, from)...min($0.upperBound, to) }
-            let ranges = cuts.map { Int(($0.lowerBound - from) * rate)..<Int(($0.upperBound - from) * rate) }
-            let edited = Cuts.apply(Array(samples[lower..<upper]), removing: ranges, sampleRate: rate)
-            let url = FileManager.default.temporaryDirectory.appending(path: "duvet-edited-preview.wav")
-            try WAVFile.write(edited, sampleRate: rate, to: url)
-            editedPreviewMap = Cuts.Map(origin: from, cuts: cuts)
-            try player.toggle(id: id, url: url)
+            let edited = try renderEdited(take, extra: extra, fileName: "duvet-edited-preview.wav", span: span)
+            editedPreviewMap = edited.map
+            try player.toggle(id: id, url: edited.url)
         } catch {
             fail(error)
         }
+    }
+
+    /// Writes part of the recording with the take's cuts, and `extra`, taken out.
+    private func renderEdited(_ take: Take, extra: ClosedRange<Double>?, fileName: String,
+                              span: (_ total: Double) -> (Double, Double)) throws -> (url: URL, map: Cuts.Map) {
+        let rate = CleanRenderer.sampleRate
+        let samples = try CleanRenderer.readMono(store.url(for: take))
+        let total = Double(samples.count) / rate
+        let (from, to) = span(total)
+        let lower = Int(from * rate), upper = max(lower, Int(to * rate))
+        let cuts = ((take.cuts ?? []).map(\.seconds) + (extra.map { [$0] } ?? []))
+            .filter { $0.upperBound > from && $0.lowerBound < to }
+            .map { max($0.lowerBound, from)...min($0.upperBound, to) }
+        let ranges = cuts.map { Int(($0.lowerBound - from) * rate)..<Int(($0.upperBound - from) * rate) }
+        let edited = Cuts.apply(Array(samples[lower..<upper]), removing: ranges, sampleRate: rate)
+        let url = FileManager.default.temporaryDirectory.appending(path: fileName)
+        try WAVFile.write(edited, sampleRate: rate, to: url)
+        return (url, Cuts.Map(origin: from, cuts: cuts))
     }
 
     /// Puts `new` in place of the cut `old`, e.g. after its edges are dragged.
@@ -1214,46 +1360,53 @@ final class RecorderModel {
         }
     }
 
-    /// Space bar: pauses or resumes the selected take, or starts it (the
-    /// cleaned copy if there is one).
+    /// Space bar: pauses or resumes the selected take, or starts it as it
+    /// stands now.
     func togglePlayPause() {
         guard let take = selectedTake, !isTakeInProgress else { return }
         if mixPreview.state != .idle, mixPreview.takeID == take.id {
             mixPreview.stop()
             return
         }
-        if player.playingID == take.id || player.playingID == take.cleanedPlaybackID {
+        if isPlaying(take) {
             if player.isPaused { player.resume() } else { player.pause() }
             return
         }
-        if isCleaned(take) { toggleCleanedPlayback(take) } else { togglePlayback(take) }
+        toggleCurrentPlayback(take)
     }
 
-    /// Plays `take` from `seconds` along the recording: the version already
-    /// playing, or else the cleaned copy if there is one.
-    func play(_ take: Take, at seconds: Double) {
+    /// Set while the recording plays because it was asked for, so clicking
+    /// along the waveform stays with it.
+    @ObservationIgnored private var choseOriginal = false
+
+    /// Plays `take` from `seconds` along the recording, as it stands now.
+    /// Parts trimmed off, and `original`, play from the recording itself.
+    func play(_ take: Take, at seconds: Double, original: Bool = false) {
         do {
-            if player.playingID == take.id {
-                try player.play(id: take.id, url: store.url(for: take), from: seconds)
-                return
-            }
             mixPreview.stop()
-            let start = cleanedStart(of: take)
-            if isCleaned(take), seconds >= start {
+            let staysOriginal = original || (player.playingID == take.id && choseOriginal)
+            let version = staysOriginal || !keptRange(of: take).contains(seconds) ? .original : currentVersion(of: take)
+            switch version {
+            case .cleaned:
                 try player.play(id: take.cleanedPlaybackID, url: cleanedURL(for: take), from: cleanedMap(for: take).edited(fromTake: seconds))
-            } else {
+            case .edited:
+                playEdited(take, from: seconds)
+            case .original:
                 try player.play(id: take.id, url: store.url(for: take), from: seconds)
+                choseOriginal = staysOriginal
             }
         } catch {
             fail(error)
         }
     }
 
+    /// Plays or stops the recording itself, edits and all.
     func togglePlayback(_ take: Take) {
         do {
             mixPreview.stop()
             // From the voice: the room tone before it is kept out of sight.
             try player.toggle(id: take.id, url: store.url(for: take), startingAt: take.hiddenLeadSeconds)
+            choseOriginal = true
         } catch {
             fail(error)
         }
@@ -1261,7 +1414,7 @@ final class RecorderModel {
 
     func rename(_ take: Take, to name: String) {
         do {
-            if player.playingID == take.id || player.playingID == take.cleanedPlaybackID { player.stop() }
+            if isPlaying(take) { player.stop() }
             let cleaned = cleanedFiles(forFileName: take.fileName)
             let renamed = try store.rename(take, to: name)
             if let pending = pendingOptions.removeValue(forKey: take.fileName) {
@@ -1281,7 +1434,7 @@ final class RecorderModel {
     }
 
     func moveToTrash(_ take: Take) {
-        if player.playingID == take.id || player.playingID == take.cleanedPlaybackID { player.stop() }
+        if isPlaying(take) { player.stop() }
         // Where each file went, so Undo can put it back.
         var moved: [(from: URL, to: URL)] = []
         func trash(_ url: URL) throws {
@@ -1293,6 +1446,7 @@ final class RecorderModel {
             let cleaned = cleanedFiles(forFileName: take.fileName).map(\.url) + retiredStudioFiles(forFileName: take.fileName)
             try store.delete(take) { url in try trash(url) }
             for url in cleaned { try? trash(url) }
+            forgetUndo(for: take)
         } catch {
             fail(error)
         }
