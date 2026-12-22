@@ -217,7 +217,7 @@ final class AssistantTools {
         }
 
         await server.addTool(tool("export", "Export",
-            "Writes the take's export files into Music/Duvet/Exports, as the Export window would, and returns their paths. Presets: send (an M4A to send someone), editor (WAV files for an editor, with the original), or custom with your own format.",
+            "Writes the take's export files into Music/Duvet/Exports, as the Export window would, and returns their paths. Presets: send (an M4A to send someone), editor (a WAV at broadcast loudness, -23 LUFS, for an editor to mix). format changes the file type.",
             ["take": take,
              "preset": ["type": "string", "enum": ["send", "editor"]],
              "format": ["type": "string", "enum": .array(ExportFormat.allCases.map { Value.string($0.rawValue) })]]),
@@ -836,8 +836,8 @@ final class AssistantTools {
         defer { model.exportSettings = saved }
         if let preset = args.preset { model.exportSettings.preset = preset }
         if let format = args.format {
-            model.exportSettings.preset = .custom
-            model.exportSettings.format = format
+            if args.preset == nil { model.exportSettings.preset = format == .m4a ? .send : .editor }
+            model.exportSettings.choices.format = format
         }
         let folder = model.store.folder.appendingPathComponent("Exports", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

@@ -9,15 +9,9 @@ struct SoundSection: View {
     @Binding var options: CleanOptions
     @AppStorage("showsFineTune") private var showsFineTune = false
 
-    private var isAtStart: Bool { options == CleanOptions(style: options.style) }
-
     var body: some View {
         SectionHeader("Sound") {
-            Button("Reset") { model.resetOptions(for: take) }
-                .buttonStyle(.flatQuiet)
-                .font(.system(size: 12, weight: .medium))
-                .disabled(isAtStart)
-                .help("Put every sound setting back to how it starts. Your edits and the quality stay.")
+            SoundMenu(take: take)
         }
         ReductionSlider(
             title: "Background noise", detail: "Hum, hiss, fans and traffic",
@@ -117,7 +111,7 @@ struct SoundSection: View {
         Hairline()
         Setting(
             "Loudness",
-            detail: "Loud suits phones in noisy places; Broadcast suits an editor mixing with music",
+            detail: "How loud the take plays, and is when you send it. Loud suits phones in noisy places.",
             help: "Broadcast is −23 LUFS (EBU R128), Standard −16 LUFS, Loud −14 LUFS. Peaks stay below −1 dBTP in every case."
         ) {
             FlatSegmentedPicker(label: "Loudness", selection: $options.loudness, options: CleanOptions.Loudness.allCases) { $0.title }

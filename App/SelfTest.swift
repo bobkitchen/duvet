@@ -45,12 +45,12 @@ enum SelfTest {
         var cases: [(String, ExportSettings)] = []
         var send = ExportSettings(); send.preset = .send
         cases.append(("send", send))
-        var editor = ExportSettings(); editor.preset = .editor; editor.parts = Set(ExportPart.allCases)
+        var editor = ExportSettings(); editor.preset = .editor; editor.choices.parts = Set(ExportPart.allCases)
         cases.append(("editor", editor))
         for format in ExportFormat.allCases {
             for encoding in format.encodings.isEmpty ? [PCMEncoding.int24] : format.encodings {
-                var custom = ExportSettings(); custom.preset = .custom
-                custom.format = format; custom.encoding = encoding; custom.parts = [.cleaned]; custom.settingsFile = false
+                var custom = ExportSettings(); custom.preset = .editor
+                custom.choices.format = format; custom.choices.encoding = encoding
                 cases.append(("\(format.rawValue)-\(encoding.rawValue)", custom))
             }
         }
@@ -61,6 +61,8 @@ enum SelfTest {
                 model.exportSettings = settings
                 for url in try await model.export(take, to: folder) { report("EXPORTED \(url.path)") }
             }
+            // Quitting doesn't run the defer.
+            model.exportSettings = saved
             report("EXPORT-TEST OK")
             NSApp.terminate(nil)
         } catch {
@@ -109,6 +111,7 @@ enum SelfTest {
             }
         }
         report("IMPORT-TEST DONE")
+        model.exportSettings = saved
         NSApp.terminate(nil)
     }
 
@@ -203,10 +206,10 @@ enum SelfTest {
 
                 try? FileManager.default.removeItem(at: output)
                 try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-                var settings = ExportSettings(); settings.preset = .editor; settings.parts = [.stems, .unmastered]
+                var settings = ExportSettings(); settings.preset = .editor; settings.choices.parts = [.stems, .unmastered]
                 let job = Exporter.Job(
                     takeName: "Split Test", createdAt: .now, original: source, take: take, cleaned: nil,
-                    style: .clean, options: CleanOptions(style: .clean), settings: settings, folder: output
+                    options: CleanOptions(style: .clean), settings: settings, folder: output
                 )
                 for url in try Exporter.run(job) { lines.append("EXPORTED \(url.lastPathComponent)") }
                 return lines

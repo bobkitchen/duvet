@@ -509,10 +509,9 @@ final class RecorderModel {
 
     var selectedTake: Take? { takes.first { $0.id == selectedTakeID } }
 
-    /// The last settings chosen, remembered on this Mac. A new take starts
-    /// from these.
-    private(set) var lastOptions: CleanOptions = RecorderModel.startingOptions() {
-        didSet { Self.save(lastOptions, key: Self.lastOptionsKey) }
+    /// The sounds saved on this Mac, and the one new takes start with.
+    var sounds: SoundLibrary = RecorderModel.savedSounds() {
+        didSet { if sounds != oldValue { Self.save(sounds, key: Self.soundsKey) } }
     }
 
     /// The settings wanted for a take while its cleaned copy was made with
@@ -522,25 +521,25 @@ final class RecorderModel {
         didSet { Self.save(pendingOptions, key: Self.pendingOptionsKey) }
     }
 
-    // "cleanOptions" is the key of the single shared set used before
-    // settings were per take, so earlier choices carry over.
+    // "cleanOptions" held the last settings used, which new takes started
+    // from before sounds could be saved by name.
     private static let lastOptionsKey = "cleanOptions"
+    private static let soundsKey = "sounds"
     private static let pendingOptionsKey = "pendingCleanOptions"
     private static let bestByDefaultKey = "bestQualityByDefault"
 
-    /// Natural used to be the starting style. Now takes play that way at
-    /// once and move to Best by themselves, so everyone starts from Best;
-    /// choosing Fast after that is remembered.
-    private static func startingOptions() -> CleanOptions {
-        var options = load(CleanOptions.self, key: lastOptionsKey) ?? CleanOptions()
+    private static func savedSounds() -> SoundLibrary {
+        if let sounds = load(SoundLibrary.self, key: soundsKey) { return sounds }
+        var last = load(CleanOptions.self, key: lastOptionsKey)
+        // Never opened since Best became the starting quality.
         if !UserDefaults.standard.bool(forKey: bestByDefaultKey) {
-            UserDefaults.standard.set(true, forKey: bestByDefaultKey)
-            options.style = .clean
+            last?.style = .clean
             // The Voice slider is gone, so a lowered voice couldn't be put back.
-            options.mix.voice.levelDB = 0
-            save(options, key: lastOptionsKey)
+            last?.mix.voice.levelDB = 0
         }
-        return options
+        let sounds = SoundLibrary(lastUsed: last)
+        save(sounds, key: soundsKey)
+        return sounds
     }
 
     private static func load<T: Decodable>(_ type: T.Type, key: String) -> T? {
@@ -552,9 +551,9 @@ final class RecorderModel {
     }
 
     /// What the take's cleaned copy was made with, or for a take not yet
-    /// cleaned, the last settings used.
+    /// cleaned, those new takes start with.
     func appliedOptions(for take: Take) -> CleanOptions {
-        (cleanedInfo[take.fileName] ?? nil)?.options ?? lastOptions
+        (cleanedInfo[take.fileName] ?? nil)?.options ?? sounds.starting.options
     }
 
     /// The take's settings as the panel shows them: changes not yet applied
@@ -566,8 +565,7 @@ final class RecorderModel {
     func setOptions(_ options: CleanOptions, for take: Take) {
         let previous = self.options(for: take)
         guard options != previous else { return }
-        pendingOptions[take.fileName] = isCleaned(take) && options == appliedOptions(for: take) ? nil : options
-        lastOptions = options
+        want(options, for: take)
         // A drag along a slider sets many values; one undo takes it back.
         let now = Date.now
         let isSameDrag = !isUndoingOrRedoing && lastOptionsEdit?.takeID == take.id
@@ -576,9 +574,14 @@ final class RecorderModel {
             registerUndo("Sound Settings", for: take) { $0.setOptions(previous, for: $1) }
         }
         lastOptionsEdit = isUndoingOrRedoing ? nil : (take.id, now)
-        // Asked for again, so worth another try.
-        if options.style == .clean, previous.style != .clean { cannotImprove[take.id] = nil }
         updateResult(for: take)
+    }
+
+    /// Notes the settings, for the next render to pick up.
+    private func want(_ options: CleanOptions, for take: Take) {
+        // Asked for again, so worth another try.
+        if options.style == .clean, self.options(for: take).style != .clean { cannotImprove[take.id] = nil }
+        pendingOptions[take.fileName] = isCleaned(take) && options == appliedOptions(for: take) ? nil : options
     }
 
     /// Puts the take's sound settings back to how they start. The quality
@@ -589,12 +592,56 @@ final class RecorderModel {
         undoManager?.setActionName("Reset Sound")
     }
 
+    // MARK: Named sounds
+
+    func useSound(_ sound: NamedSound, for take: Take) {
+        guard sound.options != options(for: take) else { return }
+        lastOptionsEdit = nil
+        setOptions(sound.options, for: take)
+        lastOptionsEdit = nil
+        undoManager?.setActionName("Use \u{201C}\(sound.name)\u{201D}")
+    }
+
+    /// Gives other takes the settings `options`, with one undo for them all.
+    func useOptions(_ options: CleanOptions, for ids: Set<UUID>) {
+        setOptions(Dictionary(uniqueKeysWithValues: ids.map { ($0, options) }))
+        undoManager?.setActionName("Use Sound on Other Takes")
+    }
+
+    private func setOptions(_ wanted: [UUID: CleanOptions]) {
+        var previous: [UUID: CleanOptions] = [:]
+        for (id, options) in wanted {
+            guard let take = takes.first(where: { $0.id == id }) else { continue }
+            previous[id] = self.options(for: take)
+            want(options, for: take)
+        }
+        lastOptionsEdit = nil
+        undoManager?.registerUndo(withTarget: severalTakesUndo) { [weak self] _ in
+            MainActor.assumeIsolated { self?.setOptions(previous) }
+        }
+        // One at a time, so many long takes don't fill the memory. A take
+        // that's opened meanwhile is done right away.
+        let earlier = severalTakesTask
+        severalTakesTask = Task {
+            await earlier?.value
+            let opened = selectedTakeID
+            for id in previous.keys.sorted(by: { a, b in a == opened && b != opened }) {
+                guard let take = takes.first(where: { $0.id == id }) else { continue }
+                updateResult(for: take)
+                await resultTasks[id]?.value
+            }
+        }
+    }
+
     // MARK: Undo
 
     /// The main window's, so Edit > Undo takes back edits. Set by ContentView.
     @ObservationIgnored weak var undoManager: UndoManager?
     /// One per take, so a trashed take's edits can be forgotten.
     @ObservationIgnored private var undoTargets: [UUID: UndoTarget] = [:]
+    /// For changes to several takes at once.
+    @ObservationIgnored private let severalTakesUndo = UndoTarget()
+    @ObservationIgnored private var severalTakesTask: Task<Void, Never>?
     @ObservationIgnored private var lastOptionsEdit: (takeID: UUID, at: Date)?
 
     private final class UndoTarget {}
@@ -862,14 +909,13 @@ final class RecorderModel {
         return shareURL(for: take)
     }
 
-    /// The settings an export uses for an unmastered clean, and whose style
-    /// names the files: what made the cleaned copy, or for a take not yet
+    /// The settings an export uses for an unmastered clean: what made the cleaned copy, or for a take not yet
     /// cleaned, what the panel shows.
     func exportOptions(for take: Take) -> CleanOptions {
         isCleaned(take) ? appliedOptions(for: take) : options(for: take)
     }
 
-    func exportJob(for take: Take, to folder: URL) -> Exporter.Job {
+    private func exportJob(for take: Take, settings: ExportSettings, to folder: URL) -> Exporter.Job {
         let options = exportOptions(for: take)
         let cleaned: (wav: URL, info: CleanedInfo?)? = isCleaned(take)
             ? (cleanedURL(for: take).resolvingSymlinksInPath(), cleanedInfo[take.fileName] ?? nil)
@@ -880,19 +926,38 @@ final class RecorderModel {
             original: store.url(for: take).resolvingSymlinksInPath(),
             take: take,
             cleaned: cleaned,
-            style: cleanedStyles[take.fileName] ?? options.style,
             options: options,
-            settings: exportSettings,
+            settings: settings,
             folder: folder
         )
     }
 
-    /// Writes the take's export files into `folder` and returns them.
-    func export(_ take: Take, to folder: URL) async throws -> [URL] {
-        let job = exportJob(for: take, to: folder)
-        if job.settings.resolvedParts.contains(.unmastered), let needed = model(for: job.options.style), !needed.isReady {
+    /// Whether Best quality is being worked out for the take, or waits its turn.
+    func isImproving(_ take: Take) -> Bool {
+        improving[take.id] != nil || improveQueue.contains(take.id)
+    }
+
+    /// Writes the take's export files into `folder` and returns them. Waits
+    /// for the result to catch up with the take's settings and edits first,
+    /// and with `waitingForBest` for Best quality too.
+    func export(_ take: Take, to folder: URL, waitingForBest: Bool = false) async throws -> [URL] {
+        let settings = exportSettings, id = take.id
+        if settings.parts.contains(.cleaned) {
+            failedGoal[id] = nil
+            updateResult(for: take)
+            while resultTasks[id] != nil || (waitingForBest && isImproving(take)) {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        guard let take = takes.first(where: { $0.id == id }) else { throw Exporter.ExportError.takeGone }
+        if settings.parts.contains(.cleaned), failedGoal[id] == goal(for: take) {
+            throw Exporter.ExportError.noResult(resultProblem[id])
+        }
+        let job = exportJob(for: take, settings: settings, to: folder)
+        if settings.parts.contains(.unmastered), let needed = model(for: job.options.style), !needed.isReady {
             throw CleanRenderer.RenderError.modelMissing(job.options.style)
         }
+        try Task.checkCancellation()
         return try await Task.detached(priority: .userInitiated) {
             try Exporter.run(job)
         }.value
@@ -935,7 +1000,7 @@ final class RecorderModel {
     @ObservationIgnored private var resultTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var askedAgain: Set<UUID> = []
     /// Takes waiting for Best quality, which is worked out one at a time.
-    @ObservationIgnored private var improveQueue: [UUID] = []
+    private var improveQueue: [UUID] = []
     @ObservationIgnored private var improveTask: Task<Void, Never>?
     /// What was asked for when it failed, so it isn't tried again until
     /// something changes.

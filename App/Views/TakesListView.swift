@@ -9,6 +9,8 @@ struct TakesListView: View {
     @Environment(RecorderModel.self) private var model
     @State private var renaming: Take?
     @State private var newName = ""
+    /// Not enough room for a row of buttons beside a take's name.
+    @State private var isNarrow = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -52,7 +54,7 @@ struct TakesListView: View {
                 ScrollView {
                     LazyVStack(spacing: 2) {
                         ForEach(model.takes) { take in
-                            TakeRow(take: take, isSelected: model.selectedTakeID == take.id, onRename: { startRenaming(take) })
+                            TakeRow(take: take, isSelected: model.selectedTakeID == take.id, isNarrow: isNarrow, onRename: { startRenaming(take) })
                                 .onTapGesture { model.selectedTakeID = take.id }
                         }
                     }
@@ -64,6 +66,7 @@ struct TakesListView: View {
                 .onMoveCommand(perform: moveSelection)
             }
         }
+        .onGeometryChange(for: Bool.self) { $0.size.width < 260 } action: { isNarrow = $0 }
         .alert("Rename Take", isPresented: Binding(
             get: { renaming != nil },
             set: { if !$0 { renaming = nil } }
@@ -102,6 +105,7 @@ private struct TakeRow: View {
     @Environment(\.openWindow) private var openWindow
     let take: Take
     let isSelected: Bool
+    let isNarrow: Bool
     let onRename: () -> Void
     @State private var isHovered = false
 
@@ -204,7 +208,9 @@ private struct TakeRow: View {
 
     @ViewBuilder
     private var trailing: some View {
-        HStack(spacing: 6) {
+        // In a narrow column the buttons stack, and Trash is only in the menu.
+        let layout = isNarrow ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))
+        layout {
             if model.checkingWords.contains(take.id) {
                 ProgressView()
                     .controlSize(.mini)
@@ -237,14 +243,16 @@ private struct TakeRow: View {
             .fixedSize()
             .accessibilityLabel("More actions for \(take.name)")
 
-            Button { model.moveToTrash(take) } label: {
-                Image(systemName: "trash")
-                    .imageScale(.small)
-                    .frame(width: 16)
+            if !isNarrow {
+                Button { model.moveToTrash(take) } label: {
+                    Image(systemName: "trash")
+                        .imageScale(.small)
+                        .frame(width: 16)
+                }
+                .buttonStyle(.flatQuiet)
+                .help("Move to Trash. You can get it back from the Trash in Finder.")
+                .accessibilityLabel("Move \(take.name) to Trash")
             }
-            .buttonStyle(.flatQuiet)
-            .help("Move to Trash. You can get it back from the Trash in Finder.")
-            .accessibilityLabel("Move \(take.name) to Trash")
         }
         .buttonStyle(.flat)
         .controlSize(.small)

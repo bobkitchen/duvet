@@ -117,38 +117,63 @@ struct ExportTests {
 
     // MARK: Settings and names
 
-    @Test func presetsResolveToTheirFormats() {
+    @Test func whereItGoesDecidesTheRest() {
         var s = ExportSettings()
-        #expect(s.resolvedFormat == .m4a && s.resolvedEncoding == nil && s.resolvedParts == [.cleaned])
-        #expect(!s.broadcastMetadata && !s.resolvedSettingsFile)
+        #expect(s.format == .m4a && s.encoding == nil && s.parts == [.cleaned])
+        #expect(!s.broadcastMetadata && s.choices.loudness == nil && !s.isCustomised)
 
         s.preset = .editor
-        s.parts = [.original, .cleaned]
-        #expect(s.resolvedFormat == .wav && s.resolvedEncoding == .int24)
-        #expect(s.resolvedParts == [.cleaned, .original])
-        #expect(s.broadcastMetadata && s.resolvedSettingsFile)
-
-        s.preset = .custom
-        s.format = .flac
-        s.encoding = .float32
-        #expect(s.resolvedEncoding == .int24)                                       // FLAC holds no float
-        s.format = .m4a
-        #expect(s.resolvedEncoding == nil && !s.broadcastMetadata)
+        #expect(s.format == .wav && s.encoding == .int24 && s.parts == [.cleaned])
+        #expect(s.broadcastMetadata && s.choices.loudness == .broadcast && !s.isCustomised)
     }
 
-    @Test func settingsDecodeWithMissingOrUnknownFields() throws {
-        let decoded = try JSONDecoder().decode(ExportSettings.self, from: Data(#"{"preset":"editor","format":"mp3"}"#.utf8))
-        #expect(decoded.preset == .editor)
-        #expect(decoded.format == .wav)
-        #expect(decoded.parts == [.cleaned])
-        let s = ExportSettings()
+    @Test func optionsAreKeptForEachPlace() {
+        var s = ExportSettings()
+        s.preset = .editor
+        s.choices.format = .flac
+        s.choices.encoding = .float32
+        s.choices.parts = [.original, .cleaned]
+        #expect(s.encoding == .int24)                                       // FLAC holds no float
+        #expect(s.parts == [.cleaned, .original])
+        #expect(s.isCustomised)
+
+        s.preset = .send
+        #expect(s.format == .m4a && !s.isCustomised)
+
+        s.preset = .editor
+        #expect(s.format == .flac)
+        s.resetChoices()
+        #expect(s.format == .wav && !s.isCustomised)
+    }
+
+    @Test func settingsRoundTrip() throws {
+        var s = ExportSettings()
+        s.preset = .editor
+        s.choices.loudness = nil
+        s.choices.parts = [.stems]
         #expect(try JSONDecoder().decode(ExportSettings.self, from: JSONEncoder().encode(s)) == s)
     }
 
+    @Test func settingsFromBeforeOptionsStillLoad() throws {
+        func decode(_ json: String) throws -> ExportSettings {
+            try JSONDecoder().decode(ExportSettings.self, from: Data(json.utf8))
+        }
+        let editor = try decode(#"{"preset":"editor","format":"mp3","parts":["cleaned","original"],"settingsFile":true}"#)
+        #expect(editor.preset == .editor && editor.format == .wav && editor.parts == [.cleaned, .original])
+        #expect(!editor.choices.settingsFile && editor.choices.loudness == .broadcast)
+
+        let custom = try decode(#"{"preset":"custom","format":"alac","encoding":"int16","parts":["unmastered"],"settingsFile":true}"#)
+        #expect(custom.preset == .editor && custom.format == .alac && custom.encoding == .int16)
+        #expect(custom.parts == [.unmastered] && custom.choices.settingsFile && custom.choices.loudness == nil)
+
+        #expect(try decode("{}") == ExportSettings())
+    }
+
     @Test func fileNamesAreReadableAndUnique() {
-        #expect(ExportNaming.fileName(takeName: "Take 3", part: .cleaned, style: .natural, fileExtension: "wav") == "Take 3 – Cleaned (Natural).wav")
-        #expect(ExportNaming.fileName(takeName: "A/B: test", part: .original, style: .clean, fileExtension: "aif") == "A-B- test – Original.aif")
-        #expect(ExportNaming.fileName(takeName: "  ", part: .unmastered, style: .clean, fileExtension: "flac") == "Take – Unmastered (Deep).flac")
+        #expect(ExportNaming.fileName(takeName: "Take 3", part: .cleaned, fileExtension: "wav") == "Take 3.wav")
+        #expect(ExportNaming.fileName(takeName: "A/B: test", part: .original, fileExtension: "aif") == "A-B- test – Original.aif")
+        #expect(ExportNaming.fileName(takeName: "  ", part: .unmastered, fileExtension: "flac") == "Take – Before Loudness.flac")
+        #expect(ExportNaming.stemFileName(takeName: "Take 3", stem: .voice) == "Take 3 – Stem 2 Voice.wav")
         let existing: Set = ["Take 3 – Original.wav", "take 3 – original 2.WAV"]
         #expect(ExportNaming.unique("Take 3 – Original.wav", existing: existing) == "Take 3 – Original 3.wav")
         #expect(ExportNaming.unique("New.wav", existing: existing) == "New.wav")

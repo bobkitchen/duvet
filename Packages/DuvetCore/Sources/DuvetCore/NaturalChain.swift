@@ -269,18 +269,10 @@ public enum NaturalChain {
             lift.process(&x)
         }
 
-        // Loudness, then the limiter. Limiting lowers loudness, so the gain is
-        // corrected over a few rounds, always starting again from the
-        // unlimited signal. Past `maxLimitingDB` the limiter would squash the
-        // voice and add low-frequency distortion, so the take stays quieter
-        // than the target instead.
-        let limiter = TruePeakLimiter(ceilingDB: settings.truePeakCeilingDB - 0.1)
-        let unlimited = x
-        let available = settings.maxGainDB - totalGainDB
+        // Loudness, then the limiter.
         var reachedTarget = true
         var limitedDB = 0.0
         var stepDB = 0.0
-        let unlimitedLUFS = Loudness.integratedLUFS(unlimited, sampleRate: sampleRate)
         if !settings.mastering {
             // No loudness target: only keep the peaks under the ceiling.
             let peak = Loudness.truePeakDB(x)
@@ -288,26 +280,13 @@ public enum NaturalChain {
                 stepDB = settings.truePeakCeilingDB - peak
                 scale(&x, byDB: stepDB)
             }
-        } else if unlimitedLUFS.isFinite {
-            stepDB = settings.targetLUFS - unlimitedLUFS
-            if stepDB > available { stepDB = available; reachedTarget = false }
-            for round in 0..<8 {
-                x = unlimited
-                scale(&x, byDB: stepDB)
-                limitedDB = limiter.process(&x, sampleRate: sampleRate)
-                if limitedDB > settings.maxLimitingDB {
-                    // Back off by the excess and stop here.
-                    stepDB -= limitedDB - settings.maxLimitingDB
-                    x = unlimited
-                    scale(&x, byDB: stepDB)
-                    limitedDB = limiter.process(&x, sampleRate: sampleRate)
-                    reachedTarget = false
-                    break
-                }
-                let short = settings.targetLUFS - Loudness.integratedLUFS(x, sampleRate: sampleRate)
-                if abs(short) < 0.1 || !reachedTarget || round == 7 { break }
-                stepDB = min(stepDB + short, available)
-            }
+        } else {
+            let step = LoudnessStep(
+                targetLUFS: settings.targetLUFS, ceilingDB: settings.truePeakCeilingDB,
+                maxGainDB: settings.maxGainDB - totalGainDB, maxLimitingDB: settings.maxLimitingDB
+            )
+            let result = step.process(&x, sampleRate: sampleRate)
+            (stepDB, limitedDB, reachedTarget) = (result.gainDB, result.limitedDB, result.reachedTarget)
         }
         totalGainDB += stepDB
 

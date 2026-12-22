@@ -13,11 +13,16 @@ struct ContentView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.undoManager) private var undoManager
 
-    /// The recording rail's width while the editor is showing.
-    static let railWidth: CGFloat = 300
-    static let editorMinWidth: CGFloat = 460
+    /// The takes column's width while the editor is showing.
+    @AppStorage("takesWidth") private var takesWidth = Double(PaneSize.takes)
+    @State private var windowWidth: CGFloat = 1000
+
+    private var takesRange: ClosedRange<CGFloat> {
+        PaneSize.range(from: PaneSize.takesMin, in: windowWidth, leaving: PaneSize.editorMin + 1)
+    }
 
     var body: some View {
+        let railWidth = PaneSize.fit(takesWidth, takesRange)
         HStack(spacing: 0) {
             // The takes. Narrow, so the editor gets the room; full width when
             // the editor is hidden. Recording lives in the toolbar.
@@ -25,11 +30,16 @@ struct ContentView: View {
                 Hairline()
                 TakesListView()
             }
-            .frame(width: showsCleaningPanel ? Self.railWidth : nil)
+            .frame(width: showsCleaningPanel ? railWidth : nil)
             .frame(maxWidth: showsCleaningPanel ? nil : .infinity)
 
             if showsCleaningPanel {
-                Rectangle().fill(Color.flatLine).frame(width: 1)
+                DragDivider(
+                    direction: .leftRight, label: "Width of the takes column",
+                    size: railWidth, range: takesRange,
+                    onChange: { takesWidth = Double($0) },
+                    onReset: { takesWidth = Double(PaneSize.takes) }
+                )
                 VStack(spacing: 0) {
                     Hairline()
                     if model.isTakeInProgress {
@@ -38,14 +48,15 @@ struct ContentView: View {
                         CleaningPanel()
                     }
                 }
-                .frame(minWidth: Self.editorMinWidth, maxWidth: .infinity)
+                .frame(minWidth: PaneSize.editorMin, maxWidth: .infinity)
             }
         }
         .background(Color.flatWindow)
         .overlay(alignment: .bottom) { NoticeStack() }
         .overlay { CountdownOverlay() }
         .onChange(of: undoManager, initial: true) { model.undoManager = undoManager }
-        .frame(minWidth: showsCleaningPanel ? Self.railWidth + 1 + Self.editorMinWidth : 520, minHeight: 560)
+        .frame(minWidth: showsCleaningPanel ? PaneSize.takes + 1 + PaneSize.editorMin : 520, minHeight: 560)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
         .dropDestination(for: URL.self) { urls, _ in
             let files = urls.filter(RecorderModel.canImport)
             guard !files.isEmpty, !model.isTakeInProgress else { return false }

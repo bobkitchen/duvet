@@ -33,33 +33,64 @@ private struct TakeCleaningPanel: View {
     }
 
     /// Room for the words and the sound side by side.
-    @State private var isWide = true
+    private var isWide: Bool { panel.width >= Self.wideWidth }
     private static let wideWidth: CGFloat = 660
-    private static let soundWidth: CGFloat = 290
+
+    @State private var panel = CGSize(width: 700, height: 650)
+    /// The height of everything around the waveform and the page below it.
+    @State private var headerHeight: CGFloat = 60
+    @State private var footerHeight: CGFloat = 80
+    @AppStorage("waveformHeight") private var waveformHeight = Double(PaneSize.waveform)
+    @AppStorage("soundWidth") private var soundWidth = Double(PaneSize.sound)
+
+    private var soundRange: ClosedRange<CGFloat> {
+        PaneSize.range(from: PaneSize.soundMin, in: panel.width, leaving: PaneSize.wordsMin + 1)
+    }
+
+    /// The waveform's own ruler, padding and hairlines come to about 60.
+    private var waveformRange: ClosedRange<CGFloat> {
+        PaneSize.range(
+            from: PaneSize.waveformMin, in: panel.height,
+            leaving: headerHeight + footerHeight + 60 + PaneSize.pageMin
+        )
+    }
 
     var body: some View {
+        let waveform = PaneSize.fit(waveformHeight, waveformRange)
+        let soundColumn = PaneSize.fit(soundWidth, soundRange)
         VStack(spacing: 0) {
             // Stays put while the page below scrolls.
             VStack(alignment: .leading, spacing: 0) {
                 header
                     .padding(.bottom, 14)
-                TrimSection(take: take, showsControls: false, showsWords: false)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
+                TrimSection(take: take, showsControls: false, showsWords: false, height: waveform)
             }
             .padding(.horizontal, 20)
             .padding(.top, 18)
             .padding(.bottom, 12)
 
-            Hairline()
+            DragDivider(
+                direction: .upDown, label: "Height of the waveform",
+                size: waveform, range: waveformRange,
+                onChange: { waveformHeight = Double($0) },
+                onReset: { waveformHeight = Double(PaneSize.waveform) }
+            )
             HStack(spacing: 0) {
                 main
                 if isWide {
-                    Rectangle().fill(Color.flatLine).frame(width: 1)
+                    DragDivider(
+                        direction: .leftRight, label: "Width of the sound settings",
+                        size: soundColumn, range: soundRange, resizesNext: true,
+                        onChange: { soundWidth = Double($0) },
+                        onReset: { soundWidth = Double(PaneSize.sound) }
+                    )
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) { sound }
                             .padding(.horizontal, 16)
                             .padding(.bottom, 12)
                     }
-                    .frame(width: Self.soundWidth)
+                    .frame(width: soundColumn)
                 }
             }
 
@@ -68,8 +99,9 @@ private struct TakeCleaningPanel: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 14)
                 .padding(.bottom, 16)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerHeight = $0 }
         }
-        .onGeometryChange(for: Bool.self) { $0.size.width >= Self.wideWidth } action: { isWide = $0 }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { panel = $0 }
         // The model just arrived: move on to Best quality.
         .onChange(of: model.cleanModel.isReady) { model.updateResult(for: take) }
     }
