@@ -82,7 +82,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !CommandLine.arguments.contains(where: { $0.hasPrefix("--") && $0.hasSuffix("test") }) {
             assistants.start()
         }
-        if CommandLine.arguments.contains(SelfTest.scriptArgument) {
+        if CommandLine.arguments.contains(SelfTest.signInArgument) {
+            SelfTest.runSignIn()
+        } else if CommandLine.arguments.contains(SelfTest.scriptArgument) {
             Task { await SelfTest.runScript(model: model) }
         } else if CommandLine.arguments.contains(SelfTest.soundsArgument) {
             Task { await SelfTest.runSounds(model: model) }

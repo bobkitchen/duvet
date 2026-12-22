@@ -21,6 +21,23 @@ enum ClaudeDesktopExtension {
         }
     }
 
+    /// The app's version with the time as its last part: always newer than
+    /// the extension Claude already has, so setting up again replaces it.
+    static func version(at date: Date) -> String {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.timeZone = TimeZone(identifier: "UTC")
+        format.dateFormat = "yyyyMMddHHmm"
+        return Bundle.main.shortVersion.split(separator: ".").prefix(2).joined(separator: ".") + "." + format.string(from: date)
+    }
+
+    /// Brings Claude forward.
+    @MainActor
+    static func openClaude() {
+        guard let claude = claudeURL else { return }
+        NSWorkspace.shared.openApplication(at: claude, configuration: NSWorkspace.OpenConfiguration())
+    }
+
     /// Makes the extension and opens it in Claude.
     @MainActor
     static func install() async throws {
@@ -50,7 +67,7 @@ enum ClaudeDesktopExtension {
             "manifest_version": "0.3",
             "name": "duvet",
             "display_name": "Duvet",
-            "version": Bundle.main.shortVersion,
+            "version": version(at: Date()),
             "description": "See, hear and control Duvet: clean, trim and export your voice recordings.",
             "long_description": "Lets Claude see what Duvet is doing, look at and listen to your recordings, measure them, and use the same controls you do: cleaning, trim, one-off sounds, playback and export. Duvet opens itself when Claude needs it.",
             "author": ["name": "Bob Kitchen", "url": "https://github.com/bobkitchen/duvet"],

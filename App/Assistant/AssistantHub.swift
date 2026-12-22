@@ -51,6 +51,14 @@ final class AssistantHub {
     let model: RecorderModel
     @ObservationIgnored lazy var tools = AssistantTools(hub: self, model: model)
 
+    /// Where setting up Claude has got to, from the button in Settings.
+    enum ClaudeSetup: Equatable { case idle, opening, waiting, failed(String) }
+    private(set) var claudeSetup: ClaudeSetup = .idle
+    /// When Claude last connected, kept between launches.
+    private(set) var claudeLastConnected = UserDefaults.standard.object(forKey: AssistantHub.claudeKey) as? Date
+    private static let claudeKey = "claudeLastConnected"
+    @ObservationIgnored private var setupTask: Task<Void, Never>?
+
     @ObservationIgnored private var listener: NWListener?
     @ObservationIgnored private var servers: [UUID: Server] = [:]
     @ObservationIgnored private var watcher: Task<Void, Never>?
@@ -111,6 +119,8 @@ final class AssistantHub {
         for server in servers.values { Task { await server.stop() } }
         servers = [:]
         clients = []
+        activity = nil
+        cancelClaudeSetup()
         watcher?.cancel()
         watcher = nil
         if let url = Self.socketURL { try? FileManager.default.removeItem(at: url) }
@@ -142,14 +152,51 @@ final class AssistantHub {
         guard let name, !name.isEmpty, let index = clients.firstIndex(where: { $0.id == id }),
               clients[index].name != Self.friendlyName(name) else { return }
         clients[index].name = Self.friendlyName(name)
+        if clients[index].name == Self.claudeName { claudeConnected() }
     }
 
     /// Every Claude client (the app, its Code tab, Claude Code, its agent
     /// sessions) is one "Claude" to the person.
     static func friendlyName(_ name: String) -> String {
         let lower = name.lowercased()
-        if lower.contains("claude") || lower.hasPrefix("local-agent-mode") { return "Claude" }
+        if lower.contains("claude") || lower.hasPrefix("local-agent-mode") { return claudeName }
         return name
+    }
+
+    // MARK: Claude
+
+    private static let claudeName = "Claude"
+
+    var isClaudeConnected: Bool { clients.contains { $0.name == Self.claudeName } }
+
+    /// Opens Duvet's extension in Claude, then waits for Claude to connect,
+    /// which it does as soon as the person installs it.
+    func setUpClaude() {
+        setupTask?.cancel()
+        claudeSetup = .opening
+        setupTask = Task {
+            do {
+                try await ClaudeDesktopExtension.install()
+                guard !Task.isCancelled, claudeSetup == .opening else { return }
+                claudeSetup = .waiting
+                try await Task.sleep(for: .seconds(300))
+                claudeSetup = .failed("Claude didn't connect. Try again, and choose Install when Claude asks.")
+            } catch is CancellationError {
+            } catch {
+                claudeSetup = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    func cancelClaudeSetup() {
+        setupTask?.cancel()
+        claudeSetup = .idle
+    }
+
+    private func claudeConnected() {
+        cancelClaudeSetup()
+        claudeLastConnected = Date()
+        UserDefaults.standard.set(claudeLastConnected, forKey: Self.claudeKey)
     }
 
     /// The connected clients' names, each once: two Claude sessions show as

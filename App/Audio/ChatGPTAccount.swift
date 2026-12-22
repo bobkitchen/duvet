@@ -54,8 +54,10 @@ final class ChatGPTAccount {
     }
 
     private var session: Session? {
-        didSet { Keychain.save(session) }
+        didSet { saved = Keychain.save(session) }
     }
+    /// Whether the session is in the keychain, so the next launch has it too.
+    @ObservationIgnored private var saved = true
     @ObservationIgnored private var refreshing: Task<Session, Error>?
     @ObservationIgnored private var listener: CallbackListener?
 
@@ -75,6 +77,10 @@ final class ChatGPTAccount {
             let session = try await authorize()
             self.session = session
             phase = .signedIn(email: session.email)
+            if !saved { problem = "Your Mac didn't save this sign-in, so you'll need to sign in again next time you open Duvet." }
+            // The person is still in the browser: come back and show it worked.
+            _ = try? await NSWorkspace.shared.openApplication(
+                at: Bundle.main.bundleURL, configuration: NSWorkspace.OpenConfiguration())
         } catch is CancellationError {
             phase = session.map { .signedIn(email: $0.email) } ?? .signedOut
         } catch {
@@ -129,6 +135,15 @@ final class ChatGPTAccount {
     }
 
     func report(_ problem: String?) { self.problem = problem }
+
+    /// For the self-test: a made-up session, saved, read back and removed,
+    /// away from the real one.
+    static func keychainWorks() -> Bool {
+        let made = Session(clientID: "test", accessToken: "test", refreshToken: nil, expiresAt: Date(),
+                           scope: "", idToken: nil, email: "test@example.com")
+        defer { _ = Keychain.save(nil, account: "self-test") }
+        return Keychain.save(made, account: "self-test") && Keychain.load(account: "self-test")?.email == made.email
+    }
 
     // MARK: OAuth
 
@@ -500,21 +515,25 @@ private enum Keychain {
         kSecAttrAccount: "session",
     ]
 
-    static func load() -> ChatGPTAccount.Session? {
+    static func load(account: String = "session") -> ChatGPTAccount.Session? {
         var request = query
+        request[kSecAttrAccount] = account
         request[kSecReturnData] = true
         var result: AnyObject?
         guard SecItemCopyMatching(request as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
         return try? JSONDecoder().decode(ChatGPTAccount.Session.self, from: data)
     }
 
-    static func save(_ session: ChatGPTAccount.Session?) {
+    static func save(_ session: ChatGPTAccount.Session?, account: String = "session") -> Bool {
+        var query = query
+        query[kSecAttrAccount] = account
         SecItemDelete(query as CFDictionary)
-        guard let session, let data = try? JSONEncoder().encode(session) else { return }
+        guard let session else { return true }
+        guard let data = try? JSONEncoder().encode(session) else { return false }
         var item = query
         item[kSecValueData] = data
         item[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(item as CFDictionary, nil)
+        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
 }
 

@@ -59,8 +59,6 @@ private struct GeneralSettings: View {
                 if model.quality == .clean, !model.cleanModel.isReady { ModelRow(model: model.cleanModel) }
             }
             Hairline()
-            ChatGPTSection()
-            Hairline()
             SettingsSection("Updates") {
                 if updater.isAvailable {
                     @Bindable var updater = updater
@@ -80,75 +78,6 @@ private struct GeneralSettings: View {
             }
         }
         .padding(.vertical, 6)
-    }
-}
-
-// MARK: - ChatGPT
-
-/// Sign in with ChatGPT, so Tidy Up reads the words with a ChatGPT model.
-private struct ChatGPTSection: View {
-    @State private var account = ChatGPTAccount.shared
-    @State private var models: [ChatGPTReader.Model] = []
-    @State private var model = ChatGPTReader.chosenModel ?? ""
-
-    var body: some View {
-        SettingsSection("Reading your words") {
-            Text("Tidy Up reads what you said to find where you corrected yourself. Signed in with ChatGPT, it sends a recording's words (never the audio) to ChatGPT on your plan. Otherwise it uses Apple's on-device model.")
-                .font(.flatMeta).foregroundStyle(Color.flatInk2)
-                .fixedSize(horizontal: false, vertical: true)
-            switch account.phase {
-            case .signedOut:
-                Button("Continue with ChatGPT") { Task { await account.signIn() } }
-                    .buttonStyle(.flatProminent)
-            case .signingIn:
-                HStack(spacing: 10) {
-                    ProgressView().controlSize(.small)
-                    Text("Finish signing in in your browser…").font(.flatMeta).foregroundStyle(Color.flatInk2)
-                    Spacer()
-                    Button("Cancel") { account.cancelSignIn() }.buttonStyle(.flat)
-                }
-            case .signedIn(let email):
-                HStack(spacing: 8) {
-                    Circle().fill(account.canUsePlan ? Color.flatGood : Color.flatWarn).frame(width: 7, height: 7)
-                    Text(account.canUsePlan
-                         ? "Using ChatGPT plan" + (email.map { " · \($0)" } ?? "")
-                         : "Signed in, but plan use wasn't allowed. Sign in again and allow it.")
-                        .font(.flatMeta).foregroundStyle(Color.flatInk)
-                        .lineLimit(2)
-                    Spacer(minLength: 8)
-                    Button("Manage Usage") { NSWorkspace.shared.open(ChatGPTAccount.manageUsageURL) }
-                        .buttonStyle(.flat)
-                    Button("Sign Out") { account.signOut(); models = [] }
-                        .buttonStyle(.flat)
-                }
-                if account.canUsePlan, !models.isEmpty {
-                    Picker("Model", selection: $model) {
-                        ForEach(models) { Text($0.displayName).tag($0.slug) }
-                    }
-                    .font(.flatLabel)
-                    .fixedSize()
-                    .onChange(of: model) { _, new in ChatGPTReader.chosenModel = new }
-                }
-            }
-            if let problem = account.problem {
-                Text(problem).font(.flatMeta).foregroundStyle(Color.flatWarn)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .task(id: account.phase) { await loadModels() }
-    }
-
-    private func loadModels() async {
-        guard account.canUsePlan else { return }
-        do {
-            models = try await ChatGPTReader.models()
-            if !models.contains(where: { $0.slug == model }), let first = models.first {
-                model = first.slug
-                ChatGPTReader.chosenModel = first.slug
-            }
-        } catch {
-            account.report(error.localizedDescription)
-        }
     }
 }
 
@@ -211,13 +140,11 @@ private struct IconTile: View {
 
 // MARK: - Assistants
 
-/// Connect Claude (or any MCP client) so it can see, hear and control
-/// Duvet.
+/// Claude and ChatGPT, side by side: what each one does, whether it's
+/// connected, and the one button that changes that.
 struct AssistantSettings: View {
     @Environment(AssistantHub.self) private var hub
     @State private var copied: String?
-    @State private var installing = false
-    @State private var installMessage: String?
     @State private var showsOther = false
 
     private var relay: String { AssistantHub.relayURL.path }
@@ -225,86 +152,34 @@ struct AssistantSettings: View {
     var body: some View {
         @Bindable var hub = hub
         VStack(alignment: .leading, spacing: 0) {
+            ClaudeSection()
+            Hairline()
+            ChatGPTSection()
+            Hairline()
             SettingsSection(nil) {
                 Toggle(isOn: $hub.isEnabled) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Let assistants connect").font(.flatLabel).foregroundStyle(Color.flatInk)
-                        Text("Claude, or any app that speaks MCP, can see what Duvet is doing, look at and listen to your recordings, and use the same controls you do.")
-                            .font(.flatMeta).foregroundStyle(Color.flatInk2)
-                            .fixedSize(horizontal: false, vertical: true)
+                        Text("Let apps control Duvet").font(.flatLabel).foregroundStyle(Color.flatInk)
+                        SettingsNote("For Claude, and any other app that speaks MCP. ChatGPT only reads words, so this doesn't affect it.")
                     }
                 }
                 .toggleStyle(.flatSwitch)
-                status
-            }
-            Hairline()
-            SettingsSection("Claude") {
-                HStack(alignment: .center, spacing: 12) {
-                    Text("Adds Duvet to Claude as an extension. It works in the Claude app's chats and its Code tab. Claude asks you to confirm, then it's ready.")
-                        .font(.flatMeta).foregroundStyle(Color.flatInk2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 8)
-                    Button(installing ? "Opening Claude…" : "Connect to Claude") { connectDesktop() }
-                        .buttonStyle(.flatProminent)
-                        .disabled(installing || !hub.isEnabled)
+                DisclosureGroup(isExpanded: $showsOther) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        SettingsNote("Add this to the other app as a local (stdio) MCP server:")
+                        snippet(relay, id: "path")
+                    }
+                    .padding(.top, 8)
+                } label: {
+                    Text("Connect another app").font(.flatLabel).foregroundStyle(Color.flatInk)
                 }
-                if let installMessage {
-                    Text(installMessage).font(.flatMeta).foregroundStyle(Color.flatInk2)
-                        .fixedSize(horizontal: false, vertical: true)
+                let others = hub.connectedNames.filter { $0 != "Claude" }
+                if !others.isEmpty {
+                    ConnectionRow(.on, "Connected: " + others.joined(separator: ", ")) {}
                 }
             }
-            Hairline()
-            DisclosureGroup(isExpanded: $showsOther) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Any other app that speaks MCP can run Duvet's connector as a local (stdio) server:")
-                        .font(.flatMeta).foregroundStyle(Color.flatInk2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    snippet(relay, id: "path")
-                }
-                .padding(.top, 8)
-            } label: {
-                Text("Other apps").font(.flatHeading).foregroundStyle(Color.flatInk)
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 14)
         }
         .padding(.vertical, 6)
-    }
-
-    @ViewBuilder private var status: some View {
-        HStack(spacing: 8) {
-            if !hub.isEnabled {
-                Circle().fill(Color.flatInk3).frame(width: 7, height: 7)
-                Text("Off").font(.flatMeta).foregroundStyle(Color.flatInk2)
-            } else if let error = hub.listenerError {
-                Circle().fill(Color.flatWarn).frame(width: 7, height: 7)
-                Text(error).font(.flatMeta).foregroundStyle(Color.flatWarn)
-            } else if hub.clients.isEmpty {
-                Circle().fill(Color.flatInk3).frame(width: 7, height: 7)
-                Text("No assistant connected. Set one up below; it opens Duvet when it needs it.")
-                    .font(.flatMeta).foregroundStyle(Color.flatInk2)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Circle().fill(Color.flatGood).frame(width: 7, height: 7)
-                Text("Connected: " + hub.connectedNames.joined(separator: ", ")
-                     + (hub.activity.map { " · \($0)…" } ?? ""))
-                    .font(.flatMeta).foregroundStyle(Color.flatInk)
-            }
-        }
-    }
-
-    private func connectDesktop() {
-        installing = true
-        installMessage = nil
-        Task {
-            do {
-                try await ClaudeDesktopExtension.install()
-                installMessage = "In Claude, choose Install. Then start a chat and ask it about your recordings."
-            } catch {
-                installMessage = error.localizedDescription
-            }
-            installing = false
-        }
     }
 
     private func snippet(_ text: String, id: String) -> some View {
@@ -329,6 +204,163 @@ struct AssistantSettings: View {
         .padding(10)
         .background(Color.flatField, in: .rect(cornerRadius: 6))
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.flatFieldLine))
+    }
+}
+
+/// Claude works Duvet from its own window.
+private struct ClaudeSection: View {
+    @Environment(AssistantHub.self) private var hub
+
+    var body: some View {
+        SettingsSection("Claude") {
+            SettingsNote("Works Duvet for you. Ask Claude to clean, trim or export a recording, and it uses the same controls you do.")
+            if !hub.isEnabled {
+                ConnectionRow(.off, "Off, because apps can't control Duvet.") {
+                    Button("Turn On") { hub.isEnabled = true }.buttonStyle(.flat)
+                }
+            } else if let error = hub.listenerError {
+                ConnectionRow(.warning, error) {}
+            } else if hub.isClaudeConnected {
+                ConnectionRow(.on, "Connected" + (hub.activity.map { " · \($0)…" } ?? "")) {
+                    Button("Open Claude") { ClaudeDesktopExtension.openClaude() }.buttonStyle(.flat)
+                }
+            } else {
+                switch hub.claudeSetup {
+                case .opening:
+                    ConnectionRow(.busy, "Opening Claude…") {}
+                case .waiting:
+                    ConnectionRow(.busy, "In Claude, choose Install. This changes when it connects.") {
+                        Button("Cancel") { hub.cancelClaudeSetup() }.buttonStyle(.flat)
+                    }
+                case .failed(let problem):
+                    ConnectionRow(.warning, problem) { connect("Try Again") }
+                case .idle:
+                    if let last = hub.claudeLastConnected {
+                        ConnectionRow(.off, "Not connected now. Last connected \(last.formatted(.relative(presentation: .named))). Restarting Claude reconnects it.") {
+                            Button("Set Up Again") { hub.setUpClaude() }.buttonStyle(.flat)
+                        }
+                    } else {
+                        ConnectionRow(.off, "Not connected") { connect("Connect to Claude") }
+                    }
+                }
+            }
+        }
+    }
+
+    private func connect(_ title: String) -> some View {
+        Button(title) { hub.setUpClaude() }.buttonStyle(.flatProminent)
+    }
+}
+
+/// Sign in with ChatGPT, so Tidy Up reads the words with a ChatGPT model.
+private struct ChatGPTSection: View {
+    @State private var account = ChatGPTAccount.shared
+    @State private var models: [ChatGPTReader.Model] = []
+    @State private var model = ChatGPTReader.chosenModel ?? ""
+
+    var body: some View {
+        SettingsSection("ChatGPT") {
+            SettingsNote("Helps Tidy Up find where you corrected yourself. It gets a recording's words, never the audio, and uses your ChatGPT plan. Without it, Tidy Up uses Apple's model on this Mac.")
+            switch account.phase {
+            case .signedOut:
+                ConnectionRow(.off, "Not connected") {
+                    Button("Continue with ChatGPT") { signIn() }.buttonStyle(.flatProminent)
+                }
+            case .signingIn:
+                ConnectionRow(.busy, "Finish signing in in your browser. This changes when you're done.") {
+                    Button("Cancel") { account.cancelSignIn() }.buttonStyle(.flat)
+                }
+            case .signedIn(let email):
+                if account.canUsePlan {
+                    ConnectionRow(.on, "Connected" + (email.map { " · \($0)" } ?? "")) {
+                        Button("Manage Usage") { NSWorkspace.shared.open(ChatGPTAccount.manageUsageURL) }
+                            .buttonStyle(.flat)
+                        signOut
+                    }
+                } else {
+                    ConnectionRow(.warning, "Signed in, but plan use wasn't allowed. Sign in again and allow it.") {
+                        Button("Sign In Again") { signIn() }.buttonStyle(.flatProminent)
+                        signOut
+                    }
+                }
+                if account.canUsePlan, !models.isEmpty {
+                    Picker("Model", selection: $model) {
+                        ForEach(models) { Text($0.displayName).tag($0.slug) }
+                    }
+                    .font(.flatLabel)
+                    .fixedSize()
+                    .onChange(of: model) { _, new in ChatGPTReader.chosenModel = new }
+                }
+            }
+            if let problem = account.problem {
+                Text(problem).font(.flatMeta).foregroundStyle(Color.flatWarn)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .task(id: account.phase) { await loadModels() }
+    }
+
+    private var signOut: some View {
+        Button("Sign Out") { account.signOut(); models = [] }.buttonStyle(.flat)
+    }
+
+    private func signIn() { Task { await account.signIn() } }
+
+    private func loadModels() async {
+        guard account.canUsePlan else { return }
+        do {
+            models = try await ChatGPTReader.models()
+            if !models.contains(where: { $0.slug == model }), let first = models.first {
+                model = first.slug
+                ChatGPTReader.chosenModel = first.slug
+            }
+        } catch {
+            account.report(error.localizedDescription)
+        }
+    }
+}
+
+/// Whether something is connected, and the buttons that change it.
+private struct ConnectionRow<Buttons: View>: View {
+    enum State { case off, busy, on, warning }
+
+    let state: State
+    let text: String
+    @ViewBuilder let buttons: Buttons
+
+    init(_ state: State, _ text: String, @ViewBuilder buttons: () -> Buttons) {
+        self.state = state
+        self.text = text
+        self.buttons = buttons()
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            switch state {
+            case .busy: ProgressView().controlSize(.small)
+            case .on: Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.flatGood)
+            case .off: Circle().fill(Color.flatInk3).frame(width: 7, height: 7)
+            case .warning: Circle().fill(Color.flatWarn).frame(width: 7, height: 7)
+            }
+            Text(text)
+                .font(.flatMeta)
+                .foregroundStyle(state == .warning ? Color.flatWarn : state == .on ? Color.flatInk : Color.flatInk2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            buttons
+        }
+        .frame(minHeight: 28)
+    }
+}
+
+/// A short explanation under a setting.
+private struct SettingsNote: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text).font(.flatMeta).foregroundStyle(Color.flatInk2)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 

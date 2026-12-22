@@ -28,6 +28,15 @@ enum SelfTest {
         }
     }
 
+    /// Hidden `--signin-test` launch argument: whether this build can keep a
+    /// ChatGPT sign-in between launches.
+    static let signInArgument = "--signin-test"
+
+    static func runSignIn() {
+        report(ChatGPTAccount.keychainWorks() ? "SIGN-IN TEST OK" : "SIGN-IN TEST FAILED: couldn't save")
+        NSApp.terminate(nil)
+    }
+
     /// Hidden `--export-test` launch argument: exports the newest take in
     /// every preset and format into "Export Test" beside the takes, prints
     /// each file and quits. Checks the export path inside the sandbox.
