@@ -411,7 +411,13 @@ enum SelfTest {
             for cut in edited.cuts ?? [] { report("CUT \(cut.kind.rawValue) \(cut.startSeconds) \(cut.endSeconds)") }
             var fresh = now
             fresh.softenTone = true
-            for (name, version, options) in [("now", take, now), ("fresh", edited, fresh)] {
+            var versions = [("now", take, now), ("fresh", edited, fresh)]
+            for (name, tone) in [("softest", -1.0), ("softer", -0.5), ("crisper", 0.5), ("crispest", 1)] {
+                var options = fresh
+                options.setTone(tone)
+                versions.append((name, edited, options))
+            }
+            for (name, version, options) in versions {
                 let result = try await Task.detached { try CleanRenderer.process(source: url, take: version, options: options) }.value
                 try WAVFile.write(result.samples, sampleRate: CleanRenderer.sampleRate, to: root.appendingPathComponent("\(name).wav"))
                 report("RENDERED \(name) \(result.report.outputLUFS) LUFS")

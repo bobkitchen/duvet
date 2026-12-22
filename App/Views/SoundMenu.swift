@@ -17,6 +17,7 @@ struct SoundMenu: View {
     var body: some View {
         let options = model.options(for: take)
         let current = model.sounds.sound(matching: options)
+        let name = current?.name ?? "\(model.sounds.closest(to: options).name), adjusted"
         Menu {
             Picker("Sound", selection: Binding(
                 get: { current?.id },
@@ -44,7 +45,7 @@ struct SoundMenu: View {
             Button("Manage Sounds…") { sheet = .manage }
         } label: {
             HStack(spacing: 5) {
-                Text(current?.name ?? "Custom").lineLimit(1)
+                Text(name).lineLimit(1)
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
             }
         }
@@ -55,7 +56,7 @@ struct SoundMenu: View {
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: 180, alignment: .trailing)
         .help("Use a saved sound, or save these settings to use again")
-        .accessibilityLabel("Sound: \(current?.name ?? "Custom")")
+        .accessibilityLabel("Sound: \(name)")
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .save: SaveSoundSheet(options: options)

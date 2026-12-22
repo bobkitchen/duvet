@@ -123,7 +123,10 @@ final class AssistantTools {
              "tame_esses": ["type": "boolean", "description": "Turns softening of sharp s sounds off, or on at the usual amount."],
              "esses": ["type": "number", "minimum": 0, "maximum": 1, "description": "How much to soften sharp s sounds: 0 off, 0.5 usual, 1 most (up to 12 dB off the s band)."],
              "remove_clicks": ["type": "boolean", "description": "Soften mouth clicks."],
-             "soften_tone": ["type": "boolean", "description": "Turn down a sharp, harsh tone (3-6 kHz) as much as the recording needs."],
+             "tone": ["type": "number", "minimum": -1, "maximum": 1, "description": "The Tone slider: -1 softest, 0 natural (the usual), 1 crispest. Sets harshness, esses and clarity together; any of those given as well win."],
+             "harshness": ["type": "number", "minimum": 0, "maximum": 1, "description": "How hard to soften a sharp, harsh tone (3-6 kHz): 0 off, 0.5 only as far as the voice needs (usual), 1 softens any voice."],
+             "clarity": ["type": "number", "minimum": 0, "maximum": 1, "description": "Lifts the voice near 2.5 kHz so words stand out: 0 off (usual), 1 most."],
+             "soften_tone": ["type": "boolean", "description": "harshness as a switch: true is the usual amount."],
              "loudness": ["type": "string", "enum": ["broadcast", "standard", "loud"], "description": "-23, -16 or -14 LUFS."],
              "voice_db": ["type": "number", "description": "Style clean only: the voice's level, -60 (off) to 0. The app has no slider for it; leave it at 0."],
              "echo_db": ["type": "number", "description": "Style clean only: the level room echo is left at, -60 (all removed) to 0 (untouched)."],
@@ -273,6 +276,9 @@ final class AssistantTools {
         var esses: Double?
         var remove_clicks: Bool?
         var soften_tone: Bool?
+        var tone: Double?
+        var harshness: Double?
+        var clarity: Double?
         var loudness: CleanOptions.Loudness?
         var voice_db: Double?
         var echo_db: Double?
@@ -489,6 +495,9 @@ final class AssistantTools {
         var esses: Double
         var removeClicks: Bool
         var softenTone: Bool
+        var tone: Double
+        var harshness: Double
+        var clarity: Double
         var loudness: String
         var targetLUFS: Double
         var faders: Faders?
@@ -509,6 +518,9 @@ final class AssistantTools {
             esses = o.esses
             removeClicks = o.removeClicks
             softenTone = o.softenTone
+            tone = o.tone
+            harshness = o.harshness
+            clarity = o.clarity
             loudness = o.loudness.rawValue
             targetLUFS = o.loudness.lufs
             faders = o.style == .clean ? Faders(
@@ -669,6 +681,7 @@ final class AssistantTools {
         let take = try resolve(args.take)
         var o = model.options(for: take)
         if let v = args.style { o.style = v }
+        if let v = args.tone { o.setTone(v) }
         if let v = args.strength { o.strength = v }
         if let v = args.reduce_boom { o.reduceBoom = v }
         if let v = args.reduce_noise { o.reduceNoise = v }
@@ -676,6 +689,8 @@ final class AssistantTools {
         if let v = args.esses { o.esses = v }
         if let v = args.remove_clicks { o.removeClicks = v }
         if let v = args.soften_tone { o.softenTone = v }
+        if let v = args.harshness { o.harshness = min(max(v, 0), 1) }
+        if let v = args.clarity { o.clarity = min(max(v, 0), 1) }
         if let v = args.loudness { o.loudness = v }
         if let v = args.voice_db { o.mix.setLevel(v, for: .voice) }
         if let v = args.echo_db { o.mix.setLevel(v, for: .echo) }
@@ -783,17 +798,24 @@ final class AssistantTools {
         case .cleaned: "cleaned"
         case .edited: "edited"
         case .original: "original"
+        case .removed: "removed"
         }
         let what = args.what ?? current
         stopAll()
         model.selectedTakeID = take.id
         switch what {
-        case "original": model.togglePlayback(take)
+        case "original":
+            model.hears = .original
+            model.togglePlayback(take)
         case "edited": model.toggleEditedPlayback(take)
         case "cleaned":
             guard model.isCleaned(take) else { throw ToolError.message("“\(take.name)” isn't cleaned yet.") }
+            model.hears = .result
             model.toggleCleanedPlayback(take)
-        case "removed": model.toggleRemovedPlayback(take)
+        case "removed":
+            guard model.isCleaned(take) else { throw ToolError.message("“\(take.name)” isn't cleaned yet.") }
+            model.hears = .removed
+            model.toggleCurrentPlayback(take)
         default: throw ToolError.message("Play original, edited, cleaned or removed.")
         }
         if let message = model.errorMessage { throw ToolError.message(message) }

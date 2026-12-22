@@ -2,43 +2,65 @@ import SwiftUI
 import DuvetCore
 
 /// One-off sounds found in the take ("Dog bark · 0:04"), each with Play and
-/// a Remove/Keep switch, and the mouth-click filter. Removals apply to the
-/// cleaned copy and exports; the recording is never changed.
-struct SoundsSection: View {
+/// a Remove/Keep switch. Nothing at all when there are none. Removals apply
+/// to the cleaned copy and exports; the recording is never changed.
+struct FoundSounds: View {
     @Environment(RecorderModel.self) private var model
     let take: Take
-    @Binding var removeClicks: Bool
+    @State private var showsAll = false
+
+    /// More than this and the rest wait behind a button.
+    private static let few = 4
+
+    var body: some View {
+        let sounds = take.sounds ?? []
+        if !sounds.isEmpty {
+            let shown = showsAll || sounds.count <= Self.few + 1 ? sounds : Array(sounds.prefix(Self.few))
+            VStack(alignment: .leading, spacing: 0) {
+                Text("One-off sounds")
+                    .font(.flatLabel)
+                    .foregroundStyle(Color.flatInk)
+                    .padding(.top, 12)
+                    .padding(.bottom, 2)
+                ForEach(shown) { SoundRow(take: take, sound: $0) }
+                if shown.count < sounds.count {
+                    Button("Show All \(sounds.count)") { showsAll = true }
+                        .buttonStyle(.flatQuiet)
+                        .font(.flatMeta)
+                }
+                if !model.stillAudible(in: take).isEmpty {
+                    warning
+                        .padding(.vertical, 8)
+                }
+            }
+            .help("A loud sound right on top of a word can be turned down, but not always erased.")
+        }
+    }
+
+    private var warning: some View {
+        let heard = model.stillAudible(in: take)
+        let names = heard.map { "the \($0.title.lowercased()) at \(TrimSection.format($0.startSeconds - take.hiddenLeadSeconds))" }
+        let list = ListFormatter.localizedString(byJoining: names)
+        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(Color.flatWarn)
+            Text("\(list.prefix(1).uppercased() + list.dropFirst()) \(heard.count == 1 ? "is" : "are") over your words and still audible. Recording it again may be best.")
+                .foregroundStyle(Color.flatInk)
+        }
+        .font(.flatMeta)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Looking for one-off sounds, now or again.
+struct FindSoundsRow: View {
+    @Environment(RecorderModel.self) private var model
+    let take: Take
 
     private var sounds: [SoundEvent] { take.sounds ?? [] }
     private var checking: Bool { model.checkingSounds.contains(take.id) }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            status
-            ForEach(sounds) { sound in
-                Hairline()
-                SoundRow(take: take, sound: sound)
-            }
-            if !model.stillAudible(in: take).isEmpty {
-                warning
-                    .padding(.top, 8)
-            }
-            Hairline()
-            Toggle(isOn: $removeClicks) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Soften mouth clicks")
-                        .font(.flatLabel)
-                        .foregroundStyle(Color.flatInk)
-                    Text("Lip smacks and tongue clicks")
-                        .font(.flatMeta)
-                        .foregroundStyle(Color.flatInk2)
-                }
-            }
-            .toggleStyle(.flatSwitch)
-            .padding(.vertical, 10)
-            .help("Finds short, sharp clicks and takes out their high frequencies, leaving the voice under them.")
-        }
-    }
+    var body: some View { status }
 
     @ViewBuilder
     private var status: some View {
@@ -63,28 +85,13 @@ struct SoundsSection: View {
         }
         .font(.flatMeta)
         .foregroundStyle(Color.flatInk2)
-        .padding(.bottom, 8)
-        .help("A loud sound right on top of a word can be turned down, but not always erased.")
+        .padding(.vertical, 8)
     }
 
     private var summary: String {
         let removing = sounds.filter(\.remove).count
         let found = sounds.count == 1 ? "1 sound found" : "\(sounds.count) sounds found"
         return "\(found) · \(removing) to remove"
-    }
-
-    private var warning: some View {
-        let heard = model.stillAudible(in: take)
-        let names = heard.map { "the \($0.title.lowercased()) at \(TrimSection.format($0.startSeconds - take.hiddenLeadSeconds))" }
-        let list = ListFormatter.localizedString(byJoining: names)
-        return HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(Color.flatWarn)
-            Text("\(list.prefix(1).uppercased() + list.dropFirst()) \(heard.count == 1 ? "is" : "are") over your words and still audible. A retake may be best.")
-                .foregroundStyle(Color.flatInk)
-        }
-        .font(.flatMeta)
-        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

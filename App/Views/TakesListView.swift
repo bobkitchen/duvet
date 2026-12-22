@@ -346,6 +346,7 @@ extension RecorderModel.Version {
         case .cleaned: "Play the recording with your edits and sound settings"
         case .edited: "Play the recording with your edits taken out, before cleaning"
         case .original: "Play the original"
+        case .removed: "Play only what's taken out"
         }
     }
 }

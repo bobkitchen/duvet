@@ -502,7 +502,7 @@ final class RecorderModel {
     var selectedTakeID: UUID? {
         didSet {
             guard selectedTakeID != oldValue, let selectedTake else { return }
-            hearsOriginal = false
+            hears = .result
             updateResult(for: selectedTake)
         }
     }
@@ -527,6 +527,19 @@ final class RecorderModel {
     private static let soundsKey = "sounds"
     private static let pendingOptionsKey = "pendingCleanOptions"
     private static let bestByDefaultKey = "bestQualityByDefault"
+
+    private static let qualityKey = "quality"
+
+    /// How new recordings are cleaned: the best way or the fast one. Picking
+    /// a named sound goes by it too; other recordings keep what they have.
+    var quality: CleanOptions.Style = RecorderModel.savedQuality() {
+        didSet { UserDefaults.standard.set(quality.rawValue, forKey: Self.qualityKey) }
+    }
+
+    /// Before it was a setting of its own, it came with the starting sound.
+    private static func savedQuality() -> CleanOptions.Style {
+        UserDefaults.standard.string(forKey: qualityKey).flatMap(CleanOptions.Style.init(rawValue:)) ?? savedSounds().starting.options.style
+    }
 
     private static func savedSounds() -> SoundLibrary {
         if let sounds = load(SoundLibrary.self, key: soundsKey) { return sounds }
@@ -553,7 +566,7 @@ final class RecorderModel {
     /// What the take's cleaned copy was made with, or for a take not yet
     /// cleaned, those new takes start with.
     func appliedOptions(for take: Take) -> CleanOptions {
-        (cleanedInfo[take.fileName] ?? nil)?.options ?? sounds.starting.options
+        (cleanedInfo[take.fileName] ?? nil)?.options ?? sounds.starting.options.with(style: quality)
     }
 
     /// The take's settings as the panel shows them: changes not yet applied
@@ -595,9 +608,10 @@ final class RecorderModel {
     // MARK: Named sounds
 
     func useSound(_ sound: NamedSound, for take: Take) {
-        guard sound.options != options(for: take) else { return }
+        let wanted = sound.options.with(style: quality)
+        guard wanted != options(for: take) else { return }
         lastOptionsEdit = nil
-        setOptions(sound.options, for: take)
+        setOptions(wanted, for: take)
         lastOptionsEdit = nil
         undoManager?.setActionName("Use \u{201C}\(sound.name)\u{201D}")
     }
@@ -1434,11 +1448,23 @@ final class RecorderModel {
         }
     }
 
-    /// Hear the recording as it was made instead of the cleaned copy, edits
-    /// and all. Switches at the same place while playing.
-    var hearsOriginal = false {
+    /// What Play plays of the selected recording, edits and all.
+    enum Hearing: CaseIterable {
+        /// The sound as it's set.
+        case result
+        /// The sound as it was recorded.
+        case original
+        /// Only what the sound settings take out, to check it's noise and not
+        /// voice.
+        case removed
+    }
+
+    /// Switches at the same place while playing.
+    var hears = Hearing.result {
         didSet {
-            guard hearsOriginal != oldValue, let take = selectedTake, isPlaying(take) else { return }
+            guard hears != oldValue else { return }
+            removedTask?.cancel()
+            guard let take = selectedTake, isPlaying(take) else { return }
             choseOriginal = false
             followTake(take, from: playingMap(of: take))
         }
@@ -1449,10 +1475,6 @@ final class RecorderModel {
     private func followTake(_ take: Take, from oldMap: Cuts.Map?) {
         guard let oldMap, isPlaying(take), !(player.playingID == take.id && choseOriginal) else { return }
         do {
-            if player.playingID == take.removedPlaybackID {
-                playRemoved(take, from: oldMap)
-                return
-            }
             let id: UUID, url: URL, map: Cuts.Map
             switch currentVersion(of: take) {
             case .cleaned: (id, url, map) = (take.cleanedPlaybackID, cleanedURL(for: take), cleanedMap(for: take))
@@ -1461,6 +1483,9 @@ final class RecorderModel {
                 (id, url, map) = (take.editedPlaybackID, edited.url, edited.map)
                 editedPreviewMap = map
             case .original: (id, url, map) = (take.id, store.url(for: take), Cuts.Map(origin: 0, cuts: []))
+            case .removed:
+                playRemoved(take, from: oldMap)
+                return
             }
             // Trimmed off where it was playing: nothing left to go on from.
             guard keptRange(of: take).contains(oldMap.take(fromEdited: player.position)) else {
@@ -1479,13 +1504,10 @@ final class RecorderModel {
 
     func isPlayingRemoved(_ take: Take) -> Bool { player.playingID == take.removedPlaybackID }
 
-    /// Plays only what the sound settings take out of the take, to check
-    /// it's noise and not voice. Moving a slider is heard here too.
-    func toggleRemovedPlayback(_ take: Take) {
-        if isPlayingRemoved(take) { player.stop() } else { playRemoved(take, from: nil) }
-    }
-
-    private func playRemoved(_ take: Take, from oldMap: Cuts.Map?) {
+    /// Plays only what the sound settings take out of the take, from
+    /// `seconds` along it. With `oldMap`, how the version now playing maps to
+    /// the take, it takes over from that one at the same place.
+    private func playRemoved(_ take: Take, from oldMap: Cuts.Map? = nil, at seconds: Double? = nil) {
         removedTask?.cancel()
         removedTask = Task {
             do {
@@ -1499,10 +1521,10 @@ final class RecorderModel {
                 guard !Task.isCancelled else { return }
                 let map = Cuts.Map(origin: keptStart(of: take, trim: take.trim), cuts: (take.cuts ?? []).map(\.seconds))
                 if let oldMap {
-                    guard isPlayingRemoved(take) else { return }
+                    guard isPlaying(take) else { return }
                     try player.swap(to: take.removedPlaybackID, url: url) { map.edited(fromTake: oldMap.take(fromEdited: $0)) }
                 } else {
-                    try player.play(id: take.removedPlaybackID, url: url, from: 0)
+                    try player.play(id: take.removedPlaybackID, url: url, from: seconds.map(map.edited(fromTake:)) ?? 0)
                 }
                 editedPreviewMap = map
             } catch {
@@ -1569,13 +1591,16 @@ final class RecorderModel {
 
     /// What Play plays: the take as it stands now.
     enum Version {
-        case cleaned, edited, original
+        case cleaned, edited, original, removed
     }
 
     /// The cleaned copy while it still matches the edits, otherwise (or with
-    /// Original chosen) the recording with the edits taken out.
+    /// Original chosen) the recording with the edits taken out. The switch
+    /// between them is for the selected take.
     func currentVersion(of take: Take) -> Version {
-        if !(hearsOriginal && take.id == selectedTakeID), isCleaned(take), !trimChangedSinceCleaning(take), !cutsChangedSinceCleaning(take) { return .cleaned }
+        let hears = take.id == selectedTakeID ? hears : .result
+        if hears == .removed, isCleaned(take) { return .removed }
+        if hears != .original, isCleaned(take), !trimChangedSinceCleaning(take), !cutsChangedSinceCleaning(take) { return .cleaned }
         return take.trim != nil || !(take.cuts ?? []).isEmpty ? .edited : .original
     }
 
@@ -1596,6 +1621,7 @@ final class RecorderModel {
         case .original:
             togglePlayback(take)
             choseOriginal = false
+        case .removed: playRemoved(take)
         }
     }
 
@@ -1682,6 +1708,12 @@ final class RecorderModel {
             case .original:
                 try player.play(id: take.id, url: store.url(for: take), from: seconds)
                 choseOriginal = staysOriginal
+            case .removed:
+                if isPlayingRemoved(take), let map = editedPreviewMap {
+                    try player.play(id: take.removedPlaybackID, url: store.url(for: take), from: map.edited(fromTake: seconds))
+                } else {
+                    playRemoved(take, at: seconds)
+                }
             }
         } catch {
             fail(error)

@@ -27,6 +27,8 @@ public enum NaturalChain {
         /// Most a sharp, harsh tone (3–6 kHz) may be turned down, in dB; how
         /// much depends on the recording. 0 turns it off.
         public var harshMaxDB: Double = 8
+        /// Taken off 3–6 kHz on top of that, whatever the voice is like.
+        public var softerDB: Double = 0
         /// Lift near 2.5 kHz, in dB. 0 turns it off.
         public var presenceDB: Double = 0
         public var targetLUFS: Double = -16
@@ -66,6 +68,7 @@ public enum NaturalChain {
             deEssOffsetDB = try c.decodeIfPresent(Double.self, forKey: .deEssOffsetDB) ?? d.deEssOffsetDB
             // Settings saved before this existed were made without it.
             harshMaxDB = try c.decodeIfPresent(Double.self, forKey: .harshMaxDB) ?? 0
+            softerDB = try c.decodeIfPresent(Double.self, forKey: .softerDB) ?? d.softerDB
             presenceDB = try c.decodeIfPresent(Double.self, forKey: .presenceDB) ?? d.presenceDB
             targetLUFS = try c.decodeIfPresent(Double.self, forKey: .targetLUFS) ?? d.targetLUFS
             truePeakCeilingDB = try c.decodeIfPresent(Double.self, forKey: .truePeakCeilingDB) ?? d.truePeakCeilingDB
@@ -128,10 +131,12 @@ public enum NaturalChain {
     }
 
     /// Turns down 3–6 kHz until the voice is no brighter than usual, by at
-    /// most `most` dB. A voice that isn't bright is left exactly as it was.
-    static func soften(_ x: inout [Float], at speech: Loudness.Measurement, sampleRate: Double, atMost most: Double) {
-        guard let excess = excessBrightness(x, at: speech, sampleRate: sampleRate), excess > 0.5 else { return }
-        var cut = min(excess, most), result = x
+    /// most `most` dB, and by `further` dB after that. With nothing further, a
+    /// voice that isn't bright is left exactly as it was.
+    static func soften(_ x: inout [Float], at speech: Loudness.Measurement, sampleRate: Double, atMost most: Double, further: Double = 0) {
+        guard let excess = excessBrightness(x, at: speech, sampleRate: sampleRate), excess > 0.5 || further > 0 else { return }
+        let wanted = min(max(0, excess), most) + further
+        var cut = wanted, result = x
         // The filter takes a little less off the band than its peak, so
         // measure what it did and make up the rest.
         for _ in 0..<3 {
@@ -140,9 +145,10 @@ public enum NaturalChain {
             harsh.process(&result)
             var edge = Biquad.peaking(frequency: 2_700, q: 1.2, gainDB: -cut * 0.35, sampleRate: sampleRate)
             edge.process(&result)
-            guard let left = excessBrightness(result, at: speech, sampleRate: sampleRate), abs(left) > 0.25,
-                  cut < most || left < 0 else { break }
-            cut = min(most, max(0, cut + left))
+            guard let after = excessBrightness(result, at: speech, sampleRate: sampleRate) else { break }
+            let missing = wanted - (excess - after)
+            guard abs(missing) > 0.25 else { break }
+            cut = min(max(0, cut + missing), wanted * 1.5)
         }
         x = result
     }
@@ -310,8 +316,8 @@ public enum NaturalChain {
             stage.process(&x, sampleRate: sampleRate)
         }
 
-        if settings.mastering, settings.harshMaxDB > 0 {
-            soften(&x, at: speech, sampleRate: sampleRate, atMost: settings.harshMaxDB)
+        if settings.mastering, settings.harshMaxDB > 0 || settings.softerDB > 0 {
+            soften(&x, at: speech, sampleRate: sampleRate, atMost: settings.harshMaxDB, further: settings.softerDB)
         }
 
         if settings.presenceDB != 0 {
