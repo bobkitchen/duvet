@@ -35,7 +35,7 @@ struct ContentView: View {
 
             if showsCleaningPanel {
                 DragDivider(
-                    direction: .leftRight, label: "Width of the takes column",
+                    direction: .leftRight, label: "Width of the recordings column",
                     size: railWidth, range: takesRange,
                     onChange: { takesWidth = Double($0) },
                     onReset: { takesWidth = Double(PaneSize.takes) }
@@ -71,7 +71,7 @@ struct ContentView: View {
                     .overlay {
                         VStack(spacing: 6) {
                             Image(systemName: "square.and.arrow.down.on.square").font(.system(size: 28))
-                            Text("Drop to add as takes").font(.flatHeading)
+                            Text("Drop to add as recordings").font(.flatHeading)
                             Text("Audio, or the sound of a video. Your files aren't changed.").font(.flatMeta).foregroundStyle(Color.flatInk2)
                         }
                         .foregroundStyle(Color.flatInk)
@@ -124,7 +124,7 @@ struct ContentView: View {
                         .labelStyle(.iconOnly)
                 }
                 .buttonStyle(.flatQuiet)
-                .help(showsCleaningPanel ? "Hide the Editor" : "Show the Editor: the words and sound of the selected take")
+                .help(showsCleaningPanel ? "Hide the Editor" : "Show the Editor: the words and sound of the selected recording")
             }
             .sharedBackgroundVisibility(.hidden)
         }
@@ -184,7 +184,7 @@ private struct OutputMenu: View {
         }
         .help(isMissing
               ? "Playback goes to the system default until \(current) is connected again"
-              : "Where takes play: speakers, headphones or AirPods. Recording still uses the microphone on the left.")
+              : "Where you hear playback: speakers, headphones or AirPods. Recording still uses the microphone on the left.")
     }
 }
 

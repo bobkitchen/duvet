@@ -58,7 +58,7 @@ struct SoundsSection: View {
                 Button(take.sounds == nil ? "Find Sounds" : "Check Again") { Task { await model.findSounds(take) } }
                     .buttonStyle(.flatQuiet)
                     .font(.system(size: 12, weight: .medium))
-                    .help("Listen through the take for dog barks, horns, sirens, coughs, knocks, phones and the like")
+                    .help("Listen through the recording for dog barks, horns, sirens, coughs, knocks, phones and the like")
             }
         }
         .font(.flatMeta)
@@ -107,7 +107,7 @@ private struct SoundRow: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(Color.flatInk)
-            .help(playing ? "Stop" : "Play this sound in the original take")
+            .help(playing ? "Stop" : "Play this sound in the original")
             .accessibilityLabel(playing ? "Stop \(sound.title)" : "Play \(sound.title)")
 
             VStack(alignment: .leading, spacing: 1) {

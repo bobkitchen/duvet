@@ -31,38 +31,38 @@ final class AssistantTools {
                  inputSchema: ["type": "object", "properties": .object(properties), "required": .array(required.map { .string($0) })],
                  title: title, annotations: Tool.Annotations(hints))
         }
-        let take: Value = ["type": "string", "description": "The take's id or name. Default: the selected take, else the newest."]
-        let version: Value = ["type": "string", "enum": ["original", "cleaned"], "description": "The recording as made, or its cleaned copy. Default: cleaned if there is one."]
+        let take: Value = ["type": "string", "description": "The recording's id or name. Default: the selected recording, else the newest."]
+        let version: Value = ["type": "string", "enum": ["original", "cleaned"], "description": "The original as recorded, or its cleaned copy. Default: cleaned if there is one."]
         let span: [String: Value] = [
-            "start": ["type": "number", "description": "Seconds from the start of the take. Default 0."],
-            "end": ["type": "number", "description": "Seconds from the start of the take. Default: the end."],
+            "start": ["type": "number", "description": "Seconds from the start of the recording. Default 0."],
+            "end": ["type": "number", "description": "Seconds from the start of the recording. Default: the end."],
         ]
 
         // Reading
 
         await server.addTool(tool("get_state", "App state",
-            "What the app is doing right now: recording or not, input level, selected take, playback, jobs running, models installed, any message shown, and the change counter for watch.",
+            "What the app is doing right now: recording or not, input level, selected recording, playback, jobs running, models installed, any message shown, and the change counter for watch.",
             [:], [.readOnly]), arguments: NoArguments.self) { [self] _, context in
             await hub.identify(connectionID, as: context.clientInfo?.name)
             return try await json(state())
         }
 
-        await server.addTool(tool("list_takes", "List takes",
-            "Every take, newest first, with its length, whether it is cleaned and how, its trim, and what is running on it.",
+        await server.addTool(tool("list_takes", "List recordings",
+            "Every recording, newest first, with its length, whether it is cleaned and how, its trim, and what is running on it.",
             [:], [.readOnly]), arguments: NoArguments.self) { [self] _, context in
             await hub.identify(connectionID, as: context.clientInfo?.name)
             return try await json(takeList())
         }
 
-        await server.addTool(tool("get_take", "Take details",
-            "Everything about one take: files, the cleaning settings now set and the ones its cleaned copy was made with, the cleaning report (loudness, peak, noise before and after), trim, room tone, one-off sounds, word and script checks.",
+        await server.addTool(tool("get_take", "Recording details",
+            "Everything about one recording: files, the cleaning settings now set and the ones its cleaned copy was made with, the cleaning report (loudness, peak, noise before and after), trim, room tone, one-off sounds, word and script checks.",
             ["take": take], [.readOnly]), arguments: TakeArgument.self) { [self] args, context in
             await hub.identify(connectionID, as: context.clientInfo?.name)
             return try await json(takeDetail(args.take))
         }
 
         await server.addTool(tool("watch", "Watch for changes",
-            "Waits until something changes in the app, then says what changed: a recording starting or stopping, a new take, settings, trim, cleaning starting or finishing, playback, selection, messages. Pass the version from your last get_state or watch to get only newer changes. Returns at once if there already are some.",
+            "Waits until something changes in the app, then says what changed: a recording starting or stopping, a new recording, settings, trim, cleaning starting or finishing, playback, selection, messages. Pass the version from your last get_state or watch to get only newer changes. Returns at once if there already are some.",
             ["since": ["type": "integer", "description": "The version you last saw."],
              "timeout": ["type": "number", "description": "Seconds to wait, up to 120. Default 30."]],
             [.readOnly]), arguments: WatchArguments.self) { [self] args, context in
@@ -80,7 +80,7 @@ final class AssistantTools {
         }
 
         await server.addTool(tool("view_audio", "View the audio",
-            "Pictures of a take you can read: a waveform with a time axis and a spectrogram (frequency against time, louder is brighter) that shows noise, hum, echo tails, clicks and breaths. Use start and end to zoom in.",
+            "Pictures of a recording you can read: a waveform with a time axis and a spectrogram (frequency against time, louder is brighter) that shows noise, hum, echo tails, clicks and breaths. Use start and end to zoom in.",
             ["take": take, "version": version].merging(span) { $1 }.merging(
                 ["kind": ["type": "string", "enum": ["both", "waveform", "spectrogram"], "description": "Default both."]]) { $1 },
             [.readOnly]), arguments: ViewArguments.self) { [self] args, context in
@@ -89,7 +89,7 @@ final class AssistantTools {
         }
 
         await server.addTool(tool("listen", "Listen",
-            "The sound of a take or part of it as an audio clip (AAC, at most 60 seconds), for clients that accept audio. Also gives the file path.",
+            "The sound of a recording or part of it as an audio clip (AAC, at most 60 seconds), for clients that accept audio. Also gives the file path.",
             ["take": take, "version": version].merging(span) { $1 }, [.readOnly]),
             arguments: SpanArguments.self) { [self] args, context in
             await hub.identify(connectionID, as: context.clientInfo?.name)
@@ -97,7 +97,7 @@ final class AssistantTools {
         }
 
         await server.addTool(tool("measure", "Measure",
-            "Exact numbers for a take or part of it: integrated loudness (LUFS), true peak, RMS, the noise floor (the quietest 10% of 50 ms blocks), how much is speech, and clipped samples.",
+            "Exact numbers for a recording or part of it: integrated loudness (LUFS), true peak, RMS, the noise floor (the quietest 10% of 50 ms blocks), how much is speech, and clipped samples.",
             ["take": take, "version": version].merging(span) { $1 }, [.readOnly]),
             arguments: SpanArguments.self) { [self] args, context in
             await hub.identify(connectionID, as: context.clientInfo?.name)
@@ -106,15 +106,15 @@ final class AssistantTools {
 
         // Changing
 
-        await server.addTool(tool("select_take", "Select a take",
-            "Shows a take in the window, so the person sees what you're working on.",
+        await server.addTool(tool("select_take", "Select a recording",
+            "Shows a recording in the window, so the person sees what you're working on.",
             ["take": take], required: ["take"], [.idempotent]), arguments: TakeArgument.self) { [self] args, context in
             await hub.identify(connectionID, as: context.clientInfo?.name)
             return try await json(select(args.take))
         }
 
         await server.addTool(tool("set_cleaning", "Set cleaning",
-            "Changes how a take sounds. Only the values you pass change. The cleaned copy updates itself, and playback follows; call clean to wait until it's done.",
+            "Changes how a recording sounds. Only the values you pass change. The cleaned copy updates itself, and playback follows; call clean to wait until it's done.",
             ["take": take,
              "style": ["type": "string", "enum": ["natural", "clean"], "description": "natural is Fast in the app, clean is Best: it also takes out room echo, but needs a minute or two per minute of audio the first time, and a model the person downloads."],
              "strength": ["type": "string", "enum": ["light", "medium", "strong"], "description": "Compression and de-essing."],
@@ -133,21 +133,21 @@ final class AssistantTools {
         }
 
         await server.addTool(tool("revert_cleaning", "Reset sound settings",
-            "Puts a take's sound settings back to how they start. Its style and edits stay.",
+            "Puts a recording's sound settings back to how they start. Its style and edits stay.",
             ["take": take], [.idempotent]), arguments: TakeArgument.self) { [self] args, context in
             await hub.identify(connectionID, as: context.clientInfo?.name)
             return try await json(revertCleaning(args.take))
         }
 
         await server.addTool(tool("clean", "Clean",
-            "Waits until the take's cleaned copy matches its settings and edits, in its full quality (a few seconds for natural, a minute or more the first time for clean), and returns the report. The app does this by itself; call it to be sure before you listen or export. The original is never changed.",
+            "Waits until the recording's cleaned copy matches its settings and edits, in its full quality (a few seconds for natural, a minute or more the first time for clean), and returns the report. The app does this by itself; call it to be sure before you listen or export. The original is never changed.",
             ["take": take], [.idempotent]), arguments: TakeArgument.self) { [self] args, context in
             await hub.identify(connectionID, as: context.clientInfo?.name)
             return try await clean(args.take, context: context)
         }
 
         await server.addTool(tool("set_trim", "Set trim",
-            "Sets the part of the take that's kept, in seconds. The recording isn't cut: the trim applies to the cleaned copy and exports. Pass clear to keep the whole take.",
+            "Sets the part of the recording that's kept, in seconds. The recording isn't cut: the trim applies to the cleaned copy and exports. Pass clear to keep the whole recording.",
             ["take": take,
              "start": ["type": "number"], "end": ["type": "number"],
              "clear": ["type": "boolean"]], [.idempotent]), arguments: TrimArguments.self) { [self] args, context in
@@ -163,14 +163,14 @@ final class AssistantTools {
         }
 
         await server.addTool(tool("find_sounds", "Find one-off sounds",
-            "Looks for one-off sounds in the take (coughs, clicks, knocks, doors…) and lists them with times and how sure it is. Marking one for removal is a separate step.",
+            "Looks for one-off sounds in the recording (coughs, clicks, knocks, doors…) and lists them with times and how sure it is. Marking one for removal is a separate step.",
             ["take": take], [.idempotent]), arguments: TakeArgument.self) { [self] args, context in
             await hub.identify(connectionID, as: context.clientInfo?.name)
             return try await json(findSounds(args.take))
         }
 
         await server.addTool(tool("set_sound_removal", "Remove or keep a sound",
-            "Marks one-off sounds found by find_sounds to be removed (or kept) when the take is next cleaned.",
+            "Marks one-off sounds found by find_sounds to be removed (or kept) when the recording is next cleaned.",
             ["take": take,
              "sounds": ["type": "array", "items": ["type": "integer"], "description": "Numbers of the sounds, as listed by get_take or find_sounds. Omit for all."],
              "remove": ["type": "boolean"]], required: ["remove"], [.idempotent]),
@@ -187,9 +187,9 @@ final class AssistantTools {
         }
 
         await server.addTool(tool("play", "Play",
-            "Plays a take on the Mac's speakers or headphones: the original, the cleaned result, or only the noise and room sound being taken out. Playing something else stops what was playing.",
+            "Plays a recording on the Mac's speakers or headphones: the original, the cleaned result, or only the noise and room sound being taken out. Playing something else stops what was playing.",
             ["take": take,
-             "what": ["type": "string", "enum": ["original", "edited", "cleaned", "removed"], "description": "Default: the take as it stands now, with its edits taken out: the cleaned copy if it is up to date, else the edited recording."]]),
+             "what": ["type": "string", "enum": ["original", "edited", "cleaned", "removed"], "description": "Default: the recording as it stands now, with its edits taken out: the cleaned copy if it is up to date, else the edited recording."]]),
             arguments: PlayArguments.self) { [self] args, context in
             await hub.identify(connectionID, as: context.clientInfo?.name)
             return try await json(play(args))
@@ -202,14 +202,14 @@ final class AssistantTools {
         }
 
         await server.addTool(tool("record", "Start or stop recording",
-            "Starts a take (3 seconds of room tone first, so the person should stay quiet) or stops the take being recorded. Only when the person asks.",
+            "Starts a recording (3 seconds of room tone first, so the person should stay quiet) or stops the one being made. Only when the person asks.",
             ["action": ["type": "string", "enum": ["start", "stop"]]], required: ["action"]),
             arguments: RecordArguments.self) { [self] args, context in
             await hub.identify(connectionID, as: context.clientInfo?.name)
             return try await json(record(args.action))
         }
 
-        await server.addTool(tool("rename_take", "Rename a take", "Renames a take and its files.",
+        await server.addTool(tool("rename_take", "Rename a recording", "Renames a recording and its files.",
             ["take": take, "name": ["type": "string"]], required: ["name"], [.idempotent]),
             arguments: RenameArguments.self) { [self] args, context in
             await hub.identify(connectionID, as: context.clientInfo?.name)
@@ -217,7 +217,7 @@ final class AssistantTools {
         }
 
         await server.addTool(tool("export", "Export",
-            "Writes the take's export files into Music/Duvet/Exports, as the Export window would, and returns their paths. Presets: send (an M4A to send someone), editor (a WAV at broadcast loudness, -23 LUFS, for an editor to mix). format changes the file type.",
+            "Writes the recording's export files into Music/Duvet/Exports, as the Export window would, and returns their paths. Presets: send (an M4A to send someone), editor (a WAV at broadcast loudness, -23 LUFS, for an editor to mix). format changes the file type.",
             ["take": take,
              "preset": ["type": "string", "enum": ["send", "editor"]],
              "format": ["type": "string", "enum": .array(ExportFormat.allCases.map { Value.string($0.rawValue) })]]),
@@ -240,13 +240,13 @@ final class AssistantTools {
             [.text(try await jsonText(state()), uri: "duvet://state", mimeType: "application/json")]
         }
         await server.addResource(Resource(
-            name: "takes", uri: "duvet://takes", title: "Takes",
-            description: "Every take. Updates live.", mimeType: "application/json")) { [self] _ in
+            name: "takes", uri: "duvet://takes", title: "Recordings",
+            description: "Every recording. Updates live.", mimeType: "application/json")) { [self] _ in
             [.text(try await jsonText(takeList()), uri: "duvet://takes", mimeType: "application/json")]
         }
         _ = try? await server.addResourceTemplate(Resource.Template(
-            uriTemplate: "duvet://takes/{id}", name: "take", title: "A take",
-            description: "One take in detail. Updates live.", mimeType: "application/json")) { [self] uri, variables, _ in
+            uriTemplate: "duvet://takes/{id}", name: "take", title: "A recording",
+            description: "One recording in detail. Updates live.", mimeType: "application/json")) { [self] uri, variables, _ in
             [.text(try await jsonText(takeDetail(variables["id"])), uri: uri, mimeType: "application/json")]
         }
     }
@@ -301,7 +301,7 @@ final class AssistantTools {
 
     func resolve(_ reference: String?) throws -> Take {
         let takes = model.takes
-        guard !takes.isEmpty else { throw ToolError.message("There are no takes yet.") }
+        guard !takes.isEmpty else { throw ToolError.message("There are no recordings yet.") }
         guard let reference = reference?.trimmingCharacters(in: .whitespaces), !reference.isEmpty,
               !["selected", "current"].contains(reference.lowercased()) else {
             return model.selectedTake ?? takes.max { $0.createdAt < $1.createdAt }!
@@ -314,8 +314,8 @@ final class AssistantTools {
         let partial = takes.filter { $0.name.localizedCaseInsensitiveContains(reference) }
         if partial.count == 1 { return partial[0] }
         throw ToolError.message(partial.isEmpty
-            ? "No take is called “\(reference)”. Takes: \(takes.map { "“\($0.name)”" }.joined(separator: ", "))."
-            : "More than one take matches “\(reference)”: \(partial.map { "“\($0.name)”" }.joined(separator: ", ")).")
+            ? "No recording is called “\(reference)”. Recordings: \(takes.map { "“\($0.name)”" }.joined(separator: ", "))."
+            : "More than one recording matches “\(reference)”: \(partial.map { "“\($0.name)”" }.joined(separator: ", ")).")
     }
 
     /// The latest copy of a take, after a change.
@@ -716,7 +716,7 @@ final class AssistantTools {
         guard let duration = take.duration, duration > 0 else { throw ToolError.message("“\(take.name)” has no length yet.") }
         if args.clear == true {
             model.setTrim(nil, for: take)
-            return Done(done: "“\(take.name)” keeps the whole take.", take: nil)
+            return Done(done: "“\(take.name)” keeps the whole recording.", take: nil)
         }
         let rate = CleanRenderer.sampleRate
         let earliest = Double(take.contentStartFrame) / rate
@@ -807,7 +807,7 @@ final class AssistantTools {
     func record(_ action: String) async throws -> Done {
         switch action {
         case "start":
-            guard !model.isTakeInProgress else { throw ToolError.message("A take is already being recorded.") }
+            guard !model.isTakeInProgress else { throw ToolError.message("A recording is already being made.") }
             await model.recordButtonPressed()
             if let message = model.errorMessage, !model.isTakeInProgress { throw ToolError.message(message) }
             return Done(done: "Recording: 3 seconds of room tone first, so stay quiet, then speak. Call record stop when done, or watch to see when the person stops it.", take: nil)
@@ -815,7 +815,7 @@ final class AssistantTools {
             guard model.isTakeInProgress else { throw ToolError.message("Nothing is being recorded.") }
             await model.recordButtonPressed()
             let newest = model.takes.max { $0.createdAt < $1.createdAt }
-            return Done(done: "Stopped. The take is “\(newest?.name ?? "saved")”.", take: nil)
+            return Done(done: "Stopped. The recording is “\(newest?.name ?? "saved")”.", take: nil)
         default:
             throw ToolError.message("Use start or stop.")
         }

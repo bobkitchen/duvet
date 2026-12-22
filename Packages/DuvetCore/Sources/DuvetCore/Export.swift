@@ -184,7 +184,7 @@ public enum ExportNaming {
             .map { "/:\\".contains($0) ? "-" : $0 }
             .reduce(into: "") { $0.append($1) }
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let name = safe.isEmpty ? "Take" : safe
+        let name = safe.isEmpty ? "Recording" : safe
         return "\(name)\(part.label.map { " – \($0)" } ?? "").\(fileExtension)"
     }
 

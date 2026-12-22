@@ -10,8 +10,10 @@ enum AssistantServer {
     its window as you do it, and the person may be using it at the same time.
 
     Ideas:
-    - A take is one recording. Its file is never changed: cleaning writes a separate cleaned \
-    copy, and a trim only applies to that copy and exports. A recorded take starts with about \
+    - The tools' names and arguments call a recording a "take". The app and the person don't: \
+    always say "recording" to them.
+    - A recording's file is never changed: cleaning writes a separate cleaned copy, and a trim \
+    only applies to that copy and exports. One made in the app starts with about \
     3 seconds of room tone (silence the app learns the noise from).
     - Styles: natural = filters only, fast, the voice stays exactly as recorded; clean (called Deep in the app) = an AI \
     model splits the sound into voice, room echo and background noise, set by three sliders \
@@ -21,14 +23,14 @@ enum AssistantServer {
     - One-off sounds (a cough, a click, a door) can be found and marked for removal.
 
     A good way to work:
-    1. get_state, then list_takes (or get_take for one take).
+    1. get_state, then list_takes (or get_take for one recording).
     2. Inspect before changing anything: measure for numbers, view_audio for a spectrogram \
     and waveform you can see, listen for the sound itself when your client accepts audio.
     3. set_cleaning, then clean (it waits until done and reports the result).
     4. Check the cleaned copy the same way (version "cleaned") and adjust if needed.
     5. export when the person is happy.
     Use watch to follow what the person does in the app in real time, and look_at_app to see \
-    the window. Don't record, rename or export unless asked. Takes are named in quotes in \
+    the window. Don't record, rename or export unless asked. Recordings are named in quotes in \
     replies; refer to them by name or id. Times are in seconds.
     """
 

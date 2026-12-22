@@ -10,7 +10,7 @@ import Testing
 /// real voice's do. `peaky` makes them fall at 6 dB per octave, all in
 /// phase: a sawtooth with far sharper peaks than speech.
 func fixtureTake(level: Double = 0.1, peaky: Bool = false, roomToneSeconds: Double = 3, speechSeconds: Double = 3) -> [Float] {
-    var noise = SystemRandomNumberGenerator()
+    var noise = SeededNoise()
     let roomTone = (0..<Int(roomToneSeconds * rate)).map { _ in Float.random(in: -0.001...0.001, using: &noise) }
     let speech = (0..<Int(speechSeconds * rate)).map { n -> Float in
         let t = Double(n) / rate

@@ -111,7 +111,7 @@ struct SoundSection: View {
         Hairline()
         Setting(
             "Loudness",
-            detail: "How loud the take plays, and is when you send it. Loud suits phones in noisy places.",
+            detail: "How loud the recording plays, and is when you send it. Loud suits phones in noisy places.",
             help: "Broadcast is −23 LUFS (EBU R128), Standard −16 LUFS, Loud −14 LUFS. Peaks stay below −1 dBTP in every case."
         ) {
             FlatSegmentedPicker(label: "Loudness", selection: $options.loudness, options: CleanOptions.Loudness.allCases) { $0.title }

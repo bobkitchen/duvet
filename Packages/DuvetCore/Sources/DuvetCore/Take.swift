@@ -191,20 +191,21 @@ public enum TakeNaming {
     }
 
     public static let fileExtension = "wav"
-    static let prefix = "Take "
+    static let prefix = "Recording "
+    /// What they were called before. Still counted, so numbers carry on.
+    private static let oldPrefix = "Take "
 
-    /// "Take 3".
+    /// "Recording 3".
     public static func defaultName(number: Int) -> String {
         "\(prefix)\(number)"
     }
 
-    /// One more than the highest "Take N" among `existingNames`, or 1.
+    /// One more than the highest "Recording N" among `existingNames`, or 1.
     public static func nextNumber(existingNames: some Sequence<String>) -> Int {
         var highest = 0
-        for name in existingNames where name.hasPrefix(prefix) {
-            if let number = Int(name.dropFirst(prefix.count)), number > highest {
-                highest = number
-            }
+        for name in existingNames {
+            guard let used = [prefix, oldPrefix].first(where: name.hasPrefix) else { continue }
+            if let number = Int(name.dropFirst(used.count)) { highest = max(highest, number) }
         }
         return highest + 1
     }

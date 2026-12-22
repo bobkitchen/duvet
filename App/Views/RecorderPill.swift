@@ -370,7 +370,7 @@ struct LiveTakeView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(countingDown ? "New take" : "Recording")
+                Text(countingDown ? "New recording" : "Recording")
                     .font(.flatTitle)
                     .foregroundStyle(Color.flatInk)
                 Text(countingDown ? "Starting…" : "\(RecordPrompt.format(model.elapsed)) · \(micName)")

@@ -87,7 +87,7 @@ struct TrimSection: View {
         let range = kept
         let length = range.upperBound - range.lowerBound
         if take.trim == nil && dragging == nil {
-            return "Whole take · \(Self.exact(length))"
+            return "Whole recording · \(Self.exact(length))"
         }
         return "\(Self.exact(range.lowerBound - origin)) – \(Self.exact(range.upperBound - origin)) · \(String(format: "%.3f", length)) s"
     }
@@ -653,7 +653,7 @@ struct TrimMenu: View {
         let rate = CleanRenderer.sampleRate
         let duration = max(take.duration ?? 0, 0.01)
         let earliest = min(Double(take.contentStartFrame) / rate, duration)
-        guard let trim = take.trim else { return "Keeping the whole take" }
+        guard let trim = take.trim else { return "Keeping the whole recording" }
         let lower = max(earliest, min(trim.startSeconds, duration))
         let upper = max(lower, min(trim.endSeconds, duration))
         return "Keeping \(TrimSection.format(lower - earliest)) – \(TrimSection.format(upper - earliest))"
@@ -669,7 +669,7 @@ struct TrimMenu: View {
                 Divider()
                 Button("Trim Silence") { Task { await model.trimSilence(take) } }
                     .disabled(model.trimming.contains(take.id))
-                Button("Whole Take") { model.setTrim(nil, for: take) }
+                Button("Whole Recording") { model.setTrim(nil, for: take) }
                     .disabled(take.trim == nil)
             } label: {
                 Text(take.trim == nil ? "Trim" : "Trimmed")

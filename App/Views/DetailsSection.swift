@@ -39,7 +39,7 @@ struct DetailsSection: View {
                     .buttonStyle(.flatQuiet)
                     .font(.system(size: 12, weight: .medium))
                     .disabled(model.checkingWords.contains(take.id))
-                    .help("Transcribe the recording and the result and compare the words")
+                    .help("Transcribe the original and the result and compare the words")
                 }
             }
             words
@@ -63,7 +63,7 @@ struct DetailsSection: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .help("The recording's level, noise and pace, the result's loudness, and a check of the words")
+        .help("The original's level, noise and pace, the result's loudness, and a check of the words")
         .accessibilityValue(showsDetails ? "Open" : "Closed")
     }
 
@@ -157,7 +157,7 @@ struct DetailsSection: View {
     @ViewBuilder
     private var words: some View {
         if !model.isCleaned(take) {
-            note("You can check the words once the take is ready to play.")
+            note("You can check the words once the recording is ready to play.")
         } else if model.checkingWords.contains(take.id) {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.mini)
@@ -165,7 +165,7 @@ struct DetailsSection: View {
             }
         } else if let check = model.wordCheck(for: take) {
             if check.differences.isEmpty {
-                note("All \(check.wordCount) words match the recording.")
+                note("All \(check.wordCount) words match the original.")
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(check.differences.enumerated()), id: \.offset) { index, difference in
@@ -207,7 +207,7 @@ struct DetailsSection: View {
     private var loudness: some View {
         if let report = info?.report {
             VStack(alignment: .leading, spacing: 0) {
-                row("Recording", lufs(report.inputLUFS))
+                row("Original", lufs(report.inputLUFS))
                 Hairline()
                 row("Result", lufs(report.outputLUFS) + (report.reachedTarget ? "" : " · under the target, so it isn't squashed"))
                 Hairline()
@@ -218,7 +218,7 @@ struct DetailsSection: View {
                 row("Peaks limited by", String(format: "%.1f dB", report.limitedDB))
             }
         } else {
-            note("You'll see how loud it comes out once the take is ready to play.")
+            note("You'll see how loud it comes out once the recording is ready to play.")
         }
     }
 

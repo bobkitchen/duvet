@@ -13,9 +13,9 @@ struct CleaningPanel: View {
                 .id(take.id)
         } else {
             ContentUnavailableView(
-                "No take selected",
+                "No recording selected",
                 systemImage: "wand.and.sparkles",
-                description: Text("Record a take, then choose here how it's cleaned.")
+                description: Text("Record something, then choose here how it's cleaned.")
             )
             .foregroundStyle(Color.flatInk2)
         }
@@ -153,7 +153,7 @@ private struct TakeCleaningPanel: View {
             parts.append("Imported from “\(source)”")
             if take.roomTone == nil { parts.append("no quiet moment found, so noise is judged from the voice") }
         }
-        parts.append("Settings for this take only")
+        parts.append("Settings for this recording only")
         return parts.joined(separator: " · ")
     }
 
@@ -261,7 +261,7 @@ private struct ResultFooter: View {
                     .frame(minWidth: 96)
             }
             .buttonStyle(.flat)
-            .help("Save as M4A, a WAV for an editor, or another format. To send it by Mail or Messages, use Share in the take's … menu.")
+            .help("Save as M4A, a WAV for an editor, or another format. To send it by Mail or Messages, use Share in the recording's … menu.")
         }
         .controlSize(.large)
         .disabled(model.isTakeInProgress)
@@ -305,14 +305,14 @@ private struct ResultStatus: View {
 
     private func parts(now: Date) -> (String, String?, Color) {
         if let problem = model.resultProblem[take.id] {
-            return (model.isCleaned(take) ? "Playing the quick version" : "Couldn't clean this take", problem, .flatWarn)
+            return (model.isCleaned(take) ? "Playing the quick version" : "Couldn't clean this recording", problem, .flatWarn)
         }
         guard model.isCleaned(take) else { return ("Getting it ready…", nil, .flatInk3.opacity(0.6)) }
         if model.improving[take.id] != nil {
             return ("Ready to play", "better quality \(Self.wait(model.improveSecondsLeft(take, now: now)))", .flatGood)
         }
         if model.checkingWords.contains(take.id) { return ("Ready", "checking the words…", .flatGood) }
-        if let check = model.wordCheck(for: take), check.differences.isEmpty { return ("Ready", "words match the recording", .flatGood) }
+        if let check = model.wordCheck(for: take), check.differences.isEmpty { return ("Ready", "words match the original", .flatGood) }
         return ("Ready", "changes are saved as you make them", .flatGood)
     }
 
@@ -334,7 +334,7 @@ private struct PlayControls: View {
         @Bindable var model = model
         FlatSegmentedPicker(label: "Hear", selection: $model.hearsOriginal, options: [false, true]) { $0 ? "Original" : "Result" }
             .frame(width: 170)
-            .help("Result: the sound as you've set it. Original: the recording's own sound. Your edits apply to both.")
+            .help("Result: the sound as you've set it. Original: the sound as recorded. Your edits apply to both.")
         playButton.buttonStyle(.flatProminent)
     }
 

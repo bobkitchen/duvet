@@ -28,9 +28,9 @@ enum Exporter {
         var errorDescription: String? {
             switch self {
             case .noResult(let reason):
-                "The take couldn\u{2019}t be cleaned" + (reason.map { ": \($0)" } ?? ".")
+                "The recording couldn\u{2019}t be cleaned" + (reason.map { ": \($0)" } ?? ".")
                     + " You can still export the original recording, under Options."
-            case .takeGone: "This take isn\u{2019}t there any more."
+            case .takeGone: "This recording isn\u{2019}t there any more."
             case .nothingChosen: "Choose at least one file to export."
             }
         }

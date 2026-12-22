@@ -32,7 +32,7 @@ private struct GeneralSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingsSection("Takes") {
+            SettingsSection("Recordings") {
                 HStack(spacing: 10) {
                     Image(systemName: "folder").foregroundStyle(Color.flatInk2)
                     Text(model.store.folder.path(percentEncoded: false).replacingOccurrences(of: NSHomeDirectory(), with: "~"))
@@ -82,7 +82,7 @@ private struct ChatGPTSection: View {
 
     var body: some View {
         SettingsSection("Reading your words") {
-            Text("Tidy Up reads what you said to find where you corrected yourself. Signed in with ChatGPT, it sends a take's words (never the audio) to ChatGPT on your plan. Otherwise it uses Apple's on-device model.")
+            Text("Tidy Up reads what you said to find where you corrected yourself. Signed in with ChatGPT, it sends a recording's words (never the audio) to ChatGPT on your plan. Otherwise it uses Apple's on-device model.")
                 .font(.flatMeta).foregroundStyle(Color.flatInk2)
                 .fixedSize(horizontal: false, vertical: true)
             switch account.phase {
@@ -218,7 +218,7 @@ struct AssistantSettings: View {
                 Toggle(isOn: $hub.isEnabled) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Let assistants connect").font(.flatLabel).foregroundStyle(Color.flatInk)
-                        Text("Claude, or any app that speaks MCP, can see what Duvet is doing, look at and listen to your takes, and use the same controls you do.")
+                        Text("Claude, or any app that speaks MCP, can see what Duvet is doing, look at and listen to your recordings, and use the same controls you do.")
                             .font(.flatMeta).foregroundStyle(Color.flatInk2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -288,7 +288,7 @@ struct AssistantSettings: View {
         Task {
             do {
                 try await ClaudeDesktopExtension.install()
-                installMessage = "In Claude, choose Install. Then start a chat and ask it about your takes."
+                installMessage = "In Claude, choose Install. Then start a chat and ask it about your recordings."
             } catch {
                 installMessage = error.localizedDescription
             }

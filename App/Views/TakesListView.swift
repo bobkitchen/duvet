@@ -15,14 +15,15 @@ struct TakesListView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("Takes")
+                Text("Recordings")
                     .font(.flatHeading)
-                if !model.takes.isEmpty {
+                    .fixedSize()
+                if !model.takes.isEmpty, !isNarrow {
                     Text("\(model.takes.count)")
                         .font(.system(size: 13))
                         .foregroundStyle(Color.flatInk2)
                 }
-                Spacer()
+                Spacer(minLength: 0)
                 if model.importingCount > 0 {
                     ProgressView().controlSize(.mini)
                     Text(model.importingCount == 1 ? "Importing…" : "Importing \(model.importingCount) files…")
@@ -31,11 +32,11 @@ struct TakesListView: View {
                 Button("Import…", systemImage: "square.and.arrow.down.on.square") { model.chooseFilesToImport() }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.flatQuiet)
-                    .help("Add audio or video files as takes (or drop them on the window)")
+                    .help("Add audio or video files as recordings (or drop them on the window)")
                 Button("Show in Finder", systemImage: "folder") { model.openTakesFolder() }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.flatQuiet)
-                    .help("Open the takes folder (~/Music/Duvet)")
+                    .help("Open the recordings folder (~/Music/Duvet)")
             }
             .padding(.leading, 22)
             .padding(.trailing, 16)
@@ -44,7 +45,7 @@ struct TakesListView: View {
 
             if model.takes.isEmpty {
                 ContentUnavailableView(
-                    "No takes yet",
+                    "No recordings yet",
                     systemImage: "waveform",
                     description: Text("Your recordings will appear here and in Music ▸ Duvet. You can also drop in audio or video files.")
                 )
@@ -67,7 +68,7 @@ struct TakesListView: View {
             }
         }
         .onGeometryChange(for: Bool.self) { $0.size.width < 260 } action: { isNarrow = $0 }
-        .alert("Rename Take", isPresented: Binding(
+        .alert("Rename Recording", isPresented: Binding(
             get: { renaming != nil },
             set: { if !$0 { renaming = nil } }
         )) {
@@ -224,8 +225,8 @@ private struct TakeRow: View {
                     .buttonStyle(.flatQuiet)
                     .accessibilityLabel("Words differ")
                     .help(check.differences.count == 1
-                          ? "One place where the cleaned take's words may differ. Click to compare."
-                          : "\(check.differences.count) places where the cleaned take's words may differ. Click to compare.")
+                          ? "One place where the result's words may differ. Click to compare."
+                          : "\(check.differences.count) places where the result's words may differ. Click to compare.")
             }
 
             playButton
@@ -297,7 +298,7 @@ private struct TakeRow: View {
         }
         Divider()
         ShareLink(item: model.shareURL(for: take)) {
-            Label(model.isCleaned(take) ? "Share…" : "Share Recording…", systemImage: "square.and.arrow.up")
+            Label(model.isCleaned(take) ? "Share…" : "Share Original…", systemImage: "square.and.arrow.up")
         }
         Button("Export…", systemImage: "square.and.arrow.down") { model.exporting = take }
         Divider()
@@ -342,9 +343,9 @@ extension RecorderModel.Version {
     /// What pressing Play gives, for its help tag.
     var playHelp: String {
         switch self {
-        case .cleaned: "Play the take with your edits and sound settings"
-        case .edited: "Play the take with your edits taken out, before cleaning"
-        case .original: "Play the recording"
+        case .cleaned: "Play the recording with your edits and sound settings"
+        case .edited: "Play the recording with your edits taken out, before cleaning"
+        case .original: "Play the original"
         }
     }
 }

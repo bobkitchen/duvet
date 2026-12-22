@@ -52,7 +52,7 @@ enum ClaudeDesktopExtension {
             "display_name": "Duvet",
             "version": Bundle.main.shortVersion,
             "description": "See, hear and control Duvet: clean, trim and export your voice recordings.",
-            "long_description": "Lets Claude see what Duvet is doing, look at and listen to your takes, measure them, and use the same controls you do: cleaning, trim, one-off sounds, playback and export. Duvet opens itself when Claude needs it.",
+            "long_description": "Lets Claude see what Duvet is doing, look at and listen to your recordings, measure them, and use the same controls you do: cleaning, trim, one-off sounds, playback and export. Duvet opens itself when Claude needs it.",
             "author": ["name": "Bob Kitchen", "url": "https://github.com/bobkitchen/duvet"],
             "homepage": "https://github.com/bobkitchen/duvet",
             "license": "MIT",

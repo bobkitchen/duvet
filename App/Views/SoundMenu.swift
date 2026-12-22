@@ -38,7 +38,7 @@ struct SoundMenu: View {
                     }
                 }
             }
-            Button("Use on Other Takes…") { sheet = .otherTakes }
+            Button("Use on Other Recordings…") { sheet = .otherTakes }
                 .disabled(model.takes.count < 2)
             Divider()
             Button("Manage Sounds…") { sheet = .manage }
@@ -76,12 +76,12 @@ private struct SaveSoundSheet: View {
 
     var body: some View {
         let problem = model.sounds.problem(with: name)
-        SoundSheet(title: "Save This Sound", detail: "Every setting under Sound is saved, to use on any take.") {
+        SoundSheet(title: "Save This Sound", detail: "Every setting under Sound is saved, to use on any recording.") {
             TextField("Name", text: $name)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit(save)
             if let text = problem?.saving { Text(text).font(.flatMeta).foregroundStyle(Color.flatInk2) }
-            Toggle("Start new takes with it", isOn: $startsNewTakes)
+            Toggle("Start new recordings with it", isOn: $startsNewTakes)
                 .toggleStyle(.checkbox)
         } buttons: {
             Button("Cancel") { dismiss() }
@@ -114,10 +114,10 @@ private struct OtherTakesSheet: View {
     var body: some View {
         let all = Set(others.map(\.id))
         SoundSheet(
-            title: "Use This Sound on Other Takes",
+            title: "Use This Sound on Other Recordings",
             detail: "They get the sound settings of \u{201C}\(take.name)\u{201D}. Their edits stay."
         ) {
-            Toggle("All takes", isOn: Binding(get: { chosen == all }, set: { chosen = $0 ? all : [] }))
+            Toggle("All recordings", isOn: Binding(get: { chosen == all }, set: { chosen = $0 ? all : [] }))
                 .toggleStyle(.checkbox)
                 .font(.flatLabel)
             Hairline()
@@ -147,7 +147,7 @@ private struct OtherTakesSheet: View {
             Button("Cancel") { dismiss() }
                 .buttonStyle(.flat)
                 .keyboardShortcut(.cancelAction)
-            Button(chosen.count > 1 ? "Use on \(chosen.count) Takes" : "Use on Take") {
+            Button(chosen.count > 1 ? "Use on \(chosen.count) Recordings" : "Use on Recording") {
                 model.useOptions(options, for: chosen)
                 dismiss()
             }
@@ -165,7 +165,7 @@ private struct ManageSoundsSheet: View {
     @State private var deleting: NamedSound?
 
     var body: some View {
-        SoundSheet(title: "Sounds", detail: "New takes start with the one that\u{2019}s ticked. Takes you already have don\u{2019}t change.") {
+        SoundSheet(title: "Sounds", detail: "New recordings start with the one that\u{2019}s ticked. Recordings you already have don\u{2019}t change.") {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(model.sounds.all) { sound in
                     HStack(spacing: 10) {
@@ -176,8 +176,8 @@ private struct ManageSoundsSheet: View {
                                 .contentShape(.rect)
                         }
                         .buttonStyle(.plain)
-                        .help("Start new takes with \u{201C}\(sound.name)\u{201D}")
-                        .accessibilityLabel("Start new takes with \(sound.name)")
+                        .help("Start new recordings with \u{201C}\(sound.name)\u{201D}")
+                        .accessibilityLabel("Start new recordings with \(sound.name)")
                         .accessibilityAddTraits(isStarting ? [.isSelected] : [])
                         if sound.id == SoundLibrary.standard.id {
                             Text(sound.name).font(.flatLabel)
@@ -206,7 +206,7 @@ private struct ManageSoundsSheet: View {
         ) { sound in
             Button("Delete", role: .destructive) { model.sounds.remove(sound.id) }
         } message: { _ in
-            Text("Takes that use it keep sounding the same.")
+            Text("Recordings that use it keep sounding the same.")
         }
     }
 }
