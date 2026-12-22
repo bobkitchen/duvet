@@ -3,7 +3,7 @@ import DuvetCore
 
 /// How the take sounds: two sliders for what most takes need, and the rest
 /// under Fine-tune. Every change is heard as it's made.
-struct SoundTab: View {
+struct SoundSection: View {
     @Environment(RecorderModel.self) private var model
     let take: Take
     @Binding var options: CleanOptions

@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import DuvetCore
 
-/// The words of each take with their times, for the words in the Edit tab
+/// The words of each take with their times, for the words in the editor
 /// and Tidy Up. Transcribed on this Mac the first time a take is shown, then
 /// kept on disk: by Parakeet (whose word times follow the audio), or by
 /// Apple's SpeechAnalyzer when Parakeet can't be used, e.g. offline before
@@ -36,7 +36,7 @@ final class TranscriptStore {
     /// What Tidy Up found in each take, and the settings it was found with.
     private(set) var tidied: [UUID: (key: String, found: [EditSuggestions.Suggestion])] = [:]
     private(set) var tidying: Set<UUID> = []
-    /// The change open in the Edit tab (an item id): outlined in the
+    /// The change open in the editor (an item id): outlined in the
     /// waveform and the words, and shown up close to adjust.
     var focused: String?
     /// Takes the person has run Tidy Up on this session; it reruns itself for

@@ -77,11 +77,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let updater = Updater()
     lazy var assistants = AssistantHub(model: model)
 
-    func applicationWillFinishLaunching(_ notification: Notification) {
-        // Every session starts at step 1, Edit.
-        UserDefaults.standard.set(EditorTab.edit.rawValue, forKey: "editorTab")
-    }
-
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppIconChoice.current.apply()
         if !CommandLine.arguments.contains(where: { $0.hasPrefix("--") && $0.hasSuffix("test") }) {

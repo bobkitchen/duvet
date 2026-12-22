@@ -22,7 +22,7 @@ enum CleanRenderer {
         }
 
         static func modelMissingMessage(_ style: CleanOptions.Style) -> String {
-            "\(style.title) quality needs a one-time download. Get it in the Sound tab, or choose Fast under Fine-tune, which needs no download."
+            "\(style.title) quality needs a one-time download. Get it under Sound, or choose Fast under Fine-tune, which needs no download."
         }
     }
 

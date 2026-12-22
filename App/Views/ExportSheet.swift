@@ -80,7 +80,7 @@ struct ExportSheet: View {
                             title: "Stems",
                             detail: model.cleanModel.isReady
                                 ? "Original, voice, echo and noise as four matching 24-bit WAVs, for the editor to mix"
-                                : "Needs the Best quality download, in the Sound step",
+                                : "Needs the Best quality download, under Sound",
                             isOn: partBinding(.stems)
                         )
                         .disabled(!model.cleanModel.isReady)

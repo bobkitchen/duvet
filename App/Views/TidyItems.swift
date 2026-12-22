@@ -1,7 +1,7 @@
 import SwiftUI
 import DuvetCore
 
-/// One line in the Edit tab's list: something Tidy Up found that's still
+/// One line in the editor's list: something Tidy Up found that's still
 /// in, or a cut already made (by Tidy Up or by hand).
 struct TidyItem: Identifiable, Equatable {
     enum State { case found, removed }
@@ -22,7 +22,7 @@ struct TidyItem: Identifiable, Equatable {
 }
 
 extension TakeCut {
-    /// The id of the item this cut is in the Edit tab's list.
+    /// The id of the item this cut is in the editor's list.
     var itemID: String { "cut-\(startFrame)-\(endFrame)" }
 }
 
@@ -34,7 +34,7 @@ extension TranscriptStore {
         return (tidied[take.id]?.found ?? []).filter { $0.start >= range.lowerBound - 0.01 && $0.end <= range.upperBound + 0.01 }
     }
 
-    /// The Edit tab's list, in time order: the take's cuts, and what Tidy
+    /// The editor's list, in time order: the take's cuts, and what Tidy
     /// Up found that isn't cut, with any edges that were dragged.
     func items(for take: Take) -> [TidyItem] {
         let cuts = take.cuts ?? []

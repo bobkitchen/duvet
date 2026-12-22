@@ -14,10 +14,8 @@ struct TrimSection: View {
     /// tab shows them (`TrimControls`).
     var showsControls = true
     /// The line of words under the waveform; off in the editor, where the
-    /// Edit tab shows the words itself.
+    /// editor shows the words itself.
     var showsWords = true
-    /// Clicking a marked change opens it in the Edit tab instead of playing.
-    var selectsChanges = false
 
     /// The handles while being dragged, in seconds; nil when not dragging.
     @State private var dragging: ClosedRange<Double>?
@@ -122,8 +120,7 @@ struct TrimSection: View {
                 }
             }
             .pointerStyle(nearHandle || dragging != nil ? .columnResize : nil)
-            .help(selectsChanges ? "Drag a handle to trim. Click a marked change to open it, or anywhere else to play from there."
-                                 : "Drag a handle to trim. Click anywhere else to play from there.")
+            .help("Drag a handle to trim. Click a marked change to open it, or anywhere else to play from there.")
         }
         .frame(height: 96)
         .background(Color.flatInk.opacity(0.035), in: .rect(cornerRadius: 6))
@@ -242,8 +239,8 @@ struct TrimSection: View {
             context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: size.height)), with: .color(Color.flatWarn.opacity(0.14)))
             context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: 3)), with: .color(Color.flatWarn))
         }
-        // The change open in the Edit tab.
-        if selectsChanges, let id = transcripts.focused, let item = transcripts.items(for: take).first(where: { $0.id == id }) {
+        // The change open in the editor.
+        if let id = transcripts.focused, let item = transcripts.items(for: take).first(where: { $0.id == id }) {
             let left = x(item.range.lowerBound, size.width), right = max(left + 2, x(item.range.upperBound, size.width))
             context.stroke(Path(roundedRect: CGRect(x: left - 1, y: 1, width: right - left + 2, height: size.height - 2), cornerRadius: 3),
                            with: .color(Color.flatInk), lineWidth: 1.5)
@@ -312,7 +309,7 @@ struct TrimSection: View {
                 let time = seconds(value.location.x, width)
                 let current = dragging ?? saved
                 if picked { return }
-                if draggingEnd == nil, !scrubbing, selectsChanges,
+                if draggingEnd == nil, !scrubbing,
                    let item = transcripts.items(for: take).first(where: { $0.range.contains(seconds(value.startLocation.x, width)) }) {
                     transcripts.focused = item.id
                     picked = true
@@ -428,7 +425,7 @@ struct WordLane: View {
     let take: Take
     let duration: Double
     let kept: ClosedRange<Double>
-    /// The Edit tab: words can be selected and removed, and Tidy Up's
+    /// The editor: words can be selected and removed, and Tidy Up's
     /// wordless finds (pauses, fumbles, breaths) appear as markers.
     var editing = false
 
@@ -436,7 +433,7 @@ struct WordLane: View {
     /// The word a drag started on.
     @State private var anchor: Int?
 
-    /// Bigger in the Edit tab, where the words are what you edit.
+    /// Bigger in the editor, where the words are what you edit.
     private var size: CGFloat { editing ? 15 : 12 }
     private var font: NSFont { NSFont.systemFont(ofSize: size) }
     private var rowHeight: CGFloat { editing ? 26 : 17 }
@@ -460,7 +457,7 @@ struct WordLane: View {
         }
     }
 
-    /// A word, or (in the Edit tab) a marker for something found between
+    /// A word, or (in the editor) a marker for something found between
     /// the words: a long pause, a wordless fumble, a breath.
     struct Token {
         var word: WordCheck.Word
@@ -645,7 +642,7 @@ struct WordLane: View {
 }
 
 /// The trim's kept range, with Whole Take and Trim Silence, as a small menu
-/// for the Edit tab. The handles on the waveform do the rest.
+/// for the editor. The handles on the waveform do the rest.
 struct TrimMenu: View {
     @Environment(RecorderModel.self) private var model
     let take: Take
