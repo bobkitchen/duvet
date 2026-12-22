@@ -81,6 +81,8 @@ struct DetailedWaveform: Sendable {
     let lows: [Float]
     let highs: [Float]
     let secondsPerBucket: Double
+    /// The loudest sample before scaling.
+    let peak: Float
 
     var count: Int { highs.count }
 
@@ -132,6 +134,34 @@ struct DetailedWaveform: Sendable {
             lows = lows.map { $0 / top }
             highs = highs.map { $0 / top }
         }
-        return DetailedWaveform(lows: lows, highs: highs, secondsPerBucket: Double(perBucket) / format.sampleRate)
+        return DetailedWaveform(lows: lows, highs: highs, secondsPerBucket: Double(perBucket) / format.sampleRate, peak: top)
+    }
+
+    /// From samples already in memory.
+    init(samples: [Float], sampleRate: Double) {
+        let perBucket = max(1, Int((sampleRate / WaveformStore.detailRate).rounded()))
+        var lows: [Float] = [], highs: [Float] = []
+        lows.reserveCapacity(samples.count / perBucket + 1)
+        highs.reserveCapacity(samples.count / perBucket + 1)
+        for start in stride(from: 0, to: samples.count, by: perBucket) {
+            var low: Float = 0, high: Float = 0
+            for i in start..<min(start + perBucket, samples.count) {
+                low = min(low, samples[i])
+                high = max(high, samples[i])
+            }
+            lows.append(low)
+            highs.append(high)
+        }
+        let top = max(highs.max() ?? 0, -(lows.min() ?? 0))
+        let scale = top > 0 ? 1 / top : 1
+        self.init(lows: lows.map { $0 * scale }, highs: highs.map { $0 * scale },
+                  secondsPerBucket: Double(perBucket) / sampleRate, peak: top)
+    }
+
+    init(lows: [Float], highs: [Float], secondsPerBucket: Double, peak: Float = 1) {
+        self.lows = lows
+        self.highs = highs
+        self.secondsPerBucket = secondsPerBucket
+        self.peak = peak
     }
 }

@@ -45,6 +45,32 @@ struct TrimSection: View {
     @State private var pointer: CGPoint = .zero
     @State private var width: CGFloat = 1
     @State private var scrollMonitor: Any?
+    /// The waveform of the result or the noise, when that's what plays.
+    @State private var heard: HeardWaveform?
+
+    /// Everything the waveform of what's heard depends on.
+    private struct HeardKey: Equatable {
+        var take: UUID
+        var hears: RecorderModel.Hearing
+        var trim: TakeTrim?
+        var cuts: [TakeCut]?
+        var cleaned: CleanedInfo?
+        var isLoaded: Bool
+    }
+
+    private var heardKey: HeardKey {
+        HeardKey(take: take.id, hears: model.hears, trim: take.trim, cuts: take.cuts,
+                 cleaned: model.cleanedInfo[take.fileName] ?? nil, isLoaded: waveforms.detail(for: url) != nil)
+    }
+
+    private func loadHeard() async {
+        if heard?.hears != model.hears { heard = nil }
+        guard let original = waveforms.detail(for: url) else { return }
+        let hears = model.hears
+        let new = await model.heardWaveform(of: take, hears: hears, over: original)
+        guard !Task.isCancelled else { return }
+        heard = new
+    }
 
     private let reach: CGFloat = 10
     private let minimumKept = 0.5
@@ -84,8 +110,9 @@ struct TrimSection: View {
                 .padding(.top, 8)
         }
         .task(id: url) { await waveforms.loadDetail(url) }
+        .task(id: heardKey) { await loadHeard() }
         .task(id: take.id) { transcripts.load(id: take.id, url: url) }
-        .onChange(of: take.id) { stopZooming(); watchScrolling(false); zoomed = nil; beforeEdit = nil }
+        .onChange(of: take.id) { heard = nil; stopZooming(); watchScrolling(false); zoomed = nil; beforeEdit = nil }
         .onChange(of: transcripts.focused) { _, _ in reveal() }
         .onDisappear { stopZooming(); watchScrolling(false) }
     }
@@ -205,7 +232,13 @@ struct TrimSection: View {
         let reach = middle - 4
         context.fill(Path(CGRect(x: 0, y: middle - 0.25, width: size.width, height: 0.5)),
                      with: .color(Color.flatInk.opacity(0.12)))
-        guard let wave = waveforms.detail(for: url), wave.count > 0, size.width > 0 else { return }
+        guard let wave = heard?.wave ?? waveforms.detail(for: url), wave.count > 0, size.width > 0 else { return }
+        // Until the noise is worked out, the recording stands in for it, faint.
+        let ink = switch model.hears {
+        case .result: Color.flatInk.opacity(0.82)
+        case .original: Color.flatInk2.opacity(0.7)
+        case .removed: heard == nil ? Color.flatInk3.opacity(0.22) : Color.flatGood
+        }
 
         let gain = CGFloat(gain(of: wave))
         let column = 1 / max(displayScale, 1)
@@ -252,7 +285,7 @@ struct TrimSection: View {
         for (_, range) in marked { plain = plain.subtracting(Path(area(range))) }
         var layer = context
         layer.clip(to: plain)
-        layer.fill(shape, with: .color(Color.flatInk.opacity(0.82)))
+        layer.fill(shape, with: .color(ink))
 
         for (item, range) in marked {
             let rect = area(range)
@@ -264,7 +297,7 @@ struct TrimSection: View {
                 fill(rect, Color.flatWarn)
             case .removed:
                 context.fill(Path(rect), with: .color(Color.flatInk.opacity(isOpen || isHovered ? 0.12 : 0.04)))
-                fill(rect, Color.flatInk3.opacity(0.5))
+                fill(rect, Color.flatInk3.opacity(model.hears == .removed && heard == nil ? 0.22 : 0.5))
                 hatch(context, rect: rect.intersection(CGRect(origin: .zero, size: size)))
             }
         }
@@ -391,16 +424,33 @@ struct TrimSection: View {
             }
         } else {
             HStack(spacing: 8) {
-                Text(items.isEmpty
-                     ? "Drag the ends to trim. Click anywhere to play from there."
-                     : "Drag the ends to trim. Click a marked part to change it.")
-                    .font(.flatMeta)
-                    .foregroundStyle(Color.flatInk2)
-                    .lineLimit(1)
+                ViewThatFits(in: .horizontal) {
+                    Text("\(showing) \(items.isEmpty ? "Drag the ends to trim." : "Drag the ends to trim. Click a marked part to change it.")")
+                    showing
+                }
+                .font(.flatMeta)
+                .foregroundStyle(Color.flatInk2)
+                .lineLimit(1)
                 Spacer(minLength: 8)
                 zoomButtons
             }
         }
+    }
+
+    /// What the waveform shows, and so what Play plays.
+    private var showing: Text {
+        let detail = switch model.hears {
+        case .result: model.isCleaned(take) ? "with your edits and sound settings." : "getting it ready…"
+        case .original: "the sound as recorded, with your edits."
+        case .removed:
+            if !model.isCleaned(take) { "getting it ready…" }
+            else if let heard {
+                heard.isSilent ? "nothing is taken out. Turn Background up to remove some."
+                    : heard.enlarged > 1.5 ? "only what Background takes out, drawn larger to show it."
+                    : "only what Background takes out."
+            } else { "working out what Background takes out…" }
+        }
+        return Text("\(Text(model.hears.title).fontWeight(.semibold).foregroundStyle(Color.flatInk)): \(detail)")
     }
 
     private func editBar(_ item: TidyItem, showsZoom: Bool) -> some View {

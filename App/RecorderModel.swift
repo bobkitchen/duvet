@@ -1528,6 +1528,27 @@ final class RecorderModel {
         }
     }
 
+    /// The waveform of what Play plays, for the big waveform; nil for the
+    /// original, or while there's no result yet.
+    func heardWaveform(of take: Take, hears: Hearing, over original: DetailedWaveform) async -> HeardWaveform? {
+        guard hears != .original, isCleaned(take) else { return nil }
+        let url = cleanedURL(for: take)
+        guard let cleaned = await Task.detached(priority: .userInitiated, operation: { DetailedWaveform.read(url) }).value,
+              !Task.isCancelled else { return nil }
+        if hears == .result {
+            let map = cleanedMap(for: take)
+            return await Task.detached(priority: .userInitiated) { .result(cleaned, map: map, over: original) }.value
+        }
+        guard let prepared = try? await prepared(take), !Task.isCancelled else { return nil }
+        let options = appliedOptions(for: take)
+        let map = Cuts.Map(origin: keptStart(of: take, trim: take.trim), cuts: (take.cuts ?? []).map(\.seconds))
+        return await Task.detached(priority: .userInitiated) {
+            guard let samples = try? CleanRenderer.removed(prepared, take: take, options: options) else { return nil }
+            return .noise(DetailedWaveform(samples: samples, sampleRate: CleanRenderer.sampleRate),
+                          resultPeak: cleaned.peak, map: map, over: original)
+        }.value
+    }
+
     private static func temporaryURL(_ name: String) -> URL {
         FileManager.default.temporaryDirectory.appending(path: "\(name)-\(UUID().uuidString).wav")
     }

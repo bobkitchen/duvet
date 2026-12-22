@@ -323,7 +323,7 @@ extension RecorderModel.Hearing {
         switch self {
         case .result: "Result"
         case .original: "Original"
-        case .removed: "Removed"
+        case .removed: "Noise"
         }
     }
 }
@@ -338,7 +338,7 @@ private struct PlayControls: View {
     var body: some View {
         @Bindable var model = model
         FlatSegmentedPicker(label: "Hear", selection: $model.hears, options: RecorderModel.Hearing.allCases) { $0.title }
-            .help("Result: the sound as you've set it. Original: the sound as recorded. Removed: only what's taken out. If you hear words in it, ease Background back. Your edits apply to all three.")
+            .help("Result: the sound as you've set it. Original: the sound as recorded. Noise: only what Background takes out. If you hear words in it, ease Background back. Your edits apply to all three, and the waveform shows the one you pick.")
         playButton.buttonStyle(.flatProminent)
     }
 
