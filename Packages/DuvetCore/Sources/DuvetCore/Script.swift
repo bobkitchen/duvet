@@ -40,10 +40,13 @@ public struct Script: Codable, Sendable, Equatable {
     }
 }
 
-/// One line of a script as shown, and its words for following along.
+/// One line of a script as typed, which may be a whole paragraph, and its
+/// words for following along.
 public struct ScriptLine: Sendable, Equatable {
     public var text: String
     public var words: [ScriptWord]
+    /// Where each word starts in `text`, in characters.
+    var wordStarts: [Int]
 
     /// Lines are the script's own lines; blank lines are dropped.
     static func split(_ text: String, name: String?) -> [ScriptLine] {
@@ -52,22 +55,74 @@ public struct ScriptLine: Sendable, Equatable {
             guard !line.isEmpty else { return nil }
             var shown = ""
             var words: [ScriptWord] = []
+            var starts: [Int] = []
+            func add(_ piece: String) -> [ScriptWord] {
+                let found = ScriptWord.placed(in: piece)
+                starts += found.map { shown.count + $0.start }
+                shown += piece
+                return found.map(\.word)
+            }
             var rest = Substring(line)
             while let range = rest.range(of: Script.placeholder) {
-                let before = rest[..<range.lowerBound]
-                shown += before
-                words += ScriptWord.words(in: String(before))
-                let display = name ?? Script.placeholder
-                shown += display
+                words += add(String(rest[..<range.lowerBound]))
                 // A name may be heard in any spelling, so its words match anything.
-                let parts = ScriptWord.words(in: display)
+                let parts = add(name ?? Script.placeholder)
+                if parts.isEmpty { starts.append(shown.count) }
                 words += (parts.isEmpty ? [ScriptWord(text: "", isName: true)] : parts.map { ScriptWord(text: $0.text, isName: true) })
                 rest = rest[range.upperBound...]
             }
-            shown += rest
-            words += ScriptWord.words(in: String(rest))
-            return ScriptLine(text: shown, words: words)
+            words += add(String(rest))
+            return ScriptLine(text: shown, words: words, wordStarts: starts)
         }
+    }
+}
+
+/// One line as it's shown: as much of a script line as fits across the
+/// window. The reading is followed row by row.
+public struct ScriptRow: Sendable, Equatable {
+    public var text: String
+    /// The script line it's part of.
+    public var line: Int
+    /// Its words, counted through the whole script as `ScriptFollower` does.
+    public var words: Range<Int>
+    /// Whether it's the first row of its line.
+    public var startsLine: Bool
+
+    /// Breaks `lines` into rows no wider than `width`, between words.
+    /// `measure` gives the width of a piece of text.
+    public static func rows(of lines: [ScriptLine], width: Double, measure: (String) -> Double) -> [ScriptRow] {
+        let space = measure(" ")
+        var widths: [Substring: Double] = [:]
+        var rows: [ScriptRow] = []
+        var wordsBefore = 0
+        for (index, line) in lines.enumerated() {
+            let first = rows.count
+            var row: [Substring] = []
+            var rowWidth = 0.0, rowEnd = 0, next = 0
+            func finish() {
+                let from = next
+                while next < line.words.count, line.wordStarts[next] < rowEnd { next += 1 }
+                rows.append(ScriptRow(text: row.joined(separator: " "), line: index,
+                                      words: wordsBefore + from..<wordsBefore + next, startsLine: rows.count == first))
+            }
+            for token in line.text.split(whereSeparator: \.isWhitespace) {
+                let tokenWidth = widths[token] ?? measure(String(token))
+                widths[token] = tokenWidth
+                if !row.isEmpty, rowWidth + space + tokenWidth > width {
+                    finish()
+                    row = []
+                    rowWidth = 0
+                }
+                rowWidth += (row.isEmpty ? 0 : space) + tokenWidth
+                row.append(token)
+                rowEnd = line.text.distance(from: line.text.startIndex, to: token.endIndex)
+            }
+            // The last row takes whatever words are left.
+            rowEnd = .max
+            if !row.isEmpty { finish() }
+            wordsBefore += line.words.count
+        }
+        return rows
     }
 }
 
@@ -82,12 +137,13 @@ public struct ScriptWord: Sendable, Equatable {
         self.isName = isName
     }
 
-    static func words(in text: String) -> [ScriptWord] {
-        text.split(whereSeparator: { $0.isWhitespace || $0 == "—" || $0 == "–" || $0 == "/" })
-            .map { WordCheck.normalise(String($0)) }
-            .filter { !$0.isEmpty }
-            .flatMap(ScriptWord.expanded)
-            .map { ScriptWord(text: $0) }
+    /// The words of `text`, with where each starts in characters.
+    static func placed(in text: String) -> [(word: ScriptWord, start: Int)] {
+        text.split(whereSeparator: { $0.isWhitespace || $0 == "—" || $0 == "–" || $0 == "/" }).flatMap { piece in
+            let word = WordCheck.normalise(String(piece))
+            let start = text.distance(from: text.startIndex, to: piece.startIndex)
+            return word.isEmpty ? [] : expanded(word).map { (ScriptWord(text: $0), start) }
+        }
     }
 
     func matches(_ heard: String) -> Bool {
@@ -226,6 +282,27 @@ public struct ScriptFollower: Sendable, Equatable {
 
     public var isFinished: Bool { position >= words.count }
 
+    /// Words are heard about a second and a half after they're said, which
+    /// is about this many words.
+    static let lead = 3
+
+    /// The row being read, among the rows its lines were broken into. It
+    /// moves on when the last few words of a row are left, as by then
+    /// they've been said, but never before half the row was heard.
+    public func currentRow(in rows: [ScriptRow]) -> Int {
+        let p = min(position, max(0, words.count - 1))
+        guard let row = rows.lastIndex(where: { $0.words.lowerBound <= p }) else { return 0 }
+        let read = position - rows[row].words.lowerBound, left = rows[row].words.upperBound - position
+        return left <= Self.lead && read > 0 && read >= left && row < rows.count - 1 ? row + 1 : row
+    }
+
+    /// This place, unless it's only a few words back from `shown`. The
+    /// recogniser changes its mind about the last words it heard, and at the
+    /// end of a row that would flick the script back and forth.
+    public func steadied(from shown: ScriptFollower) -> ScriptFollower {
+        shown.words == words && (1...3).contains(shown.position - position) ? shown : self
+    }
+
     /// Takes in words as they're heard, in order.
     public mutating func hear(_ heard: [String]) {
         for word in heard { hear(word) }
@@ -271,11 +348,10 @@ public struct ScriptFollower: Sendable, Equatable {
         return true
     }
 
-    /// Moves to the start of the line `by` lines away (arrow keys).
-    public mutating func nudge(byLines delta: Int) {
-        guard !lineStarts.isEmpty else { return }
-        let line = max(0, min(lineStarts.count - 1, currentLine + delta))
-        position = lineStarts[line]
+    /// Moves to the start of the row `by` rows away (arrow keys).
+    public mutating func nudge(byRows delta: Int, in rows: [ScriptRow]) {
+        guard !rows.isEmpty else { return }
+        position = rows[max(0, min(rows.count - 1, currentRow(in: rows) + delta))].words.lowerBound
         recent.removeAll()
     }
 }

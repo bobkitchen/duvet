@@ -4,7 +4,7 @@ import DuvetCore
 
 /// The teleprompter, in its own window so it can sit near the microphone.
 /// Write shows the script and names; Read shows it large, following the
-/// voice while a take is recorded.
+/// voice row by row while a take is recorded.
 struct ScriptWindow: View {
     static let id = "script"
 
@@ -37,7 +37,20 @@ struct ScriptWindow: View {
             }
         }
         .background(Color.flatWindow)
+        .overlay(alignment: .bottom) { NoticeStack() }
+        .overlay { CountdownOverlay(style: mode == .read && !script.script.isEmpty ? .low : .full) }
         .frame(minWidth: 520, minHeight: 420)
+        .toolbar {
+            // The same recorder as in the main window, so nobody has to go
+            // back there to start or stop.
+            ToolbarItem(placement: .principal) {
+                ViewThatFits {
+                    RecorderPill()
+                    RecorderPill(compact: true)
+                }
+            }
+            .sharedBackgroundVisibility(.hidden)
+        }
         .tint(.flatInk)
         .onAppear {
             script.isOpen = true
@@ -89,7 +102,7 @@ private struct ScriptEditor: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                heading("Script", detail: "One line per line on screen. Type {name} where the person's name goes.") {
+                heading("Script", detail: "Long paragraphs are split into lines that fit. Type {name} for a person's name.") {
                     Button("Insert {name}") { script.script.text += (script.script.text.hasSuffix(" ") || script.script.text.isEmpty ? "" : " ") + Script.placeholder }
                         .buttonStyle(.flatQuiet)
                         .font(.system(size: 12, weight: .medium))
@@ -179,6 +192,8 @@ private struct ScriptEditor: View {
 private struct Prompter: View {
     @Environment(RecorderModel.self) private var model
     @FocusState private var focused: Bool
+    /// The script as it fits the window.
+    @State private var rows: [ScriptRow] = []
 
     private var script: ScriptModel { model.scriptModel }
 
@@ -187,7 +202,11 @@ private struct Prompter: View {
             bar
             Hairline()
             if script.script.isEmpty {
-                ContentUnavailableView("No script yet", systemImage: "text.alignleft", description: Text("Write or paste one in Write."))
+                ContentUnavailableView {
+                    Label { Text("No script yet") } icon: { Image(.teleprompter).resizable().scaledToFit().frame(width: 44) }
+                } description: {
+                    Text("Write or paste one in Write.")
+                }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 lines
@@ -197,8 +216,8 @@ private struct Prompter: View {
         .focusEffectDisabled()
         .focused($focused)
         .onAppear { focused = true }
-        .onKeyPress(.downArrow) { script.nudge(byLines: 1); return .handled }
-        .onKeyPress(.upArrow) { script.nudge(byLines: -1); return .handled }
+        .onKeyPress(.downArrow) { script.nudge(byRows: 1, in: rows); return .handled }
+        .onKeyPress(.upArrow) { script.nudge(byRows: -1, in: rows); return .handled }
     }
 
     private var bar: some View {
@@ -246,36 +265,68 @@ private struct Prompter: View {
     }
 
     private var lines: some View {
-        let lines = script.lines
-        let current = script.follower.currentLine
+        let current = script.follower.currentRow(in: rows)
         let finished = script.follower.isFinished
         return GeometryReader { geometry in
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: script.fontSize * 0.5) {
-                        // Room above the first line, so it can sit at eye level.
+                    VStack(alignment: .leading, spacing: 0) {
+                        // Room above the first row, so it can sit at eye level.
                         Color.clear.frame(height: geometry.size.height * 0.3)
-                        ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
-                            Text(line.text)
-                                .font(.system(size: script.fontSize, weight: index == current && !finished ? .semibold : .regular))
-                                .foregroundStyle(color(index, current: current, finished: finished))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .id(index)
-                                .onTapGesture { script.nudge(byLines: index - current) }
+                        ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                            Button { script.nudge(byRows: index - current, in: rows) } label: {
+                                Text(row.text)
+                                    .font(.system(size: script.fontSize, weight: index == current && !finished ? .semibold : .regular))
+                                    .lineLimit(1)
+                                    // Only for a single word wider than the window.
+                                    .minimumScaleFactor(0.2)
+                                    .foregroundStyle(color(index, current: current, finished: finished))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.top, index == 0 ? 0 : script.fontSize * (row.startsLine ? 0.75 : 0.2))
+                                    .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            // The arrow keys stay with the script.
+                            .focusable(false)
+                            .id(index)
+                            .accessibilityAddTraits(index == current && !finished ? .isSelected : [])
                         }
                         Color.clear.frame(height: geometry.size.height * 0.6)
                     }
-                    .padding(.horizontal, 32)
+                    .padding(.horizontal, Self.margin)
                 }
-                .onChange(of: current) { _, line in
-                    withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(line, anchor: UnitPoint(x: 0.5, y: 0.3)) }
+                .onChange(of: current) { _, row in
+                    withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(row, anchor: Self.eyeLevel) }
                 }
-                .onAppear { proxy.scrollTo(current, anchor: UnitPoint(x: 0.5, y: 0.3)) }
+                // New rows after a resize or a change of text size: stay put.
+                .onChange(of: rows) { proxy.scrollTo(script.follower.currentRow(in: rows), anchor: Self.eyeLevel) }
+                .onAppear { proxy.scrollTo(current, anchor: Self.eyeLevel) }
+            }
+            .onChange(of: Layout(lines: script.lines, width: geometry.size.width - Self.margin * 2, fontSize: script.fontSize), initial: true) { _, layout in
+                rows = layout.rows
             }
         }
     }
 
+    private static let margin: CGFloat = 32
+    private static let eyeLevel = UnitPoint(x: 0.5, y: 0.3)
+
+    /// What the rows depend on. Measured in the current row's weight, the
+    /// widest, so a row never breaks differently when it's its turn.
+    private struct Layout: Equatable {
+        let lines: [ScriptLine]
+        let width: CGFloat
+        let fontSize: Double
+
+        var rows: [ScriptRow] {
+            let font = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
+            return ScriptRow.rows(of: lines, width: width - 4) { ($0 as NSString).size(withAttributes: [.font: font]).width }
+        }
+    }
+
     private func color(_ index: Int, current: Int, finished: Bool) -> Color {
+        // The row just left may still have a word or two to say.
+        if !finished, index == current - 1 { return Color.flatInk3 }
         if finished || index < current { return Color.flatInk3.opacity(0.55) }
         return index == current ? Color.flatInk : Color.flatInk2
     }

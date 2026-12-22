@@ -29,6 +29,10 @@ final class ScriptModel {
     /// From finished words only; the latest guess is added on top.
     @ObservationIgnored private var settled: ScriptFollower
     @ObservationIgnored private var heardCount = 0
+    /// Finished and guessed words so far, and how many of them came before
+    /// the reader last moved by hand. Those don't count again after it.
+    @ObservationIgnored private var wordsSoFar = 0
+    @ObservationIgnored private var wordsBeforeMove = 0
     @ObservationIgnored private var transcriber: LiveTranscriber?
 
     static let fontSizes: ClosedRange<Double> = 20...72
@@ -81,11 +85,15 @@ final class ScriptModel {
         settled = ScriptFollower(lines: lines)
         follower = settled
         heardCount = 0
+        wordsSoFar = 0
+        wordsBeforeMove = 0
     }
 
-    /// Arrow keys: a line forward or back.
-    func nudge(byLines delta: Int) {
-        settled.nudge(byLines: delta)
+    /// Arrow keys and clicks: rows forward or back.
+    func nudge(byRows delta: Int, in rows: [ScriptRow]) {
+        settled = follower
+        settled.nudge(byRows: delta, in: rows)
+        wordsBeforeMove = wordsSoFar
         follower = settled
     }
 
@@ -118,12 +126,13 @@ final class ScriptModel {
     private func heard(finished: [String], tentative: [String]) {
         guard status == .listening else { return }
         if finished.count > heardCount {
-            settled.hear(Array(finished[heardCount...]))
+            settled.hear(Array(finished.dropFirst(max(heardCount, wordsBeforeMove))))
             heardCount = finished.count
         }
+        wordsSoFar = finished.count + tentative.count
         var shown = settled
-        shown.hear(tentative)
-        follower = shown
+        shown.hear(Array(tentative.dropFirst(max(0, wordsBeforeMove - finished.count))))
+        follower = shown.steadied(from: follower)
     }
 
     /// Downloads the speech model the first time a script is used.

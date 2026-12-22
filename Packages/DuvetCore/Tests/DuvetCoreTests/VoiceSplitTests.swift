@@ -178,9 +178,10 @@ struct VoiceSplitTests {
         let decoded = try JSONDecoder().decode(CleanOptions.self, from: Data(old.utf8))
         #expect(decoded.mix.echo.levelDB == -12 && decoded.mix.noise.levelDB == -12 && decoded.mix.voice.levelDB == 0)
         let natural = #"{"style":"natural","reduceNoise":"low"}"#
-        // Both styles share the noise slider now; Natural never used room echo.
+        // Both styles share the noise slider now; Natural never
+        // used room echo, so it goes along with the noise.
         let shared = try JSONDecoder().decode(CleanOptions.self, from: Data(natural.utf8))
-        #expect(shared.mix.noise.levelDB == -12 && shared.mix.echo == CleanOptions.Mix().echo)
+        #expect(shared.mix.noise.levelDB == -12 && shared.mix.echo.levelDB == -12 && !shared.echoIsSeparate)
         #expect(shared.chainSettings.noiseReductionDB == NaturalChain.NoiseReduction.low)
         // Natural went by its steps even when Deep's sliders were saved too.
         let both = #"{"style":"natural","reduceNoise":"high","mix":{"noise":{"levelDB":-6}}}"#

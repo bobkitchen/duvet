@@ -50,7 +50,7 @@ struct DuvetApp: App {
         .defaultPosition(.center)
 
         // The teleprompter, to place near the microphone.
-        Window("Script", id: ScriptWindow.id) {
+        Window("Teleprompter", id: ScriptWindow.id) {
             ScriptWindow()
                 .environment(appDelegate.model)
         }

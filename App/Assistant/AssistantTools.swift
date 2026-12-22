@@ -123,10 +123,8 @@ final class AssistantTools {
              "tame_esses": ["type": "boolean", "description": "Turns softening of sharp s sounds off, or on at the usual amount."],
              "esses": ["type": "number", "minimum": 0, "maximum": 1, "description": "How much to soften sharp s sounds: 0 off, 0.5 usual, 1 most (up to 12 dB off the s band)."],
              "remove_clicks": ["type": "boolean", "description": "Soften mouth clicks."],
-             "tone": ["type": "number", "minimum": -1, "maximum": 1, "description": "The Tone slider: -1 softest, 0 natural (the usual), 1 crispest. Sets harshness, esses and clarity together; any of those given as well win."],
-             "harshness": ["type": "number", "minimum": 0, "maximum": 1, "description": "How hard to soften a sharp, harsh tone (3-6 kHz): 0 off, 0.5 only as far as the voice needs (usual), 1 softens any voice."],
-             "clarity": ["type": "number", "minimum": 0, "maximum": 1, "description": "Lifts the voice near 2.5 kHz so words stand out: 0 off (usual), 1 most."],
-             "soften_tone": ["type": "boolean", "description": "harshness as a switch: true is the usual amount."],
+             "tone": ["type": "number", "minimum": -1, "maximum": 1, "description": "The Tone slider: -1 softest, 0 natural (the usual), 1 crispest. The s sounds move with it unless esses was set."],
+             "soften_tone": ["type": "boolean", "description": "Softens a voice that measures harsher than usual (3-6 kHz), only as far as it needs, whatever tone is. On is usual."],
              "loudness": ["type": "string", "enum": ["broadcast", "standard", "loud"], "description": "-23, -16 or -14 LUFS."],
              "voice_db": ["type": "number", "description": "Style clean only: the voice's level, -60 (off) to 0. The app has no slider for it; leave it at 0."],
              "echo_db": ["type": "number", "description": "Style clean only: the level room echo is left at, -60 (all removed) to 0 (untouched)."],
@@ -277,8 +275,6 @@ final class AssistantTools {
         var remove_clicks: Bool?
         var soften_tone: Bool?
         var tone: Double?
-        var harshness: Double?
-        var clarity: Double?
         var loudness: CleanOptions.Loudness?
         var voice_db: Double?
         var echo_db: Double?
@@ -496,8 +492,6 @@ final class AssistantTools {
         var removeClicks: Bool
         var softenTone: Bool
         var tone: Double
-        var harshness: Double
-        var clarity: Double
         var loudness: String
         var targetLUFS: Double
         var faders: Faders?
@@ -519,8 +513,6 @@ final class AssistantTools {
             removeClicks = o.removeClicks
             softenTone = o.softenTone
             tone = o.tone
-            harshness = o.harshness
-            clarity = o.clarity
             loudness = o.loudness.rawValue
             targetLUFS = o.loudness.lufs
             faders = o.style == .clean ? Faders(
@@ -689,12 +681,10 @@ final class AssistantTools {
         if let v = args.esses { o.esses = v }
         if let v = args.remove_clicks { o.removeClicks = v }
         if let v = args.soften_tone { o.softenTone = v }
-        if let v = args.harshness { o.harshness = min(max(v, 0), 1) }
-        if let v = args.clarity { o.clarity = min(max(v, 0), 1) }
         if let v = args.loudness { o.loudness = v }
         if let v = args.voice_db { o.mix.setLevel(v, for: .voice) }
-        if let v = args.echo_db { o.mix.setLevel(v, for: .echo) }
-        if let v = args.noise_db { o.mix.setLevel(v, for: .noise) }
+        if let v = args.noise_db { o.noiseOnlyDB = v }
+        if let v = args.echo_db { o.roomEchoDB = v }
         model.setOptions(o, for: take)
         return Done(done: "Settings for “\(take.name)” are now: \(o.summary). The cleaned copy is updating itself; call clean to wait for it.", take: try takeDetail(take.id.uuidString))
     }

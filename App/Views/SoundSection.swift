@@ -18,7 +18,7 @@ struct SoundSection: View {
             title: "Background", detail: backgroundDetail,
             help: "How much of everything that isn't your voice is taken out. All the way can sound processed.",
             value: reduction($options.backgroundDB), range: Self.reductionRange, ends: ("Leave", "Remove"),
-            valueText: options.backgroundIsAdjusted ? "Adjusted" : Self.amountText(options.backgroundDB)
+            valueText: showsAdvanced ? Self.exactText(options.backgroundDB) : Self.amountText(options.backgroundDB)
         )
         if options.style == .natural, model.quality == .clean { useBest }
         if options.style == .clean, !model.cleanModel.isReady {
@@ -50,8 +50,16 @@ struct SoundSection: View {
         Binding(get: { -level.wrappedValue }, set: { level.wrappedValue = -$0 })
     }
 
-    private func level(_ part: VoiceSplit.Part) -> Binding<Double> {
-        Binding(get: { options.mix[part].levelDB }, set: { options.mix.setLevel($0, for: part) })
+    /// Settles level with Background when it's let go near it.
+    private var roomEcho: Binding<Double> {
+        Binding(get: { -options.roomEchoDB }, set: { value in
+            options.roomEchoDB = abs(-value - options.backgroundDB) < 2 ? options.backgroundDB : -value
+        })
+    }
+
+    private var echoDetail: String {
+        if options.style != .clean { return "Echo off the walls. Needs Best quality." }
+        return options.echoIsSeparate ? "Echo off the walls. Set by itself." : "Echo off the walls. Follows Background."
     }
 
     private static func amountText(_ level: Double) -> String {
@@ -71,6 +79,8 @@ struct SoundSection: View {
     }
 
     private var backgroundDetail: String {
+        // Echo has its own setting, so this one is only noise.
+        if options.style == .clean, options.echoIsSeparate { return "Hiss, hum and traffic, not room echo" }
         if options.style == .natural {
             return model.quality == .natural ? "Hiss, hum and traffic. Room echo needs Best quality, in Settings." : "Hiss, hum and traffic"
         }
@@ -100,6 +110,13 @@ struct SoundSection: View {
         Binding(get: { options.tone }, set: { options.setTone(abs($0) < 0.06 ? 0 : $0) })
     }
 
+    /// Settles where Tone has it when it's let go near it.
+    private var esses: Binding<Double> {
+        Binding(get: { options.esses }, set: { value in
+            options.esses = abs(value - options.essesForTone) < 0.03 ? options.essesForTone : value
+        })
+    }
+
     private var toneText: String {
         if options.toneIsAdjusted { return "Adjusted" }
         let amount = Int((abs(options.tone) * 100).rounded())
@@ -126,7 +143,7 @@ struct SoundSection: View {
             }
             .buttonStyle(.plain)
             .accessibilityValue(showsAdvanced ? "Open" : "Closed")
-            .help("The exact settings behind Background and Tone, and loudness")
+            .help("What Background and Tone don't cover, and loudness")
             if showsAdvanced {
                 Button("Reset") { model.resetOptions(for: take) }
                     .buttonStyle(.flatQuiet)
@@ -141,17 +158,10 @@ struct SoundSection: View {
     private var advanced: some View {
         group("Background")
         SoundSlider(
-            title: "Noise", detail: "Hiss, hum, fans and traffic",
-            help: "How far background noise is turned down.",
-            value: reduction(level(.noise)), range: Self.reductionRange, ends: ("Leave", "Remove"),
-            valueText: Self.exactText(options.mix.noise.levelDB), isSmall: true
-        )
-        Hairline()
-        SoundSlider(
-            title: "Room echo", detail: options.style == .clean ? "Echo off the walls" : "Echo off the walls. Needs Best quality.",
-            help: "How far echo off the walls is turned down, so you sound closer to the mic.",
-            value: reduction(level(.echo)), range: Self.reductionRange, ends: ("Leave", "Remove"),
-            valueText: Self.exactText(options.mix.echo.levelDB), isSmall: true
+            title: "Room echo", detail: echoDetail,
+            help: "How far echo off the walls is turned down, so you sound closer to the mic. It moves with Background until you set it here; put it back level with Background and it follows again.",
+            value: roomEcho, range: Self.reductionRange, ends: ("Leave", "Remove"),
+            valueText: Self.exactText(options.roomEchoDB), isSmall: true
         )
         .disabled(!canReduceRoom)
         .opacity(canReduceRoom ? 1 : 0.5)
@@ -174,22 +184,25 @@ struct SoundSection: View {
 
         group("Tone")
         SoundSlider(
-            title: "Harshness", detail: "Softens a hard edge. Up to 50% only if the voice has one; past that, any voice.",
-            help: "Turns down 3–6 kHz. Up to 50% it measures the voice and takes out only what's sharper than usual, by at most 8 dB.",
-            value: $options.harshness, ends: ("Off", "Most"), valueText: Self.percent(options.harshness), isSmall: true
+            title: "“S” sounds", detail: options.essesAreSeparate ? "Sharp “s” and “sh” sounds. Set by itself." : "Sharp “s” and “sh” sounds. Follows Tone.",
+            help: "A de-esser: turns down 5–9 kHz only while an “s” sounds, by up to 12 dB. Too far and they start to lisp. It moves with Tone until you set it here; put it back where Tone has it and it follows again.",
+            value: esses, ends: ("Leave", "Soften"), valueText: Self.percent(options.esses), isSmall: true
         )
         Hairline()
-        SoundSlider(
-            title: "“S” sounds", detail: "Softens sharp “s” and “sh” sounds. Too far and they start to lisp.",
-            help: "A de-esser: turns down 5–9 kHz only while an “s” sounds, by up to 12 dB. 50% is the usual amount.",
-            value: $options.esses, ends: ("Off", "Most"), valueText: Self.percent(options.esses), isSmall: true
-        )
-        Hairline()
-        SoundSlider(
-            title: "Clarity", detail: "Brings words forward. Too far and the voice gets hard.",
-            help: "Lifts the voice near 2.5 kHz, by up to 4 dB.",
-            value: $options.clarity, ends: ("Off", "Most"), valueText: Self.percent(options.clarity), isSmall: true
-        )
+        Toggle(isOn: $options.softenTone) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Soften harsh voices")
+                    .font(.flatLabel)
+                    .foregroundStyle(Color.flatInk)
+                Text("Only when a recording measures harsher than usual")
+                    .font(.flatMeta)
+                    .foregroundStyle(Color.flatInk2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .toggleStyle(.flatSwitch)
+        .padding(.vertical, 10)
+        .help("Measures the voice at 3–6 kHz and takes out only what's sharper than usual, by at most 8 dB. Tone goes on top of it.")
         Hairline()
         Setting(
             "Boominess",
