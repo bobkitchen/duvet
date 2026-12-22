@@ -108,7 +108,6 @@ private struct TakeRow: View {
     private var url: URL { model.url(for: take) }
     private var isCleaning: Bool { model.cleaning.contains(take.id) }
     private var isPlaying: Bool { model.player.playingID == take.id }
-    private var isPlayingCleaned: Bool { model.player.playingID == take.cleanedPlaybackID }
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -223,7 +222,7 @@ private struct TakeRow: View {
                           : "\(check.differences.count) places where the cleaned take's words may differ. Click to compare.")
             }
 
-            playButton(cleaned: model.isCleaned(take))
+            playButton
 
             Menu {
                 actions
@@ -252,18 +251,20 @@ private struct TakeRow: View {
         .disabled(model.isTakeInProgress)
     }
 
-    private func playButton(cleaned: Bool) -> some View {
-        let playing = cleaned ? isPlayingCleaned : isPlaying
+    /// Plays the take as it stands, so removed words stay out.
+    private var playButton: some View {
+        let playing = model.isPlaying(take)
+        let version = model.currentVersion(of: take)
         return Button {
-            if cleaned { model.toggleCleanedPlayback(take) } else { model.togglePlayback(take) }
+            model.toggleCurrentPlayback(take)
         } label: {
             Label(playing ? "Stop" : "Play", systemImage: playing ? "stop.fill" : "play.fill")
                 .labelStyle(.iconOnly)
                 .imageScale(.small)
                 .frame(width: 16)
         }
-        .help(playing ? "Stop" : (cleaned ? "Play the cleaned version" : "Play the recording"))
-        .accessibilityLabel(playing ? "Stop" : (cleaned ? "Play cleaned \(take.name)" : "Play \(take.name)"))
+        .help(playing ? "Stop" : version.playHelp)
+        .accessibilityLabel(playing ? "Stop" : "Play \(take.name)")
     }
 
     private func compare() {
@@ -273,8 +274,8 @@ private struct TakeRow: View {
 
     @ViewBuilder
     private var actions: some View {
-        if model.isCleaned(take) {
-            Button(isPlaying ? "Stop" : "Play Recording", systemImage: "play") { model.togglePlayback(take) }
+        if model.currentVersion(of: take) != .original {
+            Button(isPlaying ? "Stop" : "Play Original", systemImage: "play") { model.togglePlayback(take) }
                 .disabled(model.isTakeInProgress)
         }
         Button("Rename…", systemImage: "pencil") { onRename() }
@@ -331,5 +332,16 @@ private struct Waveform: View {
         }
         .frame(height: 16)
         .accessibilityHidden(true)
+    }
+}
+
+extension RecorderModel.Version {
+    /// What pressing Play gives, for its help tag.
+    var playHelp: String {
+        switch self {
+        case .cleaned: "Play the cleaned take"
+        case .edited: "Play the take with your edits taken out, before cleaning"
+        case .original: "Play the recording"
+        }
     }
 }

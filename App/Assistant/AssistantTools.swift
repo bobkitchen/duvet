@@ -189,7 +189,7 @@ final class AssistantTools {
         await server.addTool(tool("play", "Play",
             "Plays a take on the Mac's speakers or headphones: the original, the cleaned copy, a live preview of the clean style's mix, or only what the clean style's sliders remove. Playing something else stops what was playing.",
             ["take": take,
-             "what": ["type": "string", "enum": ["original", "cleaned", "preview", "removed"], "description": "Default cleaned if there is one."]]),
+             "what": ["type": "string", "enum": ["original", "edited", "cleaned", "preview", "removed"], "description": "Default: the take as it stands now, with its edits taken out: the cleaned copy if it is up to date, else the edited recording."]]),
             arguments: PlayArguments.self) { [self] args, context in
             await hub.identify(connectionID, as: context.clientInfo?.name)
             return try await json(play(args))
@@ -352,6 +352,7 @@ final class AssistantTools {
         }
         guard let id = model.player.playingID else { return nil }
         if let take = model.takes.first(where: { $0.id == id }) { return "“\(take.name)” (original)" }
+        if let take = model.takes.first(where: { $0.editedPlaybackID == id }) { return "“\(take.name)” (edited)" }
         if let take = model.takes.first(where: { $0.cleanedPlaybackID == id }) { return "“\(take.name)” (cleaned)" }
         return "a sound"
     }
@@ -778,11 +779,17 @@ final class AssistantTools {
 
     func play(_ args: PlayArguments) throws -> Done {
         let take = try resolve(args.take)
-        let what = args.what ?? (model.isCleaned(take) ? "cleaned" : "original")
+        let current = switch model.currentVersion(of: take) {
+        case .cleaned: "cleaned"
+        case .edited: "edited"
+        case .original: "original"
+        }
+        let what = args.what ?? current
         stopAll()
         model.selectedTakeID = take.id
         switch what {
         case "original": model.togglePlayback(take)
+        case "edited": model.toggleEditedPlayback(take)
         case "cleaned":
             guard model.isCleaned(take) else { throw ToolError.message("“\(take.name)” isn't cleaned yet.") }
             model.toggleCleanedPlayback(take)
@@ -792,7 +799,7 @@ final class AssistantTools {
             }
             model.hearRemoved = what == "removed"
             model.toggleMixPreview(take)
-        default: throw ToolError.message("Play original, cleaned, preview or removed.")
+        default: throw ToolError.message("Play original, edited, cleaned, preview or removed.")
         }
         if let message = model.errorMessage { throw ToolError.message(message) }
         return Done(done: "Playing “\(take.name)” (\(what)).", take: nil)

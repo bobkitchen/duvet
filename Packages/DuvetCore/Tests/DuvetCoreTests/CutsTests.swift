@@ -124,6 +124,13 @@ struct CutsTests {
         #expect(found.map(\.kind) == [.retake])
     }
 
+    @Test func cutsOutsideTheAudioAreIgnored() {
+        // As when the end of a take is trimmed off along with a cut in it.
+        let samples = [Float](repeating: 0.5, count: 1000)
+        let out = Cuts.apply(samples, removing: [1200..<1500, -300..<(-100)], sampleRate: 1000)
+        #expect(out == samples)
+    }
+
     @Test func applyRemovesTheRangesWithACrossfade() {
         let rate = 1000.0
         let samples = (0..<1000).map { Float($0) }

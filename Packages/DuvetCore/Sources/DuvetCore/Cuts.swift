@@ -49,9 +49,9 @@ public enum Cuts {
     public static let crossfadeSeconds = 0.015
 
     /// `samples` with each range (in sample indices) taken out. Ranges may
-    /// overlap or fall partly outside; each join is crossfaded.
+    /// overlap or fall outside, partly or wholly; each join is crossfaded.
     public static func apply(_ samples: [Float], removing ranges: [Range<Int>], sampleRate: Double) -> [Float] {
-        let merged = merge(ranges.map { max(0, $0.lowerBound)..<min(samples.count, $0.upperBound) }.filter { !$0.isEmpty })
+        let merged = merge(ranges.map { $0.clamped(to: 0..<samples.count) }.filter { !$0.isEmpty })
         guard !merged.isEmpty else { return samples }
         let fade = max(1, Int(crossfadeSeconds * sampleRate))
         var out: [Float] = []
