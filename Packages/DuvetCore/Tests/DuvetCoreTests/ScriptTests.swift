@@ -5,29 +5,24 @@ import Testing
 @Suite("Teleprompter script")
 struct ScriptTests {
     let script = Script(text: """
-    Hi {name}, thank you for supporting the shelter this year.
+    Hi Margaret, thank you for supporting the shelter this year.
     Because of you, forty dogs found new homes.
 
     We could not have done it without you.
-    Have a wonderful holiday, {name}.
-    """, names: ["Margaret", "Dr. Ahmed Khan"], takeName: "Thank you, {name}")
+    Have a wonderful holiday, Margaret.
+    """)
 
     func words(_ text: String) -> [String] { text.split(separator: " ").map(String.init) }
 
     @Test func namesAreFilledInAndBlankLinesDropped() {
-        let lines = script.lines(for: "Margaret")
+        let lines = script.lines
         #expect(lines.count == 4)
         #expect(lines[0].text == "Hi Margaret, thank you for supporting the shelter this year.")
-        #expect(lines[0].words.first { $0.isName }?.text == "margaret")
-        #expect(script.takeName(for: "Margaret") == "Thank you, Margaret")
-        #expect(Script(text: "x").takeName(for: "Sam") == "Sam")
-        #expect(script.usesNames && !Script(text: "Hello").usesNames)
         // A two-word name is two words, both matching anything.
-        #expect(script.lines(for: "Dr. Ahmed Khan")[0].words.filter(\.isName).count == 3)
     }
 
     @Test func followsAStraightReading() {
-        var f = ScriptFollower(lines: script.lines(for: "Margaret"))
+        var f = ScriptFollower(lines: script.lines)
         f.hear(words("hi margaret thank you for supporting the shelter this year"))
         #expect(f.currentLine == 1)
         f.hear(words("because of you forty dogs found new homes"))
@@ -37,8 +32,8 @@ struct ScriptTests {
     }
 
     @Test func aParagraphIsFollowedRowByRow() {
-        let text = "We couldn't — not once — have opened the new kennels without {name}'s help, and/or yours.\nThank you."
-        let lines = Script(text: text).lines(for: "Mary Ann")
+        let text = "We couldn't — not once — have opened the new kennels without Mary Ann's help, and/or yours.\nThank you."
+        let lines = Script(text: text).lines
         // One unit per character: at most 20 to a row.
         let rows = ScriptRow.rows(of: lines, width: 20) { Double($0.count) }
         #expect(rows.map(\.text) == ["We couldn't — not", "once — have opened", "the new kennels", "without Mary Ann's", "help, and/or yours.", "Thank you."])
@@ -58,7 +53,7 @@ struct ScriptTests {
     }
 
     @Test func theNextRowComesAsTheLastWordsAreSaid() {
-        let lines = Script(text: "one two three four five six seven eight\nnine ten").lines(for: nil)
+        let lines = Script(text: "one two three four five six seven eight\nnine ten").lines
         let rows = ScriptRow.rows(of: lines, width: 100) { Double($0.count) }
         var f = ScriptFollower(lines: lines)
         f.hear(words("one two three four"))
@@ -74,13 +69,13 @@ struct ScriptTests {
     }
 
     @Test func aWordWiderThanTheWindowGetsItsOwnRow() {
-        let rows = ScriptRow.rows(of: Script(text: "an extraordinarily long one").lines(for: nil), width: 8) { Double($0.count) }
+        let rows = ScriptRow.rows(of: Script(text: "an extraordinarily long one").lines, width: 8) { Double($0.count) }
         #expect(rows.map(\.text) == ["an", "extraordinarily", "long one"])
         #expect(ScriptRow.rows(of: [], width: 8) { Double($0.count) }.isEmpty)
     }
 
     @Test func aChangeOfMindDoesntFlickTheScriptBack() {
-        let lines = script.lines(for: "Margaret")
+        let lines = script.lines
         var ahead = ScriptFollower(lines: lines), behind = ahead, far = ahead
         ahead.hear(words("hi margaret thank you for supporting the shelter this year"))
         behind.hear(words("hi margaret thank you for supporting the shelter"))
@@ -92,13 +87,13 @@ struct ScriptTests {
     }
 
     @Test func aNameHeardInAnotherSpellingStillCounts() {
-        var f = ScriptFollower(lines: script.lines(for: "Siobhan"))
+        var f = ScriptFollower(lines: script.lines)
         f.hear(words("hi shivawn thank you for supporting the shelter this year"))
         #expect(f.currentLine == 1)
     }
 
     @Test func adLibsAndRestartsDontMoveItWrongly() {
-        var f = ScriptFollower(lines: script.lines(for: "Margaret"))
+        var f = ScriptFollower(lines: script.lines)
         f.hear(words("hi margaret thank you for"))
         let before = f.position
         // An ad-lib with common words that appear later in the script.
@@ -113,7 +108,7 @@ struct ScriptTests {
     }
 
     @Test func aSkippedLineIsCaughtUpWith() {
-        var f = ScriptFollower(lines: script.lines(for: "Margaret"))
+        var f = ScriptFollower(lines: script.lines)
         f.hear(words("hi margaret thank you for supporting the shelter this year"))
         // Line 2 skipped.
         f.hear(words("we could not have done it"))
@@ -122,7 +117,7 @@ struct ScriptTests {
     }
 
     @Test func oneCommonWordDoesntJumpAhead() {
-        var f = ScriptFollower(lines: script.lines(for: "Margaret"))
+        var f = ScriptFollower(lines: script.lines)
         f.hear(["you"])   // "you" appears a few words in, and on later lines
         #expect(f.position == 0)
         f.hear(["hi"])
@@ -130,9 +125,9 @@ struct ScriptTests {
     }
 
     @Test func arrowKeysMoveByLines() {
-        var f = ScriptFollower(lines: script.lines(for: "Margaret"))
+        var f = ScriptFollower(lines: script.lines)
         // Wide enough that every line is one row.
-        let rows = ScriptRow.rows(of: script.lines(for: "Margaret"), width: 1000) { Double($0.count) }
+        let rows = ScriptRow.rows(of: script.lines, width: 1000) { Double($0.count) }
         #expect(rows.count == 4)
         f.nudge(byRows: 2, in: rows)
         #expect(f.currentLine == 2)
@@ -143,14 +138,14 @@ struct ScriptTests {
     }
 
     @Test func numbersMatchEitherWay() {
-        let lines = Script(text: "We placed 10 dogs.").lines(for: nil)
+        let lines = Script(text: "We placed 10 dogs.").lines
         var f = ScriptFollower(lines: lines)
         f.hear(words("we placed ten dogs"))
         #expect(f.isFinished)
     }
 
     @Test func theCheckFlagsSkippedAndChangedLines() {
-        let lines = script.lines(for: "Margaret")
+        let lines = script.lines
         let heard = words("hi margret thank you for supporting the shelter this year we could not have done it without you have a lovely holiday margaret")
         let result = ScriptCheck.compare(lines: lines, heard: heard)
         #expect(result.lineCount == 4)
@@ -160,23 +155,15 @@ struct ScriptTests {
     }
 
     @Test func aCleanReadingHasNoIssues() {
-        let lines = script.lines(for: "Margaret")
+        let lines = script.lines
         let heard = words("hi margaret thank you for supporting the shelter this year because of you 40 dogs found new homes we couldn't have done it without you have a wonderful holiday margaret")
         // "couldn't" for "could not" loses one word in a long line: let go.
         #expect(ScriptCheck.compare(lines: lines, heard: heard).issues.isEmpty)
     }
 
-    @Test func namesComeFromListsAndCSV() {
-        #expect(ScriptNames.parse("Margaret\n\nAhmed Khan\n") == ["Margaret", "Ahmed Khan"])
-        #expect(ScriptNames.parse("Email,First Name,Amount\na@x.org,Margaret,50\nb@x.org,\"Khan, Ahmed\",20\n") == ["Margaret", "Khan, Ahmed"])
-        #expect(ScriptNames.parse("Name;City\nSam;Leeds\n") == ["Sam"])
-        #expect(ScriptNames.parse("Sam\tLeeds\nJo\tYork") == ["Sam", "Jo"])
-        #expect(ScriptNames.parse("") == [])
-    }
-
     @Test func scriptsSaveAndOlderOnesLoad() throws {
         let data = try JSONEncoder().encode(script)
         #expect(try JSONDecoder().decode(Script.self, from: data) == script)
-        #expect(try JSONDecoder().decode(Script.self, from: Data(#"{"text":"Hi"}"#.utf8)) == Script(text: "Hi"))
+        #expect(try JSONDecoder().decode(Script.self, from: Data(#"{"text":"Hi","names":["Sam"],"takeName":"{name}"}"#.utf8)) == Script(text: "Hi"))
     }
 }

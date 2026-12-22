@@ -258,11 +258,7 @@ final class RecorderModel {
 
         do {
             let now = Date()
-            var prepared = try store.prepareNewTake(at: now)
-            // Read from a script for someone: the take is named after them.
-            if scriptModel.isInUse, let name = scriptModel.takeName, !name.isEmpty {
-                prepared = (name, try store.prepareImport(name: name, at: now))
-            }
+            let prepared = try store.prepareNewTake(at: now)
             if !recorder.isRunning { try startEngine() }
             try recorder.beginWriting(to: prepared.url)
             pending = (prepared.name, prepared.url, now)
@@ -345,7 +341,6 @@ final class RecorderModel {
             )
             Task { await findSounds(take) }
             if let script {
-                scriptModel.advanceName()
                 Task { await checkScript(take, lines: script) }
             }
         } catch {

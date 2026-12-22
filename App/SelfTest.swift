@@ -345,7 +345,7 @@ enum SelfTest {
             report("TAKE SAYS: " + words.joined(separator: " "))
             let half = words.count / 2
             let text = words[..<half].joined(separator: " ") + "\nThis line was never read aloud at all.\n" + words[half...].joined(separator: " ")
-            let lines = Script(text: text).lines(for: nil)
+            let lines = Script(text: text).lines
             // About as many letters to a row as the window at its usual size.
             let rows = ScriptRow.rows(of: lines, width: 36) { Double($0.count) }
             // When the last word before each row was said.
