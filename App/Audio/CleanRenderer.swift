@@ -227,9 +227,15 @@ enum CleanRenderer {
         guard file.length > 0,
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(file.length))
         else { throw RenderError.empty }
-        try file.read(into: buffer)
-        guard let channel = buffer.floatChannelData?[0] else { throw RenderError.unreadable }
-        let samples = Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+        var samples: [Float] = []
+        samples.reserveCapacity(Int(file.length))
+        // One read can stop a little short of the end, so read until there.
+        while file.framePosition < file.length {
+            try file.read(into: buffer, frameCount: AVAudioFrameCount(file.length - file.framePosition))
+            guard buffer.frameLength > 0 else { break }
+            guard let channel = buffer.floatChannelData?[0] else { throw RenderError.unreadable }
+            samples.append(contentsOf: UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+        }
         if format.sampleRate == sampleRate { return samples }
         return try resample(samples, from: format.sampleRate)
     }

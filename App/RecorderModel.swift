@@ -1230,17 +1230,20 @@ final class RecorderModel {
         guard isCleaned(take), !checkingWords.contains(take.id) else { return }
         checkingWords.insert(take.id)
         defer { checkingWords.remove(take.id) }
-        let original = store.url(for: take)
         let cleaned = cleanedURL(for: take)
         let sidecar = cleanedURL(for: take, fileExtension: "json")
         let checked = cleanedInfo[take.fileName] ?? nil
         do {
-            let total = try AVAudioFile(forReading: original).length
+            let total = try AVAudioFile(forReading: store.url(for: take)).length
             let region = asCleaned(take).region(totalFrames: Int(total))
             let rate = CleanRenderer.sampleRate
+            let start = Double(region.start) / rate, end = Double(region.end) / rate
+            // With the same words taken out as in the cleaned copy, so only
+            // what cleaning did counts as a difference.
+            let edited = try renderEdited(asCleaned(take), extra: nil, to: Self.temporaryURL("duvet-word-check")) { _ in (start, end) }
+            defer { try? FileManager.default.removeItem(at: edited.url) }
             let result = try await WordChecker.check(
-                original: original, startSeconds: Double(region.start) / rate,
-                lengthSeconds: Double(region.voiceFrames) / rate, cleaned: cleaned
+                original: edited.url, startSeconds: 0, lengthSeconds: .infinity, cleaned: cleaned
             )
             // Copies cleaned before settings were saved have no sidecar to add to.
             if let data = try? Data(contentsOf: sidecar), var info = try? CleanedInfo.decode(data),
@@ -1547,7 +1550,7 @@ final class RecorderModel {
         let samples = try CleanRenderer.readMono(store.url(for: take))
         let total = Double(samples.count) / rate
         let (from, to) = span(total)
-        let lower = Int(from * rate), upper = max(lower, Int(to * rate))
+        let lower = min(Int(from * rate), samples.count), upper = min(max(lower, Int(to * rate)), samples.count)
         let cuts = ((take.cuts ?? []).map(\.seconds) + (extra.map { [$0] } ?? []))
             .filter { $0.upperBound > from && $0.lowerBound < to }
             .map { max($0.lowerBound, from)...min($0.upperBound, to) }
