@@ -55,7 +55,7 @@ struct TakesListView: View {
                 ScrollView {
                     LazyVStack(spacing: 2) {
                         ForEach(model.takes) { take in
-                            TakeRow(take: take, isSelected: model.selectedTakeID == take.id, isNarrow: isNarrow, onRename: { startRenaming(take) })
+                            TakeRow(take: take, isSelected: model.selectedTakeID == take.id, onRename: { startRenaming(take) })
                                 .onTapGesture { model.selectedTakeID = take.id }
                         }
                     }
@@ -106,7 +106,6 @@ private struct TakeRow: View {
     @Environment(\.openWindow) private var openWindow
     let take: Take
     let isSelected: Bool
-    let isNarrow: Bool
     let onRename: () -> Void
     @State private var isHovered = false
 
@@ -115,29 +114,30 @@ private struct TakeRow: View {
     private var isPlaying: Bool { model.player.playingID == take.id }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
+        // One layout for every width: the words get whole lines, and Play sits
+        // with the waveform it plays.
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 2) {
                 Text(take.name)
                     .font(.flatHeading)
                     .foregroundStyle(Color.flatInk)
                     .lineLimit(1)
-                statusLine
-                Text(detailText)
-                    .font(.flatMeta)
-                    .monospacedDigit()
-                    .foregroundStyle(Color.flatInk3)
-                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(take.name)
+                Spacer(minLength: 4)
+                wordsButton
+                moreButton
+            }
+            statusLine
+            HStack(spacing: 10) {
+                playButton
                 Waveform(
                     bars: waveforms.overview(for: url), isSelected: isSelected,
                     kept: take.trim.map { $0.startSeconds...$0.endSeconds }, duration: take.duration,
                     hidden: take.hiddenLeadSeconds
                 )
-                    .padding(.top, 4)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            trailing
-                .padding(.top, 4)
+            .padding(.top, 8)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
@@ -158,6 +158,8 @@ private struct TakeRow: View {
 
     // MARK: Status
 
+    /// How it stands, its length and when it was made. In a narrow column the
+    /// time of day goes first, then the date.
     private var statusLine: some View {
         HStack(spacing: 6) {
             if isCleaning, !model.isCleaned(take) {
@@ -165,18 +167,22 @@ private struct TakeRow: View {
             } else {
                 StatusDot(color: statusColor)
             }
-            Text(statusText)
-                .font(.flatMeta)
-                .foregroundStyle(Color.flatInk2)
-                .lineLimit(1)
+            let length = take.shownDuration.map { RecordPrompt.format($0) } ?? "–"
+            let start = (notes + [length]).joined(separator: " · ")
+            let day = take.createdAt.formatted(.dateTime.month(.abbreviated).day())
+            ViewThatFits(in: .horizontal) {
+                Text("\(start) · \(take.createdAt.formatted(.dateTime.month(.abbreviated).day().hour().minute()))")
+                Text("\(start) · \(day)")
+                Text(start)
+            }
+            .font(.flatMeta)
+            .monospacedDigit()
+            .foregroundStyle(Color.flatInk2)
+            .lineLimit(1)
         }
         .help(statusText)
-    }
-
-    /// Length and when it was recorded.
-    private var detailText: String {
-        let length = take.shownDuration.map { RecordPrompt.format($0) } ?? "–"
-        return "\(length) · \(take.createdAt.formatted(.dateTime.month(.abbreviated).day().hour().minute()))"
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(statusText)
     }
 
     private var statusColor: Color {
@@ -185,16 +191,18 @@ private struct TakeRow: View {
         return .flatInk3.opacity(0.6)
     }
 
+    /// In full, for the help tag.
     private var statusText: String {
+        (model.isCleaned(take) && model.improving[take.id] == nil ? ["Ready"] + notes : notes).joined(separator: " · ")
+    }
+
+    /// Anything worth saying; the green dot alone means it's ready.
+    private var notes: [String] {
         var parts: [String] = []
         if model.improving[take.id] != nil {
-            parts.append("Ready · improving")
-        } else if model.isCleaned(take) {
-            parts.append("Ready")
-        } else if isCleaning {
-            parts.append("Getting ready…")
-        } else {
-            parts.append("Original only")
+            parts.append("Improving")
+        } else if !model.isCleaned(take) {
+            parts.append(isCleaning ? "Getting ready…" : "Original only")
         }
         if take.isImported {
             parts.append("Imported")
@@ -202,62 +210,50 @@ private struct TakeRow: View {
             parts.append("Short quiet start")
         }
         if take.trim != nil { parts.append("Trimmed") }
-        return parts.joined(separator: " · ")
+        return parts
     }
 
     // MARK: Buttons
 
     @ViewBuilder
-    private var trailing: some View {
-        // In a narrow column the buttons stack, and Trash is only in the menu.
-        let layout = isNarrow ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))
-        layout {
-            if model.checkingWords.contains(take.id) {
-                ProgressView()
-                    .controlSize(.mini)
-                    .help("Checking the words…")
-                    .accessibilityLabel("Checking the words of \(take.name)")
-            } else if let check = model.wordCheck(for: take), !check.differences.isEmpty {
-                Button { compare() } label: {
-                    Image(systemName: "exclamationmark.bubble")
-                        .foregroundStyle(Color.flatWarn)
-                }
-                    .buttonStyle(.flatQuiet)
-                    .accessibilityLabel("Words differ")
-                    .help(check.differences.count == 1
-                          ? "One place where the result's words may differ. Click to compare."
-                          : "\(check.differences.count) places where the result's words may differ. Click to compare.")
+    private var wordsButton: some View {
+        if model.checkingWords.contains(take.id) {
+            ProgressView()
+                .controlSize(.mini)
+                .help("Checking the words…")
+                .accessibilityLabel("Checking the words of \(take.name)")
+        } else if let check = model.wordCheck(for: take), !check.differences.isEmpty {
+            Button { compare() } label: {
+                Image(systemName: "exclamationmark.bubble")
+                    .foregroundStyle(Color.flatWarn)
             }
-
-            playButton
-
-            Menu {
-                actions
-            } label: {
-                Image(systemName: "ellipsis")
-                    .frame(width: 24, height: 24)
-                    .contentShape(.rect)
-            }
-            .menuStyle(.button)
             .buttonStyle(.flatQuiet)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .accessibilityLabel("More actions for \(take.name)")
-
-            if !isNarrow {
-                Button { model.moveToTrash(take) } label: {
-                    Image(systemName: "trash")
-                        .imageScale(.small)
-                        .frame(width: 16)
-                }
-                .buttonStyle(.flatQuiet)
-                .help("Move to Trash. You can get it back from the Trash in Finder.")
-                .accessibilityLabel("Move \(take.name) to Trash")
-            }
+            .disabled(model.isTakeInProgress)
+            .accessibilityLabel("Words differ")
+            .help(check.differences.count == 1
+                  ? "One place where the result's words may differ. Click to compare."
+                  : "\(check.differences.count) places where the result's words may differ. Click to compare.")
         }
-        .buttonStyle(.flat)
-        .controlSize(.small)
+    }
+
+    /// Everything else, Trash included.
+    private var moreButton: some View {
+        Menu {
+            actions
+        } label: {
+            Image(systemName: "ellipsis")
+                .frame(width: 24, height: 24)
+                .contentShape(.rect)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.flatQuiet)
+        .menuIndicator(.hidden)
+        .fixedSize()
         .disabled(model.isTakeInProgress)
+        .help("Rename, share, export or move to Trash")
+        .accessibilityLabel("More actions for \(take.name)")
+        // Lines the dots up with the row's edge.
+        .padding(.trailing, -6)
     }
 
     /// Plays the take as it stands, so removed words stay out.
@@ -272,6 +268,9 @@ private struct TakeRow: View {
                 .imageScale(.small)
                 .frame(width: 16)
         }
+        .buttonStyle(.flat)
+        .controlSize(.small)
+        .disabled(model.isTakeInProgress)
         .help(playing ? "Stop" : version.playHelp)
         .accessibilityLabel(playing ? "Stop" : "Play \(take.name)")
     }
