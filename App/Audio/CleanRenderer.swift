@@ -8,12 +8,6 @@ import DuvetCore
 ///
 /// Runs off the main actor; everything it takes and returns is Sendable.
 enum CleanRenderer {
-    struct Output: Sendable {
-        let wav: URL
-        let m4a: URL
-        let report: NaturalChain.Report
-    }
-
     enum RenderError: LocalizedError {
         case unreadable
         case empty
@@ -28,31 +22,54 @@ enum CleanRenderer {
         }
 
         static func modelMissingMessage(_ style: CleanOptions.Style) -> String {
-            "\(style.title) cleaning needs a one-time download. Get it under Style in the Clean tab, or choose Natural, which needs no download."
+            "\(style.title) quality needs a one-time download. Get it in the Sound tab, or choose Fast under Fine-tune, which needs no download."
         }
     }
 
     static let sampleRate = AudioRecorder.fileSampleRate
 
-    /// Cleans the take at `source` (its trimmed part, after its room tone)
-    /// and writes `<baseName>.wav` and `<baseName>.m4a` in `folder`,
-    /// replacing earlier versions.
+    /// A take read and prepared for the noise removers: all of it, whatever
+    /// its trim, so neither a trim nor a slider makes them run again.
+    struct Prepared: Sendable {
+        let source: URL
+        /// The whole take after its room tone.
+        let region: TakeRegion
+        let totalFrames: Int
+        let chain: NaturalChain.Prepared
+
+        /// True if the take is split, or can be in a moment.
+        var isSplit: Bool { chain.samples.map { VoiceSplitter.shared.isReady(for: $0) } ?? true }
+
+        /// Splits it for Best quality: a minute or more the first time.
+        func split() throws {
+            if let samples = chain.samples { _ = try VoiceSplitter.shared.analysis(for: samples) }
+        }
+    }
+
+    static func prepare(source: URL, take: Take) throws -> Prepared {
+        let samples = try readMono(source)
+        var whole = take
+        whole.trim = nil
+        let region = whole.region(totalFrames: samples.count)
+        guard region.voiceFrames > 0 else { throw RenderError.empty }
+        let chain = NaturalChain.prepare(region.chainInput(samples), sampleRate: sampleRate, startFrame: region.roomToneFrames)
+        return Prepared(source: source, region: region, totalFrames: samples.count, chain: chain)
+    }
+
+    /// Cleans the take and writes `<baseName>.wav` in `folder`, with the
+    /// settings that made it beside it, replacing earlier versions.
     static func render(
-        source: URL,
+        _ prepared: Prepared,
         take: Take,
         to folder: URL,
         baseName: String,
         options: CleanOptions
-    ) throws -> Output {
+    ) throws -> CleanedInfo {
         let outcomes = SoundOutcomes()
-        let (cleaned, report) = try process(source: source, take: take, options: options, soundOutcomes: outcomes)
+        let (cleaned, report) = try process(prepared, take: take, options: options, soundOutcomes: outcomes)
 
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let wav = folder.appendingPathComponent(baseName + ".wav")
-        let m4a = folder.appendingPathComponent(baseName + ".m4a")
-        try write(cleaned, to: wav, settings: wavSettings)
-        try write(cleaned, to: m4a, settings: aacSettings)
-        // Which settings made these files, for "Clean Again" and comparing.
+        try write(cleaned, to: folder.appendingPathComponent(baseName + ".wav"), settings: wavSettings)
         var info = CleanedInfo(options: options, report: report, trim: take.trim)
         info.cuts = take.cuts
         let removed = take.soundsToRemove
@@ -60,11 +77,11 @@ enum CleanRenderer {
         info.soundOutcomes = outcomes.value
         // Listen again: a removed sound the classifier still hears is flagged.
         if !removed.isEmpty {
-            let start = take.region(totalFrames: Int((try? AVAudioFile(forReading: source).length) ?? 0)).start
+            let start = take.region(totalFrames: prepared.totalFrames).start
             info.stillAudible = (try? SoundDetector.stillAudible(removed, cleaned: cleaned, start: start, sampleRate: sampleRate)) ?? []
         }
         try info.encoded().write(to: folder.appendingPathComponent(baseName + ".json"), options: .atomic)
-        return Output(wav: wav, m4a: m4a, report: report)
+        return info
     }
 
     /// 48 kHz 32-bit float mono WAV, as takes and cleaned copies are kept.
@@ -87,9 +104,8 @@ enum CleanRenderer {
     ]
 
     /// Cleans the take at `source` in memory: its trimmed part, with its
-    /// recorded room tone in front for the stages to learn from (and left
-    /// out of the result). With `mastering` off, compression,
-    /// de-essing and the loudness step are skipped (the "unmastered" export).
+    /// cuts taken out. With `mastering` off, compression, de-essing and the
+    /// loudness step are skipped (the "unmastered" export).
     static func process(
         source: URL,
         take: Take,
@@ -97,25 +113,28 @@ enum CleanRenderer {
         mastering: Bool = true,
         soundOutcomes: SoundOutcomes? = nil
     ) throws -> (samples: [Float], report: NaturalChain.Report) {
+        try process(prepare(source: source, take: take), take: take, options: options, mastering: mastering, soundOutcomes: soundOutcomes)
+    }
+
+    static func process(
+        _ prepared: Prepared,
+        take: Take,
+        options: CleanOptions,
+        mastering: Bool = true,
+        soundOutcomes: SoundOutcomes? = nil
+    ) throws -> (samples: [Float], report: NaturalChain.Report) {
         var settings = options.chainSettings
         settings.mastering = mastering
-        let samples = try readMono(source)
-        let region = take.region(totalFrames: samples.count)
-        guard region.voiceFrames > 0 else { throw RenderError.empty }
-        let denoiser: NaturalChain.Denoiser?
-        if options.style == .clean {
-            guard CleanModel.isInstalled else { throw RenderError.modelMissing(.clean) }
-            denoiser = VoiceSplitter.shared.denoiser(mix: options.mix)
-        } else {
-            denoiser = NoiseRemover.makeDenoiser()
-        }
+        let kept = take.region(totalFrames: prepared.totalFrames)
+        guard kept.voiceFrames > 0 else { throw RenderError.empty }
+        if options.style == .clean, !CleanModel.isInstalled, !prepared.isSplit { throw RenderError.modelMissing(.clean) }
         var (cleaned, report) = try NaturalChain.render(
-            region.chainInput(samples), sampleRate: sampleRate, startFrame: region.roomToneFrames, settings: settings,
-            denoiser: denoiser,
-            editor: soundEditor(take: take, region: region, style: options.style, outcomes: soundOutcomes)
+            prepared.chain, settings: settings, keep: prepared.keep(kept),
+            denoiser: VoiceSplitter.shared.denoiser(options: options),
+            editor: soundEditor(take: take, region: prepared.region, style: options.style, outcomes: soundOutcomes)
         )
         if take.cuts != nil {
-            cleaned = applyCuts(cleaned, take: take, region: region)
+            cleaned = applyCuts(cleaned, take: take, region: kept)
             report.outputLUFS = Loudness.integratedLUFS(cleaned, sampleRate: sampleRate)
             report.outputTruePeakDB = Loudness.truePeakDB(cleaned)
         }
@@ -143,7 +162,7 @@ enum CleanRenderer {
         guard !targets.isEmpty else { return nil }
         // The Clean style has the voice split at hand (cached); the others
         // judge the voice by what noise removal kept.
-        let useSplit = style == .clean && CleanModel.isInstalled
+        let useSplit = style == .clean
         return { denoised, original, voiceStart in
             let masks = useSplit ? try VoiceSplitter.shared.analysis(for: original).masks : nil
             let result = SoundRemoval.apply(
@@ -154,54 +173,19 @@ enum CleanRenderer {
         }
     }
 
-    /// A take split and prepared for the Clean style's live preview, so a
-    /// fader move only re-mixes and runs the filters after the denoiser.
-    struct Preview: Sendable {
-        let source: URL
-        let trim: TakeTrim?
-        let prepared: NaturalChain.Prepared
-        let analysis: VoiceSplit.Analysis?
-
-        func matches(source: URL, take: Take, options: CleanOptions) -> Bool {
-            self.source == source && trim == take.trim && prepared.matches(options.chainSettings)
-        }
-    }
-
-    /// Reads, prepares and splits the take (a few seconds the first time,
-    /// instant once split).
-    static func preparePreview(source: URL, take: Take, options: CleanOptions) throws -> Preview {
-        let samples = try readMono(source)
-        let region = take.region(totalFrames: samples.count)
-        guard region.voiceFrames > 0 else { throw RenderError.empty }
-        guard CleanModel.isInstalled else { throw RenderError.modelMissing(.clean) }
-        let prepared = NaturalChain.prepare(
-            region.chainInput(samples), sampleRate: sampleRate, startFrame: region.roomToneFrames, settings: options.chainSettings
-        )
-        let analysis = try prepared.samples.map { try VoiceSplitter.shared.analysis(for: $0) }
-        return Preview(source: source, trim: take.trim, prepared: prepared, analysis: analysis)
-    }
-
-    /// Only what the faders take away (the echo and noise not kept), at the
-    /// level it would have in the cleaned copy.
-    static func renderRemoved(_ preview: Preview, options: CleanOptions) -> [Float]? {
-        guard let analysis = preview.analysis, let prepared = preview.prepared.samples,
-              analysis.count == prepared.count else { return nil }
-        var removed = VoiceSplit.mix(analysis, gains: options.mix.removedGains)
-        let workingLUFS = preview.prepared.inputLUFS + preview.prepared.gainDB
-        let gain = Float(pow(10, (options.loudness.lufs - workingLUFS) / 20))
-        for i in removed.indices { removed[i] = max(-1, min(1, removed[i] * gain)) }
-        return removed
-    }
-
-    /// The take cleaned with `options`, as `process` would make it.
-    static func renderPreview(_ preview: Preview, options: CleanOptions) throws -> [Float] {
-        let gains = options.mix.gains
-        let analysis = preview.analysis
-        let denoiser: NaturalChain.Denoiser = { samples, _ in
-            guard let analysis, analysis.count == samples.count else { return samples }
-            return VoiceSplit.mix(analysis, gains: gains)
-        }
-        return try NaturalChain.render(preview.prepared, settings: options.chainSettings, denoiser: denoiser).samples
+    /// Only what the sliders take away (noise, and room sound with Best),
+    /// at about the level it has in the cleaned copy.
+    static func removed(_ prepared: Prepared, take: Take, options: CleanOptions) throws -> [Float] {
+        let kept = take.region(totalFrames: prepared.totalFrames)
+        guard kept.voiceFrames > 0, let input = prepared.chain.samples else { throw RenderError.empty }
+        let settings = options.chainSettings
+        let left = settings.noiseReductionDB > 0
+            ? try VoiceSplitter.shared.denoiser(options: options)(input, settings.noiseReductionDB) : input
+        let gain = Float(pow(10, (options.loudness.lufs - prepared.chain.inputLUFS - prepared.chain.gainDB) / 20))
+        let range = prepared.keep(kept)
+        let start = prepared.region.roomToneFrames
+        let removed = range.map { max(-1, min(1, (input[$0 + start] - left[$0 + start]) * gain)) }
+        return applyCuts(removed, take: take, region: kept)
     }
 
     /// The take's voice, echo and noise (see `VoiceSplit`), and the
@@ -210,20 +194,19 @@ enum CleanRenderer {
     /// sample-aligned.
     static func stems(source: URL, take: Take, options: CleanOptions) throws -> Stems {
         let samples = try readMono(source)
-        let region = take.region(totalFrames: samples.count)
-        guard region.voiceFrames > 0 else { throw RenderError.empty }
-        guard CleanModel.isInstalled else { throw RenderError.modelMissing(.clean) }
-        let input = region.chainInput(samples)
-        let skip = region.roomToneFrames
-        guard let chainInput = NaturalChain.denoiserInput(
-            input, sampleRate: sampleRate, startFrame: skip, settings: options.chainSettings
-        ) else { throw RenderError.empty }
+        let prepared = try prepare(source: source, take: take)
+        let kept = take.region(totalFrames: samples.count)
+        guard kept.voiceFrames > 0, let chainInput = prepared.chain.samples else { throw RenderError.empty }
         // The masks come from the audio the denoisers see (shared with
-        // Clean-style renders); applied to the untouched take, its parts
+        // Best-quality renders); applied to the untouched take, its parts
         // add back up to it exactly.
+        let input = prepared.region.chainInput(samples)
         let masks = try VoiceSplitter.shared.analysis(for: chainInput).masks
         let parts = VoiceSplit.parts(of: input, masks: masks)
-        func voiceOnly(_ x: [Float]) -> [Float] { applyCuts(Array(x[skip...]), take: take, region: region) }
+        let range = prepared.keep(kept), skip = prepared.region.roomToneFrames
+        func voiceOnly(_ x: [Float]) -> [Float] {
+            applyCuts(Array(x[(range.lowerBound + skip)..<(range.upperBound + skip)]), take: take, region: kept)
+        }
         return Stems(original: voiceOnly(input), voice: voiceOnly(parts.voice), echo: voiceOnly(parts.echo), noise: voiceOnly(parts.noise))
     }
 
@@ -312,6 +295,14 @@ enum CleanRenderer {
         } else {
             try FileManager.default.moveItem(at: temp, to: url)
         }
+    }
+}
+
+private extension CleanRenderer.Prepared {
+    /// `kept` in frames after the start of the whole take's voice.
+    func keep(_ kept: TakeRegion) -> Range<Int> {
+        let lower = min(max(0, kept.start - region.start), region.voiceFrames)
+        return lower..<min(max(lower, kept.end - region.start), region.voiceFrames)
     }
 }
 

@@ -56,7 +56,19 @@ public struct CleanOptions: Codable, Sendable, Equatable {
     public var style: Style = .natural
     public var strength: Strength = .medium
     public var reduceBoom: Amount = .medium
-    public var reduceNoise: Amount = .medium
+    /// The background noise level in steps, as it was before the slider.
+    /// Both styles use `mix.noise` now; this reads and sets it.
+    public var reduceNoise: Amount {
+        get {
+            switch -mix.noise.levelDB {
+            case ..<6: .off
+            case ..<18: .low
+            case ..<42: .medium
+            default: .high
+            }
+        }
+        set { mix.noise.levelDB = Mix(reduction: newValue).noise.levelDB }
+    }
     /// How much to soften "s" sounds: 0 is off, 1 the most. 0.5 is what
     /// the old on switch gave at Medium strength.
     public var esses: Double = 0.5 {
@@ -69,8 +81,8 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         set { esses = newValue ? (esses > 0 ? esses : 0.5) : 0 }
     }
     public var loudness: Loudness = .standard
-    /// The Clean style's Voice, Room echo and Background noise faders. The
-    /// other styles ignore it (they use `reduceNoise`).
+    /// The Voice, Room echo and Background noise levels. Natural can only
+    /// turn down the noise, so it ignores the other two.
     public var mix = Mix()
     /// Soften mouth clicks (lip smacks, tongue clicks).
     public var removeClicks = false
@@ -86,7 +98,6 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         try c.encode(style, forKey: .style)
         try c.encode(strength, forKey: .strength)
         try c.encode(reduceBoom, forKey: .reduceBoom)
-        try c.encode(reduceNoise, forKey: .reduceNoise)
         try c.encode(esses, forKey: .esses)
         // For older versions of the app reading these settings.
         try c.encode(tameEsses, forKey: .tameEsses)
@@ -103,7 +114,6 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         style = Style.decode(c) ?? d.style
         strength = (try? c.decode(Strength.self, forKey: .strength)) ?? d.strength
         reduceBoom = (try? c.decode(Amount.self, forKey: .reduceBoom)) ?? d.reduceBoom
-        reduceNoise = (try? c.decode(Amount.self, forKey: .reduceNoise)) ?? d.reduceNoise
         if let saved = try? c.decode(Double.self, forKey: .esses) {
             esses = saved
         } else if (try? c.decode(Bool.self, forKey: .tameEsses)) == false {
@@ -118,11 +128,14 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         }
         loudness = (try? c.decode(Loudness.self, forKey: .loudness)) ?? d.loudness
         removeClicks = (try? c.decode(Bool.self, forKey: .removeClicks)) ?? d.removeClicks
+        // Written until both styles shared the noise slider. Natural went by
+        // it; Deep only did before it had faders.
+        let steps = try? c.decode(Amount.self, forKey: .reduceNoise)
         if let saved = try? c.decode(Mix.self, forKey: .mix) {
             mix = saved
-        } else if style == .clean {
-            // Saved before the faders: carry the old noise setting over.
-            mix = Mix(reduction: reduceNoise)
+            if style == .natural, let steps { reduceNoise = steps }
+        } else if let steps {
+            if style == .clean { mix = Mix(reduction: steps) } else { reduceNoise = steps }
         }
     }
 
@@ -133,7 +146,7 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         if style == .clean {
             parts.append(contentsOf: VoiceSplit.Part.allCases.map { "\($0.rawValue) \(mix.summary(for: $0))" })
         } else {
-            parts.append("noise \(reduceNoise.rawValue)")
+            parts.append("noise \(mix.summary(for: .noise))")
         }
         parts.append(tameEsses ? "s sounds softened \(Int((esses * 100).rounded()))%" : "s sounds left")
         if removeClicks { parts.append("mouth clicks softened") }
@@ -160,12 +173,9 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         case .medium: s.boomCutDB = 3; s.dynamicBoomMaxDB = 4
         case .high: s.boomCutDB = 5; s.dynamicBoomMaxDB = 7
         }
-        switch reduceNoise {
-        case .off: s.noiseReductionDB = NaturalChain.NoiseReduction.off
-        case .low: s.noiseReductionDB = NaturalChain.NoiseReduction.low
-        case .medium: s.noiseReductionDB = NaturalChain.NoiseReduction.medium
-        case .high: s.noiseReductionDB = NaturalChain.NoiseReduction.high
-        }
+        // At the bottom the slider takes out all the noise remover can.
+        let noise = mix.noise
+        s.noiseReductionDB = noise.muted || noise.levelDB <= Mix.offDB ? NaturalChain.NoiseReduction.high : -noise.levelDB
         if style == .clean {
             // The split runs unless every fader is at 0 dB, which would give
             // back the original anyway. Its own gains replace this amount.

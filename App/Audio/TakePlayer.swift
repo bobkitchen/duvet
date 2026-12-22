@@ -51,6 +51,40 @@ final class TakePlayer: NSObject, AVAudioPlayerDelegate {
         if isPaused { resume() }
     }
 
+    /// How long one version takes to fade into another.
+    private static let swapSeconds = 0.06
+
+    /// Puts another version in place of what's playing or paused, fading
+    /// from one to the other. `place` turns where the old one is into where
+    /// the new one goes on.
+    func swap(to id: UUID, url: URL, place: (_ position: Double) -> Double) throws {
+        guard let old = player else { return }
+        let new = try AVAudioPlayer(contentsOf: url)
+        new.currentDevice = outputDeviceUID
+        new.prepareToPlay()
+        // From here on the old one finishing no longer counts.
+        new.delegate = self
+        stopTask?.cancel()
+        stopTask = nil
+        player = new
+        playingID = id
+        let start = place(old.currentTime)
+        new.currentTime = min(max(0, start), max(0, new.duration - 0.01))
+        position = new.currentTime
+        guard !isPaused else {
+            old.stop()
+            return
+        }
+        new.volume = 0
+        new.play()
+        new.setVolume(1, fadeDuration: Self.swapSeconds)
+        old.setVolume(0, fadeDuration: Self.swapSeconds)
+        Task {
+            try? await Task.sleep(for: .seconds(Self.swapSeconds * 2))
+            old.stop()
+        }
+    }
+
     func pause() {
         guard let player, !isPaused else { return }
         player.pause()

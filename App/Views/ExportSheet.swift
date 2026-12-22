@@ -22,10 +22,11 @@ struct ExportSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Export “\(take.name)”").font(.flatTitle).foregroundStyle(Color.flatInk)
-                Text(cleaned ? "Cleaned · \(style.fileLabel)" : "Original only")
+                Text(!cleaned ? "Getting it ready…" : model.improving[take.id] != nil ? "Better quality is still on its way. Exporting now uses the quick version." : "Ready")
                     .font(.flatMeta).foregroundStyle(Color.flatInk2)
             }
             .padding(20)
+            .task { model.updateResult(for: take) }
 
             Hairline()
 
@@ -64,8 +65,8 @@ struct ExportSheet: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Include").font(.flatCaption).foregroundStyle(Color.flatInk3)
                         PartToggle(
-                            title: "Cleaned (\(style.fileLabel))",
-                            detail: cleaned ? "As cleaned in the app" : "Clean the take first",
+                            title: "Result",
+                            detail: cleaned ? "With your edits and sound settings" : "Getting it ready…",
                             isOn: partBinding(.cleaned)
                         )
                         .disabled(!cleaned)
@@ -79,13 +80,13 @@ struct ExportSheet: View {
                             title: "Stems",
                             detail: model.cleanModel.isReady
                                 ? "Original, voice, echo and noise as four matching 24-bit WAVs, for the editor to mix"
-                                : "Needs the Deep model: download it in the Deep style",
+                                : "Needs the Best quality download, in the Sound step",
                             isOn: partBinding(.stems)
                         )
                         .disabled(!model.cleanModel.isReady)
                         PartToggle(
                             title: "Settings file (.json)",
-                            detail: "The cleaning settings and levels, beside each cleaned file",
+                            detail: "The sound settings and levels, beside each result file",
                             isOn: $model.exportSettings.settingsFile
                         )
                     }
@@ -98,7 +99,7 @@ struct ExportSheet: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 if needsClean {
-                    Text("This take isn't cleaned yet. Clean it first, or choose the original under For an Editor or Custom.")
+                    Text("The result isn't ready yet. Wait a moment, or choose the original under For an Editor or Custom.")
                         .font(.flatMeta).foregroundStyle(Color.flatInk2)
                         .fixedSize(horizontal: false, vertical: true)
                 } else if settings.resolvedParts.isEmpty {
@@ -120,22 +121,16 @@ struct ExportSheet: View {
             HStack(spacing: 8) {
                 if busy || cleaning {
                     ProgressView().controlSize(.small)
-                    Text(cleaning ? "Cleaning…" : "Exporting…").font(.flatMeta).foregroundStyle(Color.flatInk2)
+                    Text(cleaning ? "Getting ready…" : "Exporting…").font(.flatMeta).foregroundStyle(Color.flatInk2)
                 }
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .buttonStyle(.flat)
                     .keyboardShortcut(.cancelAction)
-                if needsClean {
-                    Button("Clean Take") { Task { await model.clean(take) } }
-                        .buttonStyle(.flatProminent)
-                        .disabled(cleaning)
-                } else {
-                    Button("Export…") { chooseFolderAndExport() }
-                        .buttonStyle(.flatProminent)
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(busy || settings.resolvedParts.isEmpty)
-                }
+                Button("Export…") { chooseFolderAndExport() }
+                    .buttonStyle(.flatProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(busy || cleaning || needsClean || settings.resolvedParts.isEmpty)
             }
             .controlSize(.large)
             .padding(.horizontal, 20).padding(.bottom, 20)
@@ -224,8 +219,8 @@ extension ExportSettings.Preset {
 
     var detail: String {
         switch self {
-        case .send: "An M4A (AAC, 256 kbps) of the cleaned take. It plays everywhere: Mail, Messages, WhatsApp."
-        case .editor: "A 48 kHz, 24-bit WAV with the take's name, date and cleaning settings inside (Broadcast WAV). Pro Tools, Premiere, Resolve and Logic all read it."
+        case .send: "An M4A (AAC, 256 kbps) of the result. It plays everywhere: Mail, Messages, WhatsApp."
+        case .editor: "A 48 kHz, 24-bit WAV with the take's name, date and sound settings inside (Broadcast WAV). Pro Tools, Premiere, Resolve and Logic all read it."
         case .custom: "Lossless formats keep every detail; M4A is the smallest file."
         }
     }

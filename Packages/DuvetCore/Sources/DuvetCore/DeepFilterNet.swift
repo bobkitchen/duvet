@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// The signal processing around DeepFilterNet 3 (Schröter et al., 2023;
 /// MIT / Apache-2.0), matching its reference library `libdf`: the STFT,
@@ -224,9 +225,11 @@ public enum DeepFilterNet {
 
     // MARK: Whole files
 
-    /// The longest stretch the network is run on at once, in frames (30 s).
-    /// Core ML takes up to 6000; shorter chunks keep memory modest.
-    static let chunkFrames = 3_000
+    /// The longest stretch the network is run on at once, in frames (10 s).
+    /// Core ML takes up to 6000, but its time grows with the square of the
+    /// length: a minute of audio took 17 s in 30 s chunks and takes 4 s in
+    /// these, with the difference 29 dB below the voice.
+    static let chunkFrames = 1_000
     /// Frames shared by neighbouring chunks. The first half of the overlap
     /// lets the network settle; the second half cross-fades.
     static let overlapFrames = 200
@@ -236,7 +239,7 @@ public enum DeepFilterNet {
     public static func enhance(
         _ samples: [Float],
         attenuationLimitDB: Double = .infinity,
-        model: (Features) throws -> ModelOutput
+        model: @Sendable (Features) throws -> ModelOutput
     ) throws -> [Float] {
         guard !samples.isEmpty else { return [] }
         // Pad by one FFT so the last samples get frames of their own.
@@ -251,7 +254,7 @@ public enum DeepFilterNet {
     /// Runs the network over all frames in overlapping chunks and stitches
     /// the outputs. Mask and taps act linearly on the spectrum, so blending
     /// them is the same as blending the enhanced spectra.
-    static func runChunked(_ features: Features, model: (Features) throws -> ModelOutput) throws -> ModelOutput {
+    static func runChunked(_ features: Features, model: @Sendable (Features) throws -> ModelOutput) throws -> ModelOutput {
         let frames = features.frames
         if frames <= chunkFrames {
             let out = try model(features)
@@ -261,11 +264,17 @@ public enum DeepFilterNet {
         var mask = [Float](repeating: 0, count: frames * erbBands)
         var coefs = [Float](repeating: 0, count: dfOrder * frames * dfBins * 2)
         let advance = chunkFrames - overlapFrames
-        var start = 0
+        let starts = Array(stride(from: 0, to: max(1, frames - overlapFrames), by: advance))
+        // The chunks don't depend on each other, so they run side by side.
+        let results = Mutex([Result<ModelOutput, any Error>?](repeating: nil, count: starts.count))
+        DispatchQueue.concurrentPerform(iterations: starts.count) { i in
+            let result = Result { try model(slice(features, starts[i]..<min(starts[i] + chunkFrames, frames))) }
+            results.withLock { $0[i] = result }
+        }
+        let outputs = try results.withLock { try $0.map { try $0!.get() } }
         var previousEnd = 0
-        while start < frames {
+        for (start, out) in zip(starts, outputs) {
             let end = min(start + chunkFrames, frames)
-            let out = try model(slice(features, start..<end))
             try check(out, frames: end - start)
             let fadeStart = start + overlapFrames / 2
             for t in start..<end {
@@ -289,8 +298,6 @@ public enum DeepFilterNet {
                 }
             }
             previousEnd = end
-            if end == frames { break }
-            start += advance
         }
         return ModelOutput(mask: mask, coefs: coefs)
     }

@@ -15,7 +15,7 @@ struct CompareWindow: View {
                 ContentUnavailableView(
                     "Nothing to Compare",
                     systemImage: "square.split.2x1",
-                    description: Text("Clean a take, then choose Compare.")
+                    description: Text("Choose Compare in a take's … menu.")
                 )
                 .frame(width: 480, height: 260)
             }

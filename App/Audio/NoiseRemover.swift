@@ -32,7 +32,8 @@ enum NoiseRemover {
     ) throws -> [Float] {
         let configuration = MLModelConfiguration()
         configuration.computeUnits = computeUnits
-        let model = try MLModel(contentsOf: modelURL, configuration: configuration)
+        // Predictions on one model may run at the same time.
+        nonisolated(unsafe) let model = try MLModel(contentsOf: modelURL, configuration: configuration)
         return try DeepFilterNet.enhance(samples, attenuationLimitDB: attenuationLimitDB) { features in
             try predict(model, features)
         }

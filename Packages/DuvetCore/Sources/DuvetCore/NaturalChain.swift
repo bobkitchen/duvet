@@ -178,17 +178,21 @@ public enum NaturalChain {
                         highPassHz: settings.highPassHz, maxGainDB: settings.maxGainDB)
     }
 
-    /// Cleans prepared input: everything after the high-pass.
+    /// Cleans prepared input: everything after the high-pass. `keep`, in
+    /// frames after the start, is the part to finish and return (a take's
+    /// trim): the denoiser and editor still get the whole take, so a trim
+    /// doesn't make them run again.
     public static func render(
         _ prepared: Prepared,
         settings: Settings = Settings(),
+        keep: Range<Int>? = nil,
         denoiser: Denoiser? = nil,
         editor: Editor? = nil
     ) throws -> (samples: [Float], report: Report) {
         precondition(prepared.matches(settings), "prepared with other high-pass or gain settings")
         let sampleRate = prepared.sampleRate, start = prepared.start, inputLUFS = prepared.inputLUFS
         guard var x = prepared.samples else {
-            let rest = prepared.rest
+            let rest = keep.map { Array(prepared.rest[$0.clamped(to: 0..<prepared.rest.count)]) } ?? prepared.rest
             let report = Report(inputLUFS: inputLUFS, outputLUFS: inputLUFS, outputTruePeakDB: Loudness.truePeakDB(rest), gainDB: 0, limitedDB: 0, reachedTarget: false)
             return (rest, report)
         }
@@ -211,7 +215,7 @@ public enum NaturalChain {
         }
         if settings.declick { Declick.process(&x, from: start, sampleRate: sampleRate) }
         x.removeFirst(start)
-
+        if let keep { x = Array(x[keep.clamped(to: 0..<x.count)]) }
 
         let speech = Loudness.measure(x, sampleRate: sampleRate)
 
