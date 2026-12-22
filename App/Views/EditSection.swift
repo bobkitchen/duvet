@@ -19,13 +19,11 @@ struct EditSection: View {
     /// Whether the list of what was removed is open, once nothing is left to tidy.
     @State private var showsRemoved = false
 
-    static let changeEditorID = "changeEditor"
 
     private var items: [TidyItem] { transcripts.items(for: take) }
     private var found: [TidyItem] { items.filter { $0.state == .found } }
     private var removed: [TidyItem] { items.filter { $0.state == .removed } }
     private var tickedFound: [TidyItem] { found.filter { ticked.contains($0.id) } }
-    private var focusedItem: TidyItem? { transcripts.focused.flatMap { id in items.first { $0.id == id } } }
     private var requested: Bool { transcripts.requested.contains(take.id) }
     private var words: [WordCheck.Word] { transcripts.words(for: take.id) }
     private var selection: RecorderModel.WordSelection? {
@@ -52,12 +50,6 @@ struct EditSection: View {
                 doneCard
             } else {
                 startCard
-            }
-            if let focusedItem {
-                ChangeEditor(take: take, item: focusedItem, context: context(focusedItem),
-                             remove: { remove([focusedItem], keepOpen: true) },
-                             putBack: { putBack(focusedItem) })
-                    .id(Self.changeEditorID)
             }
             wordsSection
         }
@@ -288,7 +280,7 @@ struct EditSection: View {
                     .accessibilityLabel("Removed")
             }
             VStack(alignment: .leading, spacing: 1) {
-                context(item)
+                item.context(in: words)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                     .help(item.note.map { "Why: \($0)" } ?? "")
@@ -372,49 +364,15 @@ struct EditSection: View {
         }
     }
 
-    /// "the **uh** roads": the words either side, and what's taken out.
-    private func context(_ item: TidyItem) -> Text {
-        let inside = words.filter { WordLane.covers(item.range, $0) }
-        // The nearest word either side that isn't taken out (word times can
-        // overlap a cut by a little).
-        let middleTime = (item.range.lowerBound + item.range.upperBound) / 2
-        let before = words.last { ($0.start + $0.end) / 2 < item.range.lowerBound + 0.02 && !inside.contains($0) && $0.end < middleTime }
-        let after = words.first { ($0.start + $0.end) / 2 > item.range.upperBound - 0.02 && !inside.contains($0) && $0.start > middleTime }
-        let middle: String = switch item.kind {
-        case .pause: "‖ pause"
-        case .breath: "(breath)"
-        case .fumble where inside.isEmpty: "(sound)"
-        default: inside.isEmpty ? "…" : inside.map(\.text).joined(separator: " ")
-        }
-        var marked = Text(middle)
-            .fontWeight(.medium)
-            .foregroundStyle(item.state == .found ? Color.flatWarn : Color.flatInk3)
-        if item.state == .removed { marked = marked.strikethrough() }
-        let lead = Text(before.map { "…\($0.text) " } ?? "").foregroundStyle(Color.flatInk2)
-        let tail = Text(after.map { " \($0.text)…" } ?? "").foregroundStyle(Color.flatInk2)
-        return Text("\(lead)\(marked)\(tail)").font(.system(size: 13))
-    }
-
     // MARK: Removing
 
-    private func remove(_ list: [TidyItem], keepOpen: Bool = false) {
-        guard !list.isEmpty else { return }
-        let cuts = list.map {
-            TakeCut(start: $0.range.lowerBound, end: $0.range.upperBound, sampleRate: CleanRenderer.sampleRate, kind: $0.kind)
-        }
-        model.setCuts((take.cuts ?? []) + cuts, for: take)
+    private func remove(_ list: [TidyItem]) {
+        model.remove(list, from: take, transcripts: transcripts)
         ticked.subtract(list.map(\.id))
-        if keepOpen, let cut = cuts.first {
-            transcripts.focused = cut.itemID
-        } else if let focused = transcripts.focused, list.contains(where: { $0.id == focused }) {
-            transcripts.focused = nil
-        }
     }
 
     private func putBack(_ item: TidyItem) {
-        guard let cut = item.cut else { return }
-        if transcripts.focused == item.id { transcripts.focused = nil }
-        model.setCuts((take.cuts ?? []).filter { $0 != cut }, for: take)
+        model.putBack(item, in: take, transcripts: transcripts)
     }
 
     // MARK: Words
