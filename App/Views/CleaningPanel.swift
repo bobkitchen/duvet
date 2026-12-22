@@ -324,7 +324,18 @@ private struct ResultStatus: View {
     }
 }
 
-/// Play, and whether it plays the result or the recording as it was made.
+extension RecorderModel.Hearing {
+    var title: String {
+        switch self {
+        case .result: "Result"
+        case .original: "Original"
+        case .removed: "Removed"
+        }
+    }
+}
+
+/// Play, and whether it plays the result, the recording as it was made or
+/// what was taken out of it.
 /// The switch works while playing, at the same place.
 private struct PlayControls: View {
     @Environment(RecorderModel.self) private var model
@@ -332,9 +343,8 @@ private struct PlayControls: View {
 
     var body: some View {
         @Bindable var model = model
-        FlatSegmentedPicker(label: "Hear", selection: $model.hearsOriginal, options: [false, true]) { $0 ? "Original" : "Result" }
-            .frame(width: 170)
-            .help("Result: the sound as you've set it. Original: the sound as recorded. Your edits apply to both.")
+        FlatSegmentedPicker(label: "Hear", selection: $model.hears, options: RecorderModel.Hearing.allCases) { $0.title }
+            .help("Result: the sound as you've set it. Original: the sound as recorded. Removed: only what's taken out. If you hear words in it, ease Background back. Your edits apply to all three.")
         playButton.buttonStyle(.flatProminent)
     }
 
@@ -364,7 +374,7 @@ struct ModelRow: View {
                 EmptyView()
             case .notInstalled:
                 HStack(spacing: 10) {
-                    Text("Best quality and Room sound need a one-time \(size) download.")
+                    Text("Best quality and removing room echo need a one-time \(size) download.")
                         .font(.flatMeta)
                         .foregroundStyle(Color.flatInk)
                         .fixedSize(horizontal: false, vertical: true)
@@ -464,46 +474,5 @@ extension CleanOptions.Loudness {
         case .standard: "Standard"
         case .loud: "Loud"
         }
-    }
-}
-
-/// How much to soften sharp "s" sounds, from off to the most.
-struct EssesRow: View {
-    @Binding var amount: Double
-
-    private var valueText: String {
-        amount <= 0 ? "Off" : "\(Int((amount * 100).rounded()))%"
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Soften “s” sounds")
-                        .font(.flatLabel)
-                        .foregroundStyle(Color.flatInk)
-                    Text("Takes the edge off sharp “s” and “sh” sounds. Too far and they start to lisp.")
-                        .font(.flatMeta)
-                        .foregroundStyle(Color.flatInk2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 4)
-                Text(valueText)
-                    .font(.flatMeta)
-                    .monospacedDigit()
-                    .foregroundStyle(Color.flatInk2)
-                    .frame(minWidth: 40, alignment: .trailing)
-            }
-            HStack(spacing: 8) {
-                Text("Off").font(.flatMeta).foregroundStyle(Color.flatInk3).accessibilityHidden(true)
-                Slider(value: $amount, in: 0...1)
-                    .controlSize(.small)
-                    .accessibilityLabel("Soften “s” sounds")
-                    .accessibilityValue(valueText)
-                Text("Most").font(.flatMeta).foregroundStyle(Color.flatInk3).accessibilityHidden(true)
-            }
-        }
-        .padding(.vertical, 10)
-        .help("A de-esser: turns down 5–9 kHz only while an “s” sounds, by up to 12 dB. 50% is the usual amount.")
     }
 }

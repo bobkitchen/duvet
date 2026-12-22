@@ -1,96 +1,205 @@
 import SwiftUI
 import DuvetCore
 
-/// How the take sounds: two sliders for what most takes need, and the rest
-/// under Fine-tune. Every change is heard as it's made.
+/// How the take sounds: Background and Tone for everyone, one-off sounds
+/// when there are any, and the exact settings behind them under Advanced.
+/// Every change is heard as it's made.
 struct SoundSection: View {
     @Environment(RecorderModel.self) private var model
     let take: Take
     @Binding var options: CleanOptions
-    @AppStorage("showsFineTune") private var showsFineTune = false
+    @AppStorage("showsAdvancedSound") private var showsAdvanced = false
 
     var body: some View {
         SectionHeader("Sound") {
             SoundMenu(take: take)
         }
-        ReductionSlider(
-            title: "Background noise", detail: "Hum, hiss, fans and traffic",
-            help: "How far background sound is turned down. All the way can sound processed.",
-            level: level(.noise)
+        SoundSlider(
+            title: "Background", detail: backgroundDetail,
+            help: "How much of everything that isn't your voice is taken out. All the way can sound processed.",
+            value: reduction($options.backgroundDB), range: Self.reductionRange, ends: ("Leave", "Remove"),
+            valueText: options.backgroundIsAdjusted ? "Adjusted" : Self.amountText(options.backgroundDB)
         )
-        Hairline()
-        ReductionSlider(
-            title: "Room sound", detail: roomDetail,
-            help: "How far echo off the walls is turned down, so you sound closer to the mic.",
-            level: level(.echo)
-        )
-        .disabled(!canReduceRoom)
-        .opacity(canReduceRoom ? 1 : 0.5)
-        if !model.cleanModel.isReady {
+        if options.style == .natural, model.quality == .clean { useBest }
+        if options.style == .clean, !model.cleanModel.isReady {
             ModelRow(model: model.cleanModel)
-                .padding(.vertical, 8)
+                .padding(.bottom, 10)
         }
         Hairline()
-        fineTuneToggle
-        if showsFineTune { fineTune }
+        SoundSlider(
+            title: "Tone", detail: "How your voice sounds",
+            help: "The middle suits most voices, and already takes the edge off a harsh one. Go softer if it still sounds harsh or sharp.",
+            value: tone, range: -1...1, neutral: 0, ends: ("Softer", "Crisper"),
+            valueText: toneText
+        )
+        if take.sounds?.isEmpty == false {
+            Hairline()
+            FoundSounds(take: take)
+        }
+        Hairline()
+        advancedHeader
+        if showsAdvanced { advanced }
+    }
+
+    // MARK: Background
+
+    private static let reductionRange = 0...(-CleanOptions.Mix.offDB)
+
+    /// A level in dB as how much is taken out.
+    private func reduction(_ level: Binding<Double>) -> Binding<Double> {
+        Binding(get: { -level.wrappedValue }, set: { level.wrappedValue = -$0 })
     }
 
     private func level(_ part: VoiceSplit.Part) -> Binding<Double> {
         Binding(get: { options.mix[part].levelDB }, set: { options.mix.setLevel($0, for: part) })
     }
 
-    // MARK: Room sound
-
-    /// Only Best can tell a voice from its echo.
-    private var canReduceRoom: Bool { options.style == .clean && model.cleanModel.isReady }
-
-    private var roomDetail: String {
-        if !model.cleanModel.isReady { return "Echo off the walls" }
-        if options.style != .clean { return "Echo off the walls. Needs Best quality, under Fine-tune." }
-        if model.isWaitingForBest(take) { return "Echo off the walls. You'll hear this once the better quality is ready." }
-        return "Echo off the walls"
-    }
-
-    // MARK: Fine-tune
-
-    private var fineTuneToggle: some View {
-        Button {
-            withAnimation(.easeOut(duration: 0.15)) { showsFineTune.toggle() }
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .rotationEffect(.degrees(showsFineTune ? 90 : 0))
-                Text("Fine-tune").font(.flatLabel)
-                if !showsFineTune {
-                    Text(fineTuneSummary).font(.flatMeta).foregroundStyle(Color.flatInk2)
-                }
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(Color.flatInk)
-            .padding(.vertical, 12)
-            .contentShape(.rect)
+    private static func amountText(_ level: Double) -> String {
+        switch -level {
+        case ..<0.5: "None"
+        case ..<15: "Some"
+        case ..<40: "Most"
+        case ..<(-CleanOptions.Mix.offDB): "Nearly all"
+        default: "All"
         }
-        .buttonStyle(.plain)
-        .accessibilityValue(showsFineTune ? "Open" : "Closed")
     }
 
-    private var fineTuneSummary: String {
-        let count = take.sounds?.count ?? 0
-        let sounds = count == 0 ? "" : count == 1 ? " · 1 sound found" : " · \(count) sounds found"
-        return "Quality, tone, loudness and one-off sounds" + sounds
+    private static func exactText(_ level: Double) -> String {
+        if level <= CleanOptions.Mix.offDB { return "All" }
+        let db = Int(level.rounded())
+        return db == 0 ? "None" : "−\(-db) dB"
+    }
+
+    private var backgroundDetail: String {
+        if options.style == .natural {
+            return model.quality == .natural ? "Hiss, hum and traffic. Room echo needs Best quality, in Settings." : "Hiss, hum and traffic"
+        }
+        if model.isWaitingForBest(take) { return "Hiss, hum, traffic and room echo. You'll hear the echo go once the better quality is ready." }
+        return "Hiss, hum, traffic and room echo"
+    }
+
+    /// For a recording from before Best, or made while Settings said Fast.
+    private var useBest: some View {
+        HStack(spacing: 8) {
+            Text("Cleaned the Fast way, which leaves room echo in.")
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button("Use Best") { options.style = .clean }
+                .buttonStyle(.flat)
+                .controlSize(.small)
+        }
+        .font(.flatMeta)
+        .foregroundStyle(Color.flatInk2)
+        .padding(.bottom, 10)
+    }
+
+    // MARK: Tone
+
+    /// Settles on the middle when it's let go near it.
+    private var tone: Binding<Double> {
+        Binding(get: { options.tone }, set: { options.setTone(abs($0) < 0.06 ? 0 : $0) })
+    }
+
+    private var toneText: String {
+        if options.toneIsAdjusted { return "Adjusted" }
+        let amount = Int((abs(options.tone) * 100).rounded())
+        return amount == 0 ? "Natural" : "\(amount)% \(options.tone < 0 ? "softer" : "crisper")"
+    }
+
+    // MARK: Advanced
+
+    private var advancedHeader: some View {
+        HStack(spacing: 8) {
+            Button {
+                withAnimation(.easeOut(duration: 0.15)) { showsAdvanced.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .rotationEffect(.degrees(showsAdvanced ? 90 : 0))
+                    Text("Advanced").font(.flatLabel)
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(Color.flatInk)
+                .padding(.vertical, 12)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(showsAdvanced ? "Open" : "Closed")
+            .help("The exact settings behind Background and Tone, and loudness")
+            if showsAdvanced {
+                Button("Reset") { model.resetOptions(for: take) }
+                    .buttonStyle(.flatQuiet)
+                    .font(.flatMeta)
+                    .disabled(options == CleanOptions(style: options.style))
+                    .help("Put every sound setting back to Standard")
+            }
+        }
     }
 
     @ViewBuilder
-    private var fineTune: some View {
-        Setting(
-            "Quality",
-            detail: "Best also takes out room sound. It plays the Fast way until it's ready.",
-            help: "Best uses a stronger AI noise and echo remover, which takes about a minute or two for each minute recorded the first time. After that, changes are as quick as with Fast."
-        ) {
-            FlatSegmentedPicker(label: "Quality", selection: $options.style, options: CleanOptions.Style.allCases) { $0.title }
-        }
+    private var advanced: some View {
+        group("Background")
+        SoundSlider(
+            title: "Noise", detail: "Hiss, hum, fans and traffic",
+            help: "How far background noise is turned down.",
+            value: reduction(level(.noise)), range: Self.reductionRange, ends: ("Leave", "Remove"),
+            valueText: Self.exactText(options.mix.noise.levelDB), isSmall: true
+        )
         Hairline()
+        SoundSlider(
+            title: "Room echo", detail: options.style == .clean ? "Echo off the walls" : "Echo off the walls. Needs Best quality.",
+            help: "How far echo off the walls is turned down, so you sound closer to the mic.",
+            value: reduction(level(.echo)), range: Self.reductionRange, ends: ("Leave", "Remove"),
+            valueText: Self.exactText(options.mix.echo.levelDB), isSmall: true
+        )
+        .disabled(!canReduceRoom)
+        .opacity(canReduceRoom ? 1 : 0.5)
+        Hairline()
+        Toggle(isOn: $options.removeClicks) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Mouth clicks")
+                    .font(.flatLabel)
+                    .foregroundStyle(Color.flatInk)
+                Text("Softens lip smacks and tongue clicks")
+                    .font(.flatMeta)
+                    .foregroundStyle(Color.flatInk2)
+            }
+        }
+        .toggleStyle(.flatSwitch)
+        .padding(.vertical, 10)
+        .help("Finds short, sharp clicks and takes out their high frequencies, leaving the voice under them.")
+        Hairline()
+        FindSoundsRow(take: take)
+
+        group("Tone")
+        SoundSlider(
+            title: "Harshness", detail: "Softens a hard edge. Up to 50% only if the voice has one; past that, any voice.",
+            help: "Turns down 3–6 kHz. Up to 50% it measures the voice and takes out only what's sharper than usual, by at most 8 dB.",
+            value: $options.harshness, ends: ("Off", "Most"), valueText: Self.percent(options.harshness), isSmall: true
+        )
+        Hairline()
+        SoundSlider(
+            title: "“S” sounds", detail: "Softens sharp “s” and “sh” sounds. Too far and they start to lisp.",
+            help: "A de-esser: turns down 5–9 kHz only while an “s” sounds, by up to 12 dB. 50% is the usual amount.",
+            value: $options.esses, ends: ("Off", "Most"), valueText: Self.percent(options.esses), isSmall: true
+        )
+        Hairline()
+        SoundSlider(
+            title: "Clarity", detail: "Brings words forward. Too far and the voice gets hard.",
+            help: "Lifts the voice near 2.5 kHz, by up to 4 dB.",
+            value: $options.clarity, ends: ("Off", "Most"), valueText: Self.percent(options.clarity), isSmall: true
+        )
+        Hairline()
+        Setting(
+            "Boominess",
+            detail: "Turns down a hollow, muddy sound from a small room or a close mic",
+            help: "Cuts the low-mid frequencies (about 150–250 Hz) that make a voice sound boomy."
+        ) {
+            FlatSegmentedPicker(label: "Boominess", selection: $options.reduceBoom, options: CleanOptions.Amount.allCases) { $0.title }
+        }
+
+        group("Level")
         Setting(
             "Evenness",
             detail: "How strongly quiet and loud words are brought together",
@@ -100,68 +209,43 @@ struct SoundSection: View {
         }
         Hairline()
         Setting(
-            "Boominess",
-            detail: "Turns down a hollow, muddy sound from a small room or a close mic",
-            help: "Cuts the low-mid frequencies (about 150–250 Hz) that make a voice sound boomy."
-        ) {
-            FlatSegmentedPicker(label: "Boominess", selection: $options.reduceBoom, options: CleanOptions.Amount.allCases) { $0.title }
-        }
-        Hairline()
-        EssesRow(amount: $options.esses)
-        Hairline()
-        Setting(
             "Loudness",
             detail: "How loud the recording plays, and is when you send it. Loud suits phones in noisy places.",
             help: "Broadcast is −23 LUFS (EBU R128), Standard −16 LUFS, Loud −14 LUFS. Peaks stay below −1 dBTP in every case."
         ) {
             FlatSegmentedPicker(label: "Loudness", selection: $options.loudness, options: CleanOptions.Loudness.allCases) { $0.title }
         }
-        Hairline()
-        removed
-        SectionHeader("One-off sounds")
-        SoundsSection(take: take, removeClicks: $options.removeClicks)
     }
 
-    private var removed: some View {
-        let isPlaying = model.isPlayingRemoved(take)
-        return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text("What's taken out")
-                    .font(.flatLabel)
-                    .foregroundStyle(Color.flatInk)
-                Text("Listen to only the noise and room sound being removed. If you hear words, ease a slider back.")
-                    .font(.flatMeta)
-                    .foregroundStyle(Color.flatInk2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 4)
-            Button(isPlaying ? "Stop" : "Listen", systemImage: isPlaying ? "stop.fill" : "ear") {
-                model.toggleRemovedPlayback(take)
-            }
-            .buttonStyle(.flat)
-            .disabled(!model.isCleaned(take) || model.isTakeInProgress)
-        }
-        .padding(.vertical, 10)
+    /// Only Best can tell a voice from its echo.
+    private var canReduceRoom: Bool { options.style == .clean && model.cleanModel.isReady }
+
+    private static func percent(_ amount: Double) -> String {
+        amount <= 0 ? "Off" : "\(Int((amount * 100).rounded()))%"
+    }
+
+    private func group(_ title: String) -> some View {
+        Text(title)
+            .font(.flatMeta.weight(.semibold))
+            .foregroundStyle(Color.flatInk2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 14)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
-/// How much of something to take out: none on the left, all on the right.
-private struct ReductionSlider: View {
+/// A setting on a scale, with what each end means and where it is now.
+private struct SoundSlider: View {
     let title: String
     let detail: String
     let help: String
-    /// The level it's left at, in dB.
-    @Binding var level: Double
-
-    private var reduction: Binding<Double> {
-        Binding(get: { -level }, set: { level = -$0 })
-    }
-
-    private var valueText: String {
-        if level <= CleanOptions.Mix.offDB { return "All" }
-        let db = Int(level.rounded())
-        return db == 0 ? "None" : "−\(-db) dB"
-    }
+    @Binding var value: Double
+    var range: ClosedRange<Double> = 0...1
+    /// Where the bar fills from, when that isn't the left.
+    var neutral: Double?
+    let ends: (low: String, high: String)
+    let valueText: String
+    var isSmall = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -180,17 +264,24 @@ private struct ReductionSlider: View {
                     .font(.flatMeta)
                     .monospacedDigit()
                     .foregroundStyle(Color.flatInk2)
-                    .frame(minWidth: 48, alignment: .trailing)
+                    .lineLimit(1)
+                    .fixedSize()
             }
             HStack(spacing: 8) {
-                Text("Leave").font(.flatMeta).foregroundStyle(Color.flatInk3).accessibilityHidden(true)
-                Slider(value: reduction, in: 0...(-CleanOptions.Mix.offDB))
-                    .accessibilityLabel("Reduce \(title.lowercased())")
+                end(ends.low)
+                Slider(value: $value, in: range, neutralValue: neutral) { Text(title) }
+                    .labelsHidden()
+                    .controlSize(isSmall ? .small : .regular)
+                    .accessibilityLabel(title)
                     .accessibilityValue(valueText)
-                Text("Remove").font(.flatMeta).foregroundStyle(Color.flatInk3).accessibilityHidden(true)
+                end(ends.high)
             }
         }
-        .padding(.vertical, 12)
+        .padding(.vertical, isSmall ? 10 : 12)
         .help(help)
+    }
+
+    private func end(_ text: String) -> some View {
+        Text(text).font(.flatMeta).foregroundStyle(Color.flatInk3).accessibilityHidden(true)
     }
 }

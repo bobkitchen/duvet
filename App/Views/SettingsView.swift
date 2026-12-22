@@ -1,4 +1,5 @@
 import AppKit
+import DuvetCore
 import SwiftUI
 
 /// Duvet ▸ Settings… (⌘,): General, Appearance and Assistants.
@@ -46,6 +47,16 @@ private struct GeneralSettings: View {
                 }
                 Text("Your recordings, the finished versions and exports live here. Originals are never changed.")
                     .font(.flatMeta).foregroundStyle(Color.flatInk2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Hairline()
+            SettingsSection("Sound quality") {
+                @Bindable var model = model
+                FlatSegmentedPicker(label: "Sound quality", selection: $model.quality, options: CleanOptions.Style.allCases) { $0.title }
+                Text("Best also takes out room echo. The first time, it needs a minute or two for each minute recorded, and you hear the Fast version until it's ready. This is for new recordings; the ones you have stay as they are.")
+                    .font(.flatMeta).foregroundStyle(Color.flatInk2)
+                    .fixedSize(horizontal: false, vertical: true)
+                if model.quality == .clean, !model.cleanModel.isReady { ModelRow(model: model.cleanModel) }
             }
             Hairline()
             ChatGPTSection()

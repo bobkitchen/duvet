@@ -379,6 +379,57 @@ enum SelfTest {
         }
     }
 
+    /// Hidden `--listen-test` launch argument: renders the newest recording
+    /// into "Listening Test" beside the recordings as it's set now ("now.wav")
+    /// and as Duvet would edit and clean it afresh ("fresh.wav"), for
+    /// tools/listening-check. Changes nothing about the recording.
+    static let listenArgument = "--listen-test"
+
+    static func runListen(model: RecorderModel) async {
+        guard let take = model.takes.first else {
+            report("LISTEN-TEST FAILED no recordings")
+            exit(1)
+        }
+        let url = model.url(for: take)
+        let root = model.cleanedFolder.deletingLastPathComponent().appendingPathComponent("Listening Test", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let store = TranscriptStore()
+            store.load(id: take.id, url: url)
+            while store.words(for: take.id).isEmpty, store.states[take.id] != .unavailable { try await Task.sleep(for: .milliseconds(200)) }
+            let words = store.words(for: take.id), now = model.options(for: take)
+            let samples = try CleanRenderer.readMono(url)
+            let placed = Tidy.find(samples, sampleRate: CleanRenderer.sampleRate, within: TranscriptStore.keptRange(of: take),
+                                  roomTone: take.roomToneFrames(in: samples.count), words: words)
+            let found = await ParakeetTranscriber.shared.checkJoins(placed, in: samples, sampleRate: CleanRenderer.sampleRate)
+            for word in words { report("WORD \(word.start) \(word.end) \(word.text)") }
+            for check in placed.compactMap(\.check) { report("PLACES \(check.places)") }
+            var edited = take
+            edited.cuts = found.filter { $0.kind != .breath && !$0.rough }.map {
+                TakeCut(start: $0.start, end: $0.end, sampleRate: CleanRenderer.sampleRate, kind: $0.kind)
+            }
+            for cut in edited.cuts ?? [] { report("CUT \(cut.kind.rawValue) \(cut.startSeconds) \(cut.endSeconds)") }
+            var fresh = now
+            fresh.softenTone = true
+            var versions = [("now", take, now), ("fresh", edited, fresh)]
+            for (name, tone) in [("softest", -1.0), ("softer", -0.5), ("crisper", 0.5), ("crispest", 1)] {
+                var options = fresh
+                options.setTone(tone)
+                versions.append((name, edited, options))
+            }
+            for (name, version, options) in versions {
+                let result = try await Task.detached { try CleanRenderer.process(source: url, take: version, options: options) }.value
+                try WAVFile.write(result.samples, sampleRate: CleanRenderer.sampleRate, to: root.appendingPathComponent("\(name).wav"))
+                report("RENDERED \(name) \(result.report.outputLUFS) LUFS")
+            }
+            report("LISTEN-TEST OK")
+            NSApp.terminate(nil)
+        } catch {
+            report("LISTEN-TEST FAILED \(error.localizedDescription)")
+            exit(1)
+        }
+    }
+
     private static func report(_ line: String) {
         print(line)
         fflush(stdout)

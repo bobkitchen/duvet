@@ -22,7 +22,7 @@ enum CleanRenderer {
         }
 
         static func modelMissingMessage(_ style: CleanOptions.Style) -> String {
-            "\(style.title) quality needs a one-time download. Get it under Sound, or choose Fast under Fine-tune, which needs no download."
+            "\(style.title) quality needs a one-time download. Get it under Sound, or choose Fast in Settings, which needs no download."
         }
     }
 
@@ -345,7 +345,12 @@ struct CleanedInfo: Codable, Sendable, Equatable {
     static func decode(_ data: Data) throws -> CleanedInfo {
         let d = JSONDecoder()
         d.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
-        return try d.decode(CleanedInfo.self, from: data)
+        var info = try d.decode(CleanedInfo.self, from: data)
+        // Copies made before the harsh tone was softened weren't, whatever
+        // new settings start with.
+        if let saved = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["options"] as? [String: Any],
+           saved["softenTone"] == nil { info.options.softenTone = false }
+        return info
     }
 }
 

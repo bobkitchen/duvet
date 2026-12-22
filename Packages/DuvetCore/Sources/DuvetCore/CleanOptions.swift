@@ -84,13 +84,28 @@ public struct CleanOptions: Codable, Sendable, Equatable {
     /// The Voice, Room echo and Background noise levels. Natural can only
     /// turn down the noise, so it ignores the other two.
     public var mix = Mix()
+    /// The Tone slider: softer below 0, crisper above, from -1 to 1. It sets
+    /// `harshness`, `esses` and `clarity` (see `setTone`), which can then be
+    /// changed one by one.
+    public private(set) var tone = 0.0
+    /// How hard to soften a sharp, harsh tone, from 0 (off) to 1. Up to half
+    /// way only a voice that needs it changes; past that every voice gets
+    /// softer.
+    public var harshness = 0.5
+    /// How much to bring the voice forward, from 0 (off) to 1.
+    public var clarity = 0.0
+    /// `harshness` as a switch.
+    public var softenTone: Bool {
+        get { harshness > 0 }
+        set { if newValue != softenTone { harshness = newValue ? 0.5 : 0 } }
+    }
     /// Soften mouth clicks (lip smacks, tongue clicks).
     public var removeClicks = false
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case style, strength, reduceBoom, reduceNoise, esses, tameEsses, loudness, mix, removeClicks
+        case style, strength, reduceBoom, reduceNoise, esses, tameEsses, loudness, mix, removeClicks, softenTone, tone, harshness, clarity
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -104,6 +119,11 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         try c.encode(loudness, forKey: .loudness)
         try c.encode(mix, forKey: .mix)
         try c.encode(removeClicks, forKey: .removeClicks)
+        // For older versions of the app reading these settings.
+        try c.encode(softenTone, forKey: .softenTone)
+        try c.encode(tone, forKey: .tone)
+        try c.encode(harshness, forKey: .harshness)
+        try c.encode(clarity, forKey: .clarity)
     }
 
     public init(from decoder: any Decoder) throws {
@@ -128,6 +148,17 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         }
         loudness = (try? c.decode(Loudness.self, forKey: .loudness)) ?? d.loudness
         removeClicks = (try? c.decode(Bool.self, forKey: .removeClicks)) ?? d.removeClicks
+        func amount(_ key: CodingKeys, in range: ClosedRange<Double>) -> Double? {
+            (try? c.decode(Double.self, forKey: key)).map { min(max($0, range.lowerBound), range.upperBound) }
+        }
+        tone = amount(.tone, in: -1...1) ?? d.tone
+        clarity = amount(.clarity, in: 0...1) ?? d.clarity
+        harshness = d.harshness
+        if let saved = amount(.harshness, in: 0...1) {
+            harshness = saved
+        } else if let saved = try? c.decode(Bool.self, forKey: .softenTone) {
+            softenTone = saved
+        }
         // Written until both styles shared the noise slider. Natural went by
         // it; Deep only did before it had faders.
         let steps = try? c.decode(Amount.self, forKey: .reduceNoise)
@@ -149,6 +180,12 @@ public struct CleanOptions: Codable, Sendable, Equatable {
             parts.append("noise \(mix.summary(for: .noise))")
         }
         parts.append(tameEsses ? "s sounds softened \(Int((esses * 100).rounded()))%" : "s sounds left")
+        if harshness > 0.5 {
+            parts.append("tone softened")
+        } else if softenTone {
+            parts.append("harsh tone softened if needed")
+        }
+        if clarity > 0 { parts.append("clarity \(Int((clarity * 100).rounded()))%") }
         if removeClicks { parts.append("mouth clicks softened") }
         parts.append("\(Int(loudness.lufs)) LUFS")
         return parts.joined(separator: ", ")
@@ -185,7 +222,68 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         // Loud asks for a denser sound, so it may limit harder.
         if loudness == .loud { s.maxLimitingDB = 6 }
         s.declick = removeClicks
+        s.harshMaxDB = min(1, harshness * 2) * NaturalChain.Settings().harshMaxDB
+        s.softerDB = max(0, harshness - 0.5) * 2 * Self.softestDB
+        s.presenceDB = clarity * Self.clearestDB
         return s
+    }
+}
+
+// MARK: - The two everyday sliders
+
+extension CleanOptions {
+    /// Off every voice's 3–6 kHz with `harshness` all the way up.
+    static let softestDB = 5.0
+    /// The lift near 2.5 kHz with `clarity` all the way up.
+    static let clearestDB = 4.0
+
+    /// The detailed settings a place on the Tone slider stands for.
+    static func details(forTone tone: Double) -> (harshness: Double, esses: Double, clarity: Double) {
+        let softer = max(0, -tone), crisper = max(0, tone)
+        return (0.5 + 0.5 * softer, 0.5 + 0.25 * softer - 0.15 * crisper, crisper)
+    }
+
+    /// Moves the Tone slider, and the detailed settings with it.
+    public mutating func setTone(_ value: Double) {
+        tone = min(max(value, -1), 1)
+        (harshness, esses, clarity) = Self.details(forTone: tone)
+    }
+
+    /// True when a setting under Tone was changed by itself.
+    public var toneIsAdjusted: Bool {
+        let own = Self.details(forTone: tone)
+        return zip([harshness, esses, clarity], [own.harshness, own.esses, own.clarity]).contains { abs($0 - $1) > 0.005 }
+    }
+
+    /// The Background slider: the level noise and room echo are left at, in
+    /// dB. Where they differ, the one that's turned down less.
+    public var backgroundDB: Double {
+        get { style == .natural ? mix.noise.levelDB : max(mix.noise.levelDB, mix.echo.levelDB) }
+        set {
+            mix.setLevel(newValue, for: .noise)
+            mix.setLevel(newValue, for: .echo)
+        }
+    }
+
+    /// True when noise and room echo were set apart. The Fast quality can't
+    /// hear echo, so there only the noise counts.
+    public var backgroundIsAdjusted: Bool { style == .clean && abs(mix.noise.levelDB - mix.echo.levelDB) > 0.05 }
+
+    /// How many settings are set differently, leaving out the quality.
+    func differences(from other: CleanOptions) -> Int {
+        [
+            mix.noise.levelDB != other.mix.noise.levelDB, mix.echo.levelDB != other.mix.echo.levelDB,
+            removeClicks != other.removeClicks, harshness != other.harshness, esses != other.esses,
+            clarity != other.clarity, reduceBoom != other.reduceBoom, strength != other.strength,
+            loudness != other.loudness,
+        ].count { $0 }
+    }
+
+    /// The same settings made with another quality.
+    public func with(style: Style) -> CleanOptions {
+        var copy = self
+        copy.style = style
+        return copy
     }
 }
 

@@ -5,7 +5,7 @@ import DuvetCore
 //
 //   swift run -c release duvet-clean in.wav out.wav [--start-seconds 3]
 //       [--high-pass Hz] [--deplosive 0|1] [--boom-cut dB] [--dynamic-boom dB]
-//       [--ratio N] [--de-ess dB] [--presence dB] [--target LUFS]
+//       [--ratio N] [--de-ess dB] [--soften-tone dB] [--tone -1…1] [--presence dB] [--target LUFS]
 
 var args = Array(CommandLine.arguments.dropFirst())
 @MainActor func option(_ name: String) -> Double? {
@@ -15,12 +15,18 @@ var args = Array(CommandLine.arguments.dropFirst())
 }
 let startSeconds = option("--start-seconds") ?? 0
 var settings = NaturalChain.Settings()
+if let v = option("--tone") {
+    var options = CleanOptions()
+    options.setTone(v)
+    settings = options.chainSettings
+}
 if let v = option("--high-pass") { settings.highPassHz = v }
 if let v = option("--deplosive") { settings.deplosive = v != 0 }
 if let v = option("--boom-cut") { settings.boomCutDB = v }
 if let v = option("--dynamic-boom") { settings.dynamicBoomMaxDB = v }
 if let v = option("--ratio") { settings.compressionRatio = v }
 if let v = option("--de-ess") { settings.deEssMaxDB = v }
+if let v = option("--soften-tone") { settings.harshMaxDB = v }
 if let v = option("--presence") { settings.presenceDB = v }
 if let v = option("--target") { settings.targetLUFS = v }
 guard args.count == 2 else {
