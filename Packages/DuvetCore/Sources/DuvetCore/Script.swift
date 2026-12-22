@@ -1,43 +1,21 @@
 import Foundation
 
-/// A script to read, with an optional name placeholder (`{name}`) and a
-/// list of names to read it for, one take each.
+/// A script to read.
 public struct Script: Codable, Sendable, Equatable {
-    public static let placeholder = "{name}"
-
     public var text: String
-    /// People to record it for, in order; empty for a single script.
-    public var names: [String]
-    /// What each take is called; `{name}` is replaced. Used with names.
-    public var takeName: String
 
-    public init(text: String = "", names: [String] = [], takeName: String = Script.placeholder) {
+    public init(text: String = "") {
         self.text = text
-        self.names = names
-        self.takeName = takeName
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
-        names = try c.decodeIfPresent([String].self, forKey: .names) ?? []
-        takeName = try c.decodeIfPresent(String.self, forKey: .takeName) ?? Script.placeholder
     }
 
     public var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    public var usesNames: Bool { text.contains(Script.placeholder) }
 
-    /// The script for one person: `{name}` replaced, or left as is.
-    public func lines(for name: String?) -> [ScriptLine] {
-        ScriptLine.split(text, name: name)
-    }
-
-    /// The take's name for `name`, e.g. "Thank you, Margaret".
-    public func takeName(for name: String) -> String {
-        let template = takeName.trimmingCharacters(in: .whitespaces)
-        let filled = (template.isEmpty ? Script.placeholder : template).replacingOccurrences(of: Script.placeholder, with: name)
-        return filled.trimmingCharacters(in: .whitespaces)
-    }
+    public var lines: [ScriptLine] { ScriptLine.split(text) }
 }
 
 /// One line of a script as typed, which may be a whole paragraph, and its
@@ -49,30 +27,12 @@ public struct ScriptLine: Sendable, Equatable {
     var wordStarts: [Int]
 
     /// Lines are the script's own lines; blank lines are dropped.
-    static func split(_ text: String, name: String?) -> [ScriptLine] {
+    static func split(_ text: String) -> [ScriptLine] {
         text.components(separatedBy: .newlines).compactMap { raw in
             let line = raw.trimmingCharacters(in: .whitespaces)
             guard !line.isEmpty else { return nil }
-            var shown = ""
-            var words: [ScriptWord] = []
-            var starts: [Int] = []
-            func add(_ piece: String) -> [ScriptWord] {
-                let found = ScriptWord.placed(in: piece)
-                starts += found.map { shown.count + $0.start }
-                shown += piece
-                return found.map(\.word)
-            }
-            var rest = Substring(line)
-            while let range = rest.range(of: Script.placeholder) {
-                words += add(String(rest[..<range.lowerBound]))
-                // A name may be heard in any spelling, so its words match anything.
-                let parts = add(name ?? Script.placeholder)
-                if parts.isEmpty { starts.append(shown.count) }
-                words += (parts.isEmpty ? [ScriptWord(text: "", isName: true)] : parts.map { ScriptWord(text: $0.text, isName: true) })
-                rest = rest[range.upperBound...]
-            }
-            words += add(String(rest))
-            return ScriptLine(text: shown, words: words, wordStarts: starts)
+            let found = ScriptWord.placed(in: line)
+            return ScriptLine(text: line, words: found.map(\.word), wordStarts: found.map(\.start))
         }
     }
 }
@@ -129,12 +89,9 @@ public struct ScriptRow: Sendable, Equatable {
 public struct ScriptWord: Sendable, Equatable {
     /// Normalised: lowercase, no punctuation.
     public var text: String
-    /// Part of the person's name: matches any heard word.
-    public var isName: Bool
 
-    public init(text: String, isName: Bool = false) {
+    public init(text: String) {
         self.text = text
-        self.isName = isName
     }
 
     /// The words of `text`, with where each starts in characters.
@@ -147,7 +104,7 @@ public struct ScriptWord: Sendable, Equatable {
     }
 
     func matches(_ heard: String) -> Bool {
-        isName || text == heard || ScriptWord.sameNumber(text, heard)
+        text == heard || ScriptWord.sameNumber(text, heard)
     }
 
     /// "40" and "forty", "1st" and "first" are often transcribed either way.
@@ -190,59 +147,6 @@ public struct ScriptWord: Sendable, Equatable {
             return [String(word.dropLast(suffix.count)), rest]
         }
         return [word]
-    }
-}
-
-/// Names for the script: one per line, or a CSV whose header has a column
-/// called "name" (or "first name"), or a single column.
-public enum ScriptNames {
-    public static func parse(_ text: String) -> [String] {
-        let rows = text.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        guard let first = rows.first else { return [] }
-        let separator: Character? = first.contains("\t") ? "\t" : (first.contains(",") || first.contains(";") ? (first.contains(";") && !first.contains(",") ? ";" : ",") : nil)
-        guard let separator else { return rows.map(unquote) }
-        let header = fields(first, separator: separator).map { $0.lowercased() }
-        let wanted = ["name", "first name", "firstname", "first_name", "full name", "fullname"]
-        if let column = header.firstIndex(where: { wanted.contains($0) }) {
-            return rows.dropFirst().compactMap { row in
-                let values = fields(row, separator: separator)
-                guard column < values.count else { return nil }
-                let value = values[column]
-                return value.isEmpty ? nil : value
-            }
-        }
-        // No name column: the first field of each row.
-        return rows.compactMap { fields($0, separator: separator).first }.filter { !$0.isEmpty }
-    }
-
-    static func unquote(_ value: String) -> String {
-        var v = value.trimmingCharacters(in: .whitespaces)
-        if v.count >= 2, v.hasPrefix("\""), v.hasSuffix("\"") { v = String(v.dropFirst().dropLast()) }
-        return v.replacingOccurrences(of: "\"\"", with: "\"")
-    }
-
-    /// One CSV row, with quoted fields that may hold the separator.
-    static func fields(_ row: String, separator: Character) -> [String] {
-        var out: [String] = []
-        var field = ""
-        var quoted = false
-        var previous: Character?
-        for ch in row {
-            if ch == "\"" {
-                if quoted, previous == "\"" { field.append("\"") ; previous = nil; continue }
-                quoted.toggle()
-            } else if ch == separator, !quoted {
-                out.append(field.trimmingCharacters(in: .whitespaces))
-                field = ""
-            } else {
-                field.append(ch)
-            }
-            previous = ch
-        }
-        out.append(field.trimmingCharacters(in: .whitespaces))
-        return out.map { $0.replacingOccurrences(of: "\"\"", with: "\"") }
     }
 }
 
@@ -331,7 +235,6 @@ public struct ScriptFollower: Sendable, Equatable {
             let needed = jump <= 1 ? 1 : (jump <= 6 ? 2 : 3)
             // A name matches anything, so it only counts when it's the
             // very next word; it's no evidence of a jump.
-            if jump > 0, words[j].isName { continue }
             if agrees(endingAt: j, count: needed) {
                 position = j + 1
                 return
@@ -416,7 +319,7 @@ public enum ScriptCheck {
             let range = start..<(start + line.words.count)
             start = range.upperBound
             guard !range.isEmpty else { continue }
-            let missing = range.filter { !matched[$0] && !words[$0].isName }
+            let missing = range.filter { !matched[$0] }
             let heardCount = range.count - missing.count
             if Double(heardCount) < 0.34 * Double(range.count) {
                 issues.append(Issue(kind: .skipped, line: index, text: line.text, missing: missing.map { words[$0].text }))

@@ -2,19 +2,43 @@ import Foundation
 import Observation
 import DuvetCore
 
-/// The teleprompter: the script, the names to read it for, and where the
-/// reading is while a take is recorded.
+/// The teleprompter: the script, and where the reading is while a take is recorded.
 @MainActor
 @Observable
 final class ScriptModel {
-    var script: Script {
-        didSet { save(); if script.names != oldValue.names { nameIndex = min(nameIndex, max(0, script.names.count - 1)) } }
-    }
-    /// Whose take is next, in `script.names`.
-    var nameIndex: Int { didSet { UserDefaults.standard.set(nameIndex, forKey: "scriptNameIndex") } }
+    var script: Script { didSet { save() } }
     var fontSize: Double { didSet { UserDefaults.standard.set(fontSize, forKey: "scriptFontSize") } }
+    var spacing: Spacing { didSet { UserDefaults.standard.set(spacing.rawValue, forKey: "scriptSpacing") } }
+    var alignment: Alignment { didSet { UserDefaults.standard.set(alignment.rawValue, forKey: "scriptAlignment") } }
     /// True while the Script window is open: takes then follow the script.
     var isOpen = false
+
+    enum Spacing: String, CaseIterable {
+        case tight, normal, wide
+
+        var title: String { rawValue.capitalized }
+        /// The gap above a row, in text heights.
+        var betweenRows: Double {
+            switch self {
+            case .tight: 0
+            case .normal: 0.2
+            case .wide: 0.7
+            }
+        }
+        /// The gap above the first row of a new line of the script.
+        var betweenLines: Double {
+            switch self {
+            case .tight: 0.4
+            case .normal: 0.75
+            case .wide: 1.4
+            }
+        }
+    }
+
+    enum Alignment: String, CaseIterable {
+        case left, center
+        var title: String { rawValue.capitalized }
+    }
 
     enum Status: Equatable {
         case idle
@@ -41,10 +65,11 @@ final class ScriptModel {
         let saved = UserDefaults.standard.data(forKey: "script").flatMap { try? JSONDecoder().decode(Script.self, from: $0) }
         let script = saved ?? Script()
         self.script = script
-        nameIndex = UserDefaults.standard.integer(forKey: "scriptNameIndex")
         let size = UserDefaults.standard.double(forKey: "scriptFontSize")
         fontSize = size > 0 ? size : 36
-        let follower = ScriptFollower(lines: script.lines(for: nil))
+        spacing = UserDefaults.standard.string(forKey: "scriptSpacing").flatMap(Spacing.init) ?? .normal
+        alignment = UserDefaults.standard.string(forKey: "scriptAlignment").flatMap(Alignment.init) ?? .left
+        let follower = ScriptFollower(lines: script.lines)
         self.follower = follower
         settled = follower
         resetFollower()
@@ -58,28 +83,7 @@ final class ScriptModel {
     /// Whether the next take follows the script.
     var isInUse: Bool { isOpen && !script.isEmpty }
 
-    /// The person the next take is for, if there's a list of names.
-    var currentName: String? {
-        script.names.isEmpty ? nil : script.names[min(nameIndex, script.names.count - 1)]
-    }
-
-    var lines: [ScriptLine] { script.lines(for: currentName) }
-
-    /// The name for the next take, if it's for someone.
-    var takeName: String? { currentName.map { script.takeName(for: $0) } }
-
-    func moveName(by delta: Int) {
-        guard !script.names.isEmpty else { return }
-        nameIndex = max(0, min(script.names.count - 1, nameIndex + delta))
-        resetFollower()
-    }
-
-    /// After a take is kept: on to the next name.
-    func advanceName() {
-        guard !script.names.isEmpty, nameIndex < script.names.count - 1 else { return }
-        nameIndex += 1
-        resetFollower()
-    }
+    var lines: [ScriptLine] { script.lines }
 
     func resetFollower() {
         settled = ScriptFollower(lines: lines)

@@ -1,250 +1,181 @@
 import SwiftUI
-import UniformTypeIdentifiers
 import DuvetCore
 
 /// The teleprompter, in its own window so it can sit near the microphone.
-/// Write shows the script and names; Read shows it large, following the
-/// voice row by row while a take is recorded.
+/// One button goes between drafting the script and having it ready: large,
+/// and following the voice row by row while it's recorded.
 struct ScriptWindow: View {
     static let id = "script"
 
     @Environment(RecorderModel.self) private var model
-    @State private var mode: Mode = .write
+    @State private var wantsReady = false
+    @State private var isNarrow = false
 
-    enum Mode: String, CaseIterable, Hashable {
-        case write, read
-        var title: String { self == .write ? "Write" : "Read" }
-    }
+    /// Shown large, to read from. There's nothing to read until it's written.
+    private var isReady: Bool { wantsReady && !script.script.isEmpty }
 
     private var script: ScriptModel { model.scriptModel }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                FlatSegmentedPicker(label: "Mode", selection: $mode, options: Mode.allCases) { $0.title }
-                    .frame(width: 180)
-                Spacer()
-                if mode == .read {
-                    SizeControl(size: Binding(get: { script.fontSize }, set: { script.fontSize = $0 }))
-                }
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
+            header
             Hairline()
-            switch mode {
-            case .write: ScriptEditor()
-            case .read: Prompter()
-            }
+            if isReady { Prompter() } else { ScriptEditor() }
         }
         .background(Color.flatWindow)
         .overlay(alignment: .bottom) { NoticeStack() }
-        .overlay { CountdownOverlay(style: mode == .read && !script.script.isEmpty ? .low : .full) }
+        .overlay { CountdownOverlay(style: isReady ? .low : .full) }
         .frame(minWidth: 520, minHeight: 420)
         .toolbar {
             // The same recorder as in the main window, so nobody has to go
             // back there to start or stop.
             ToolbarItem(placement: .principal) {
-                ViewThatFits {
-                    RecorderPill()
-                    RecorderPill(compact: true)
-                }
+                RecorderPill(compact: isNarrow)
             }
             .sharedBackgroundVisibility(.hidden)
         }
+        // The title would push the recorder into the overflow menu in a narrow
+        // window. It's still in the Window menu.
+        .toolbar(removing: .title)
+        .onGeometryChange(for: Bool.self) { $0.size.width < 620 } action: { isNarrow = $0 }
         .tint(.flatInk)
         .onAppear {
             script.isOpen = true
-            if !script.script.isEmpty { mode = .read }
+            wantsReady = !script.script.isEmpty
         }
         .onDisappear { script.isOpen = false }
         .onChange(of: model.isTakeInProgress) { _, recording in
-            if recording && script.isInUse { mode = .read }
+            if recording && script.isInUse { wantsReady = true }
         }
-        .task(id: mode) {
-            if mode == .read, !script.script.isEmpty { await script.prepareModel() }
+        .task(id: isReady) {
+            if isReady { await script.prepareModel() }
         }
+    }
+
+    /// The same row in both states, with the button always in the same place.
+    private var header: some View {
+        HStack(spacing: 12) {
+            if isReady {
+                PrompterStatus()
+                Spacer(minLength: 8)
+                TextOptionsButton()
+            } else {
+                Text("Type or paste what you want to say.")
+                    .font(.flatMeta)
+                    .foregroundStyle(Color.flatInk2)
+                Spacer(minLength: 8)
+            }
+            toggle
+        }
+        .padding(.horizontal, 20)
+        .frame(height: 52)
+    }
+
+    private var toggle: some View {
+        Button {
+            if !isReady { script.resetFollower() }
+            wantsReady = !isReady
+        } label: {
+            Text(isReady ? "Edit" : "Ready").frame(width: 44)
+        }
+        .buttonStyle(isReady ? .flat : .flatProminent)
+        .keyboardShortcut(.return, modifiers: .command)
+        .disabled(script.script.isEmpty || model.isTakeInProgress)
+        .help(isReady ? "Change the script (⌘↩)" : "Show the script large, ready to read (⌘↩)")
     }
 }
 
-private struct SizeControl: View {
-    @Binding var size: Double
+/// How the large script looks: opens the size, spacing and alignment choices.
+private struct TextOptionsButton: View {
+    @State private var showsOptions = false
 
     var body: some View {
-        HStack(spacing: 6) {
-            Button { size = max(ScriptModel.fontSizes.lowerBound, size - 4) } label: {
-                Image(systemName: "textformat.size.smaller")
+        Button { showsOptions.toggle() } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "textformat.size")
+                Text("Text")
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(Color.flatInk3)
             }
-            .help("Smaller text")
-            Slider(value: $size, in: ScriptModel.fontSizes)
-                .frame(width: 110)
-                .accessibilityLabel("Text size")
-            Button { size = min(ScriptModel.fontSizes.upperBound, size + 4) } label: {
-                Image(systemName: "textformat.size.larger")
-            }
-            .help("Larger text")
         }
-        .buttonStyle(.flatQuiet)
+        .buttonStyle(.flat)
+        .help("Text size, line spacing and alignment")
+        .popover(isPresented: $showsOptions, arrowEdge: .bottom) { TextOptions() }
     }
 }
 
-// MARK: Write
+private struct TextOptions: View {
+    @Environment(RecorderModel.self) private var model
+
+    var body: some View {
+        @Bindable var script = model.scriptModel
+        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 14) {
+            GridRow {
+                title("Size")
+                HStack(spacing: 8) {
+                    Slider(value: $script.fontSize, in: ScriptModel.fontSizes)
+                        .accessibilityLabel("Text size")
+                    Text("\(Int(script.fontSize.rounded()))")
+                        .font(.flatMeta).monospacedDigit()
+                        .foregroundStyle(Color.flatInk2)
+                        .frame(width: 20, alignment: .trailing)
+                }
+            }
+            GridRow {
+                title("Line spacing")
+                FlatSegmentedPicker(label: "Line spacing", selection: $script.spacing, options: ScriptModel.Spacing.allCases) { $0.title }
+            }
+            GridRow {
+                title("Alignment")
+                FlatSegmentedPicker(label: "Alignment", selection: $script.alignment, options: ScriptModel.Alignment.allCases) { $0.title }
+            }
+        }
+        .padding(16)
+        .fixedSize()
+        .tint(.flatInk)
+    }
+
+    private func title(_ text: String) -> some View {
+        Text(text).font(.system(size: 13)).foregroundStyle(Color.flatInk)
+    }
+}
+
+// MARK: Draft
 
 private struct ScriptEditor: View {
     @Environment(RecorderModel.self) private var model
-    @State private var importing = false
-    @State private var namesText = ""
 
     private var script: ScriptModel { model.scriptModel }
+    @FocusState private var focused: Bool
+
     private var text: Binding<String> {
         Binding(get: { script.script.text }, set: { script.script.text = $0 })
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                heading("Script", detail: "Long paragraphs are split into lines that fit. Type {name} for a person's name.") {
-                    Button("Insert {name}") { script.script.text += (script.script.text.hasSuffix(" ") || script.script.text.isEmpty ? "" : " ") + Script.placeholder }
-                        .buttonStyle(.flatQuiet)
-                        .font(.system(size: 12, weight: .medium))
-                }
-                TextEditor(text: text)
-                    .font(.system(size: 15))
-                    .scrollContentBackground(.hidden)
-                    .padding(8)
-                    .frame(minHeight: 180)
-                    .background(Color.flatField, in: .rect(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.flatFieldLine))
-                    .accessibilityLabel("Script")
-
-                heading("Names", detail: names) {
-                    Button("Import CSV…") { importing = true }
-                        .buttonStyle(.flatQuiet)
-                        .font(.system(size: 12, weight: .medium))
-                        .help("A list of names, or a spreadsheet saved as CSV with a “Name” or “First Name” column")
-                }
-                .padding(.top, 20)
-                TextEditor(text: $namesText)
-                    .font(.system(size: 14))
-                    .scrollContentBackground(.hidden)
-                    .padding(8)
-                    .frame(minHeight: 90)
-                    .background(Color.flatField, in: .rect(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.flatFieldLine))
-                    .accessibilityLabel("Names, one per line")
-                    .onChange(of: namesText) { _, value in
-                        let parsed = ScriptNames.parse(value)
-                        if parsed != script.script.names { script.script.names = parsed }
-                    }
-
-                if !script.script.names.isEmpty {
-                    heading("Recording names", detail: "Each recording is called this, with the person's name in place of {name}.") { EmptyView() }
-                        .padding(.top, 20)
-                    TextField("Recording name", text: Binding(get: { script.script.takeName }, set: { script.script.takeName = $0 }))
-                        .textFieldStyle(.roundedBorder)
-                    if let first = script.script.names.first {
-                        Text("For example “\(script.script.takeName(for: first))”")
-                            .font(.flatMeta)
-                            .foregroundStyle(Color.flatInk2)
-                            .padding(.top, 4)
-                    }
-                }
-            }
+        TextEditor(text: text)
+            .font(.system(size: 15))
+            .scrollContentBackground(.hidden)
+            .focused($focused)
+            .padding(8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.flatField, in: .rect(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.flatFieldLine))
+            .accessibilityLabel("Script")
             .padding(20)
-        }
-        .onAppear { namesText = script.script.names.joined(separator: "\n") }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.commaSeparatedText, .tabSeparatedText, .plainText]) { result in
-            guard case .success(let url) = result else { return }
-            let accessing = url.startAccessingSecurityScopedResource()
-            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-            if let content = try? String(contentsOf: url, encoding: .utf8) {
-                let parsed = ScriptNames.parse(content)
-                script.script.names = parsed
-                namesText = parsed.joined(separator: "\n")
-            }
-        }
-    }
-
-    private var names: String {
-        let count = script.script.names.count
-        if count == 0 {
-            return script.script.usesNames
-                ? "One per line, or import a CSV. Each name gets its own recording."
-                : "Optional: add {name} to the script, then the names to read it for."
-        }
-        return count == 1 ? "1 name: one recording for them." : "\(count) names: one recording each, in order."
-    }
-
-    private func heading<Accessory: View>(_ title: String, detail: String, @ViewBuilder accessory: () -> Accessory) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.flatHeading).foregroundStyle(Color.flatInk)
-                Text(detail).font(.flatMeta).foregroundStyle(Color.flatInk2)
-            }
-            Spacer()
-            accessory()
-        }
-        .padding(.bottom, 8)
+            .onAppear { focused = true }
     }
 }
 
-// MARK: Read
+// MARK: Ready
 
-private struct Prompter: View {
+/// How following is going, or what to do next.
+private struct PrompterStatus: View {
     @Environment(RecorderModel.self) private var model
-    @FocusState private var focused: Bool
-    /// The script as it fits the window.
-    @State private var rows: [ScriptRow] = []
-
     private var script: ScriptModel { model.scriptModel }
 
     var body: some View {
-        VStack(spacing: 0) {
-            bar
-            Hairline()
-            if script.script.isEmpty {
-                ContentUnavailableView {
-                    Label { Text("No script yet") } icon: { Image(.teleprompter).resizable().scaledToFit().frame(width: 44) }
-                } description: {
-                    Text("Write or paste one in Write.")
-                }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                lines
-            }
-        }
-        .focusable()
-        .focusEffectDisabled()
-        .focused($focused)
-        .onAppear { focused = true }
-        .onKeyPress(.downArrow) { script.nudge(byRows: 1, in: rows); return .handled }
-        .onKeyPress(.upArrow) { script.nudge(byRows: -1, in: rows); return .handled }
-    }
-
-    private var bar: some View {
-        HStack(spacing: 10) {
-            if let name = script.currentName {
-                Button { script.moveName(by: -1) } label: { Image(systemName: "chevron.left") }
-                    .disabled(script.nameIndex == 0 || model.isTakeInProgress)
-                    .help("Previous name")
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("For \(name)").font(.flatHeading).foregroundStyle(Color.flatInk)
-                    Text("\(script.nameIndex + 1) of \(script.script.names.count) · the recording will be “\(script.takeName ?? name)”")
-                        .font(.flatMeta).foregroundStyle(Color.flatInk2)
-                }
-                Button { script.moveName(by: 1) } label: { Image(systemName: "chevron.right") }
-                    .disabled(script.nameIndex >= script.script.names.count - 1 || model.isTakeInProgress)
-                    .help("Next name")
-            }
-            Spacer()
-            statusText
-        }
-        .buttonStyle(.flatQuiet)
-        .padding(.horizontal, 20)
-        .padding(.vertical, 10)
-    }
-
-    @ViewBuilder
-    private var statusText: some View {
         HStack(spacing: 6) {
             switch script.status {
             case .preparing:
@@ -255,13 +186,33 @@ private struct Prompter: View {
                 Text("Following your voice · ↑↓ to move")
             case .failed(let message):
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.flatWarn)
-                Text(message).lineLimit(1)
+                Text(message)
             case .idle:
                 Text(model.isTakeInProgress ? "" : "Press Record: the script follows as you read · ↑↓ to move")
             }
         }
         .font(.flatMeta)
         .foregroundStyle(Color.flatInk2)
+        .lineLimit(2)
+    }
+}
+
+private struct Prompter: View {
+    @Environment(RecorderModel.self) private var model
+    @FocusState private var focused: Bool
+    /// The script as it fits the window.
+    @State private var rows: [ScriptRow] = []
+
+    private var script: ScriptModel { model.scriptModel }
+
+    var body: some View {
+        lines
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focused)
+        .onAppear { focused = true }
+        .onKeyPress(.downArrow) { script.nudge(byRows: 1, in: rows); return .handled }
+        .onKeyPress(.upArrow) { script.nudge(byRows: -1, in: rows); return .handled }
     }
 
     private var lines: some View {
@@ -281,8 +232,8 @@ private struct Prompter: View {
                                     // Only for a single word wider than the window.
                                     .minimumScaleFactor(0.2)
                                     .foregroundStyle(color(index, current: current, finished: finished))
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.top, index == 0 ? 0 : script.fontSize * (row.startsLine ? 0.75 : 0.2))
+                                    .frame(maxWidth: .infinity, alignment: script.alignment == .center ? .center : .leading)
+                                    .padding(.top, index == 0 ? 0 : script.fontSize * (row.startsLine ? script.spacing.betweenLines : script.spacing.betweenRows))
                                     .contentShape(.rect)
                             }
                             .buttonStyle(.plain)
@@ -300,6 +251,7 @@ private struct Prompter: View {
                 }
                 // New rows after a resize or a change of text size: stay put.
                 .onChange(of: rows) { proxy.scrollTo(script.follower.currentRow(in: rows), anchor: Self.eyeLevel) }
+                .onChange(of: script.spacing) { proxy.scrollTo(current, anchor: Self.eyeLevel) }
                 .onAppear { proxy.scrollTo(current, anchor: Self.eyeLevel) }
             }
             .onChange(of: Layout(lines: script.lines, width: geometry.size.width - Self.margin * 2, fontSize: script.fontSize), initial: true) { _, layout in
