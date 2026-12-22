@@ -57,10 +57,9 @@ public struct SoundLibrary: Codable, Sendable, Equatable {
 
     /// The sound with exactly these settings, if there is one.
     public func sound(matching options: CleanOptions) -> NamedSound? {
-        // Quality is the Mac's choice between fast and best, not part of how
-        // it sounds.
-        let options = options.with(style: Self.standard.options.style)
-        return sounds.first { $0.options.with(style: options.style) == options } ?? (options == Self.standard.options ? Self.standard : nil)
+        // Quality isn't counted: it's the Mac's choice between fast and
+        // best, not part of how it sounds.
+        (sounds + [Self.standard]).first { $0.options.differences(from: options) == 0 }
     }
 
     /// The sound the settings are nearest to, for "Standard, adjusted": the

@@ -108,7 +108,7 @@ struct ContentView: View {
                 Button {
                     openWindow(id: ScriptWindow.id)
                 } label: {
-                    Label("Script", systemImage: "text.alignleft")
+                    Label("Teleprompter", image: .teleprompter)
                         .labelStyle(.iconOnly)
                 }
                 .buttonStyle(.flatQuiet)
@@ -248,16 +248,24 @@ extension ContentView {
 
 /// 3, 2, 1 across the window after Record is pressed, so it can't be missed.
 /// Clicks go through to the window, so Stop still works.
-private struct CountdownOverlay: View {
+struct CountdownOverlay: View {
+    enum Style {
+        /// Over the whole window.
+        case full
+        /// Along the bottom, leaving a script's first lines to read.
+        case low
+    }
+
     @Environment(RecorderModel.self) private var model
+    var style = Style.full
 
     var body: some View {
         ZStack {
             if case .roomTone(let left) = model.phase {
-                Color.flatWindow.opacity(0.72)
+                if style == .full { Color.flatWindow.opacity(0.72) }
                 VStack(spacing: 6) {
                     Text("\(left)")
-                        .font(.system(size: 132, weight: .semibold).monospacedDigit())
+                        .font(.system(size: style == .full ? 132 : 72, weight: .semibold).monospacedDigit())
                         .foregroundStyle(Color.flatRecord)
                         .contentTransition(.numericText(countsDown: true))
                         .id(left)
@@ -268,6 +276,11 @@ private struct CountdownOverlay: View {
                     Text("Stay quiet until it ends")
                         .font(.flatMeta)
                         .foregroundStyle(Color.flatInk2)
+                }
+                .padding(.vertical, style == .full ? 0 : 14)
+                .frame(maxWidth: style == .full ? nil : .infinity, maxHeight: style == .full ? nil : .infinity, alignment: .bottom)
+                .background(alignment: .bottom) {
+                    if style == .low { Color.flatWindow.frame(height: 160).overlay(alignment: .top) { Hairline() } }
                 }
             }
         }

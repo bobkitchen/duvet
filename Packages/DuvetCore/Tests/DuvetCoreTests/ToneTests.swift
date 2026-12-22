@@ -6,7 +6,7 @@ import Testing
 struct ToneTests {
     @Test func theMiddleIsTheStandardSound() {
         var options = CleanOptions()
-        #expect(!options.toneIsAdjusted && !options.backgroundIsAdjusted)
+        #expect(!options.toneIsAdjusted && !options.echoIsSeparate && !options.essesAreSeparate)
         options.setTone(0.7)
         #expect(options != CleanOptions())
         options.setTone(0)
@@ -24,28 +24,63 @@ struct ToneTests {
         #expect(softer.chainSettings.softerDB > 0 && crisper.chainSettings.presenceDB > 0)
     }
 
-    @Test func changingADetailIsNoticedAndMovingToneTakesItBack() {
+    @Test func sSoundsFollowToneUntilSetByThemselves() {
         var options = CleanOptions()
         options.setTone(-0.5)
-        options.esses = 0.1
-        #expect(options.toneIsAdjusted)
-        options.setTone(options.tone)
-        #expect(!options.toneIsAdjusted)
+        #expect(options.esses == options.essesForTone && !options.essesAreSeparate)
+        options.esses = 0.6
+        // Tone passes right over the same amount, and still leaves it be.
+        for step in stride(from: -0.5, through: 1, by: 0.05) { options.setTone(step) }
+        #expect(options.esses == 0.6 && options.essesAreSeparate && !options.toneIsAdjusted)
+        options.esses = options.essesForTone
+        options.setTone(-1)
+        #expect(options.esses == options.essesForTone && !options.essesAreSeparate)
+    }
+
+    @Test func theHarshVoiceSwitchWorksAtAnyTone() {
+        for tone in [-1.0, 0, 1] {
+            var options = CleanOptions()
+            options.setTone(tone)
+            let on = options.chainSettings
+            options.softenTone = false
+            #expect(on.harshMaxDB > 0 && options.chainSettings.harshMaxDB == 0)
+            #expect(options.chainSettings.softerDB == on.softerDB && options.chainSettings.presenceDB == on.presenceDB)
+            options.setTone(0.2)
+            #expect(!options.softenTone)
+        }
+    }
+
+    @Test func settingsFromTheOldSlidersKeepTheirSound() throws {
+        // Harshness off, less than usual, and clarity by itself.
+        func read(_ json: String) throws -> CleanOptions { try JSONDecoder().decode(CleanOptions.self, from: Data(json.utf8)) }
+        let off = try read(#"{"tone":0,"harshness":0,"softenTone":false,"clarity":0,"esses":0.5}"#).chainSettings
+        #expect(off.harshMaxDB == 0 && off.softerDB == 0)
+        var less = try read(#"{"tone":0,"harshness":0.25,"softenTone":true,"clarity":0.6,"esses":0.5}"#)
+        #expect(less.chainSettings.harshMaxDB == CleanOptions().chainSettings.harshMaxDB / 2 && less.chainSettings.presenceDB > 0)
+        #expect(less.toneIsAdjusted)
+        less.setTone(0)
+        #expect(less == CleanOptions())
+        // Fast never heard echo, so it isn't left behind when Best comes in.
+        let fast = try read(#"{"style":"natural","mix":{"noise":{"levelDB":-40,"muted":false,"solo":false},"echo":{"levelDB":-24,"muted":false,"solo":false},"voice":{"levelDB":0,"muted":false,"solo":false},"linked":false}}"#)
+        #expect(fast.backgroundDB == -40 && fast.roomEchoDB == -40 && !fast.echoIsSeparate)
     }
 
     @Test func backgroundMovesNoiseAndEchoTogether() {
         var options = CleanOptions().with(style: .clean)
-        options.mix.setLevel(-6, for: .echo)
-        #expect(options.backgroundIsAdjusted && options.backgroundDB == -6)
-        // Fast can't hear echo.
-        #expect(!options.with(style: .natural).backgroundIsAdjusted)
         options.backgroundDB = -40
-        #expect(options.mix.noise.levelDB == -40 && options.mix.echo.levelDB == -40 && !options.backgroundIsAdjusted)
+        #expect(options.mix.noise.levelDB == -40 && options.mix.echo.levelDB == -40 && !options.echoIsSeparate)
+        options.roomEchoDB = -6
+        for level in stride(from: -40.0, through: 0, by: 1) { options.backgroundDB = level }
+        options.backgroundDB = -30
+        #expect(options.roomEchoDB == -6 && options.echoIsSeparate && options.backgroundDB == -30)
+        options.roomEchoDB = -30
+        options.backgroundDB = -20
+        #expect(options.roomEchoDB == -20 && !options.echoIsSeparate)
     }
 
     @Test func settingsFromBeforeKeepTheirSound() throws {
         let off = try JSONDecoder().decode(CleanOptions.self, from: Data(#"{"softenTone":false,"esses":0.3}"#.utf8))
-        #expect(off.harshness == 0 && off.esses == 0.3 && off.clarity == 0 && off.toneIsAdjusted)
+        #expect(off.chainSettings.harshMaxDB == 0 && off.esses == 0.3 && off.essesAreSeparate && !off.toneIsAdjusted)
         let on = try JSONDecoder().decode(CleanOptions.self, from: Data(#"{"softenTone":true}"#.utf8))
         #expect(on == CleanOptions())
         var new = CleanOptions()

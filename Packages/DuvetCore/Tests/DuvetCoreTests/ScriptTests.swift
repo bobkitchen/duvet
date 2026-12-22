@@ -36,6 +36,61 @@ struct ScriptTests {
         #expect(f.isFinished)
     }
 
+    @Test func aParagraphIsFollowedRowByRow() {
+        let text = "We couldn't — not once — have opened the new kennels without {name}'s help, and/or yours.\nThank you."
+        let lines = Script(text: text).lines(for: "Mary Ann")
+        // One unit per character: at most 20 to a row.
+        let rows = ScriptRow.rows(of: lines, width: 20) { Double($0.count) }
+        #expect(rows.map(\.text) == ["We couldn't — not", "once — have opened", "the new kennels", "without Mary Ann's", "help, and/or yours.", "Thank you."])
+        #expect(rows.map(\.line) == [0, 0, 0, 0, 0, 1])
+        #expect(rows.map(\.startsLine) == [true, false, false, false, false, true])
+        // Every word is in exactly one row, in order.
+        #expect(rows.first?.words.lowerBound == 0 && rows.last?.words.upperBound == ScriptFollower(lines: lines).words.count)
+        #expect(zip(rows, rows.dropFirst()).allSatisfy { $0.words.upperBound == $1.words.lowerBound })
+
+        var f = ScriptFollower(lines: lines)
+        var seen = [f.currentRow(in: rows)]
+        for word in words("we couldn't not once have opened the new kennels without mary ann's help and or yours thank") {
+            f.hear(word)
+            if f.currentRow(in: rows) != seen.last { seen.append(f.currentRow(in: rows)) }
+        }
+        #expect(seen == [0, 1, 2, 3, 4, 5])
+    }
+
+    @Test func theNextRowComesAsTheLastWordsAreSaid() {
+        let lines = Script(text: "one two three four five six seven eight\nnine ten").lines(for: nil)
+        let rows = ScriptRow.rows(of: lines, width: 100) { Double($0.count) }
+        var f = ScriptFollower(lines: lines)
+        f.hear(words("one two three four"))
+        #expect(f.currentRow(in: rows) == 0)
+        f.hear("five")
+        #expect(f.currentRow(in: rows) == 1)
+        // Moving by hand lands on a row and stays there.
+        f.nudge(byRows: -1, in: rows)
+        #expect(f.currentRow(in: rows) == 0)
+        // A short row isn't passed over.
+        f.nudge(byRows: 1, in: rows)
+        #expect(f.currentRow(in: rows) == 1 && !f.isFinished)
+    }
+
+    @Test func aWordWiderThanTheWindowGetsItsOwnRow() {
+        let rows = ScriptRow.rows(of: Script(text: "an extraordinarily long one").lines(for: nil), width: 8) { Double($0.count) }
+        #expect(rows.map(\.text) == ["an", "extraordinarily", "long one"])
+        #expect(ScriptRow.rows(of: [], width: 8) { Double($0.count) }.isEmpty)
+    }
+
+    @Test func aChangeOfMindDoesntFlickTheScriptBack() {
+        let lines = script.lines(for: "Margaret")
+        var ahead = ScriptFollower(lines: lines), behind = ahead, far = ahead
+        ahead.hear(words("hi margaret thank you for supporting the shelter this year"))
+        behind.hear(words("hi margaret thank you for supporting the shelter"))
+        far.hear(words("hi margaret"))
+        #expect(behind.steadied(from: ahead) == ahead)
+        #expect(ahead.steadied(from: behind) == ahead)
+        // A real step back, as after a wrong jump, still shows.
+        #expect(far.steadied(from: ahead) == far)
+    }
+
     @Test func aNameHeardInAnotherSpellingStillCounts() {
         var f = ScriptFollower(lines: script.lines(for: "Siobhan"))
         f.hear(words("hi shivawn thank you for supporting the shelter this year"))
@@ -76,11 +131,14 @@ struct ScriptTests {
 
     @Test func arrowKeysMoveByLines() {
         var f = ScriptFollower(lines: script.lines(for: "Margaret"))
-        f.nudge(byLines: 2)
+        // Wide enough that every line is one row.
+        let rows = ScriptRow.rows(of: script.lines(for: "Margaret"), width: 1000) { Double($0.count) }
+        #expect(rows.count == 4)
+        f.nudge(byRows: 2, in: rows)
         #expect(f.currentLine == 2)
-        f.nudge(byLines: -5)
+        f.nudge(byRows: -5, in: rows)
         #expect(f.currentLine == 0 && f.position == 0)
-        f.nudge(byLines: 9)
+        f.nudge(byRows: 9, in: rows)
         #expect(f.currentLine == 3)
     }
 
