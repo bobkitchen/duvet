@@ -61,12 +61,13 @@ public enum ExportPart: String, Codable, Sendable, CaseIterable {
     /// sum back to: four sample-aligned 48 kHz 24-bit WAVs.
     case stems
 
-    /// The part of the file name after the take's name.
-    public func label(style: CleanOptions.Style) -> String {
+    /// The part of the file name after the take's name. The result has only
+    /// the take's name: it's the take.
+    public var label: String? {
         switch self {
-        case .cleaned: "Cleaned (\(style.fileLabel))"
+        case .cleaned: nil
         case .original: "Original"
-        case .unmastered: "Unmastered (\(style.fileLabel))"
+        case .unmastered: "Before Loudness"
         case .stems: "Stems"
         }
     }
@@ -89,85 +90,107 @@ public enum ExportStem: String, Codable, Sendable, CaseIterable {
     public static let encoding = PCMEncoding.int24
 }
 
-/// The choices in the Export sheet. Saved as JSON, so new fields need
-/// defaults.
+/// The choices in the Export sheet: where the take is going, which decides
+/// everything else, and the options for each place, for those who want to
+/// change them. Saved as JSON, so new fields need defaults.
 public struct ExportSettings: Codable, Sendable, Equatable {
     public enum Preset: String, Codable, Sendable, CaseIterable {
         /// An M4A to send by mail or message.
         case send
         /// A Broadcast WAV, 48 kHz, 24-bit, for an editor.
         case editor
-        /// Any format, sample format and set of files.
-        case custom
+    }
+
+    public struct Choices: Codable, Sendable, Equatable {
+        public var format: ExportFormat
+        /// Only counts where the format holds PCM.
+        public var encoding: PCMEncoding = .int24
+        public var parts: Set<ExportPart> = [.cleaned]
+        /// A `.json` with the sound settings beside each result file.
+        public var settingsFile = false
+        /// The result's loudness. Nil for as it plays in the app.
+        public var loudness: CleanOptions.Loudness?
+
+        /// What suits the place it's going, before anything is changed.
+        public init(for preset: Preset) {
+            switch preset {
+            case .send:
+                format = .m4a
+            case .editor:
+                format = .wav
+                // Editors mix the voice with music and set the final level.
+                loudness = .broadcast
+            }
+        }
     }
 
     public var preset: Preset = .send
-    /// Custom only.
-    public var format: ExportFormat = .wav
-    /// Custom only, and only where the format holds PCM.
-    public var encoding: PCMEncoding = .int24
-    /// Editor and custom.
-    public var parts: Set<ExportPart> = [.cleaned]
-    /// A `.json` with the cleaning settings beside each cleaned file.
-    /// Editor and custom.
-    public var settingsFile = true
+    private var send = Choices(for: .send)
+    private var editor = Choices(for: .editor)
 
     public init() {}
 
+    private enum LegacyKeys: String, CodingKey {
+        case preset, format, encoding, parts, settingsFile
+    }
+
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        let d = ExportSettings()
-        preset = (try? c.decode(Preset.self, forKey: .preset)) ?? d.preset
-        format = (try? c.decode(ExportFormat.self, forKey: .format)) ?? d.format
-        encoding = (try? c.decode(PCMEncoding.self, forKey: .encoding)) ?? d.encoding
-        parts = (try? c.decode(Set<ExportPart>.self, forKey: .parts)) ?? d.parts
-        settingsFile = (try? c.decode(Bool.self, forKey: .settingsFile)) ?? d.settingsFile
+        preset = (try? c.decode(Preset.self, forKey: .preset)) ?? .send
+        if c.contains(.send) || c.contains(.editor) {
+            send = (try? c.decode(Choices.self, forKey: .send)) ?? send
+            editor = (try? c.decode(Choices.self, forKey: .editor)) ?? editor
+            return
+        }
+        // Saved when there was a Custom preset, and one set of choices.
+        let old = try decoder.container(keyedBy: LegacyKeys.self)
+        editor.parts = (try? old.decode(Set<ExportPart>.self, forKey: .parts)) ?? editor.parts
+        guard (try? old.decode(String.self, forKey: .preset)) == "custom" else { return }
+        preset = .editor
+        editor.format = (try? old.decode(ExportFormat.self, forKey: .format)) ?? editor.format
+        editor.encoding = (try? old.decode(PCMEncoding.self, forKey: .encoding)) ?? editor.encoding
+        editor.settingsFile = (try? old.decode(Bool.self, forKey: .settingsFile)) ?? editor.settingsFile
+        editor.loudness = nil
     }
 
-    public var resolvedFormat: ExportFormat {
-        switch preset {
-        case .send: .m4a
-        case .editor: .wav
-        case .custom: format
-        }
+    /// The options for the chosen place.
+    public var choices: Choices {
+        get { preset == .send ? send : editor }
+        set { if preset == .send { send = newValue } else { editor = newValue } }
     }
+
+    /// Whether any option for the chosen place was changed.
+    public var isCustomised: Bool { choices != Choices(for: preset) }
+
+    public mutating func resetChoices() { choices = Choices(for: preset) }
+
+    public var format: ExportFormat { choices.format }
 
     /// Nil for AAC.
-    public var resolvedEncoding: PCMEncoding? {
-        switch preset {
-        case .send: nil
-        case .editor: .int24
-        case .custom: format.supported(encoding)
-        }
-    }
+    public var encoding: PCMEncoding? { choices.format.supported(choices.encoding) }
 
-    public var resolvedParts: [ExportPart] {
-        let chosen: Set<ExportPart> = preset == .send ? [.cleaned] : parts
-        return ExportPart.allCases.filter(chosen.contains)
-    }
+    public var parts: [ExportPart] { ExportPart.allCases.filter(choices.parts.contains) }
 
-    public var resolvedSettingsFile: Bool { preset != .send && settingsFile }
-
-    /// Broadcast WAV metadata goes into every WAV except the one to send.
-    public var broadcastMetadata: Bool { preset != .send && resolvedFormat == .wav }
+    /// Broadcast WAV metadata goes into every WAV.
+    public var broadcastMetadata: Bool { format == .wav }
 }
 
 /// File names for exports.
 public enum ExportNaming {
-    /// "Take 3 – Cleaned (Natural).wav". Characters Finder or other systems
+    /// "Take 3.wav" or "Take 3 – Original.wav". Characters Finder or other systems
     /// reject in names are replaced.
-    public static func fileName(takeName: String, part: ExportPart, style: CleanOptions.Style, fileExtension: String) -> String {
+    public static func fileName(takeName: String, part: ExportPart, fileExtension: String) -> String {
         let safe = takeName
             .map { "/:\\".contains($0) ? "-" : $0 }
             .reduce(into: "") { $0.append($1) }
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let name = safe.isEmpty ? "Take" : safe
-        return "\(name) – \(part.label(style: style)).\(fileExtension)"
+        return "\(name)\(part.label.map { " – \($0)" } ?? "").\(fileExtension)"
     }
 
     /// "Take 3 – Stem 2 Voice.wav".
     public static func stemFileName(takeName: String, stem: ExportStem) -> String {
-        fileName(takeName: takeName, part: .stems, style: .clean, fileExtension: "wav")
+        fileName(takeName: takeName, part: .stems, fileExtension: "wav")
             .replacingOccurrences(of: "– Stems.wav", with: "– \(stem.label).wav")
     }
 

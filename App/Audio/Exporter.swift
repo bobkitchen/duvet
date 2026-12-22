@@ -14,9 +14,6 @@ enum Exporter {
         var take: Take
         /// The cleaned copy's WAV and its settings, if the take is cleaned.
         var cleaned: (wav: URL, info: CleanedInfo?)?
-        /// The style the cleaned copy was made in, or the one an unmastered
-        /// clean is made in.
-        var style: CleanOptions.Style
         /// Settings for an unmastered clean: the take's applied settings.
         var options: CleanOptions
         var settings: ExportSettings
@@ -24,41 +21,45 @@ enum Exporter {
     }
 
     enum ExportError: LocalizedError {
-        case notCleaned
+        case noResult(String?)
         case nothingChosen
+        case takeGone
 
         var errorDescription: String? {
             switch self {
-            case .notCleaned: "This take isn't cleaned yet. Clean it first, or export the original."
+            case .noResult(let reason):
+                "The take couldn\u{2019}t be cleaned" + (reason.map { ": \($0)" } ?? ".")
+                    + " You can still export the original recording, under Options."
+            case .takeGone: "This take isn\u{2019}t there any more."
             case .nothingChosen: "Choose at least one file to export."
             }
         }
     }
 
     /// The names the files will get, for the sheet to show before exporting.
-    static func plannedNames(takeName: String, style: CleanOptions.Style, settings: ExportSettings) -> [String] {
-        let ext = settings.resolvedFormat.fileExtension
-        return settings.resolvedParts.flatMap { part -> [String] in
+    static func plannedNames(takeName: String, settings: ExportSettings) -> [String] {
+        let ext = settings.format.fileExtension
+        return settings.parts.flatMap { part -> [String] in
             if part == .stems {
                 return ExportStem.allCases.map { ExportNaming.stemFileName(takeName: takeName, stem: $0) }
             }
-            let name = ExportNaming.fileName(takeName: takeName, part: part, style: style, fileExtension: ext)
+            let name = ExportNaming.fileName(takeName: takeName, part: part, fileExtension: ext)
             let json = (name as NSString).deletingPathExtension + ".json"
-            return settings.resolvedSettingsFile && part != .original ? [name, json] : [name]
+            return settings.choices.settingsFile && part != .original ? [name, json] : [name]
         }
     }
 
     /// Writes every chosen file and returns them, in order. Existing files
     /// are never overwritten: a number is added instead.
     static func run(_ job: Job) throws -> [URL] {
-        let parts = job.settings.resolvedParts
+        let parts = job.settings.parts
         guard !parts.isEmpty else { throw ExportError.nothingChosen }
-        if parts.contains(.cleaned), job.cleaned == nil { throw ExportError.notCleaned }
+        if parts.contains(.cleaned), job.cleaned == nil { throw ExportError.noResult(nil) }
 
-        let format = job.settings.resolvedFormat
+        let format = job.settings.format
         var taken = Set((try? FileManager.default.contentsOfDirectory(atPath: job.folder.path)) ?? [])
         func target(_ part: ExportPart, ext: String) -> URL {
-            let name = ExportNaming.fileName(takeName: job.takeName, part: part, style: job.style, fileExtension: ext)
+            let name = ExportNaming.fileName(takeName: job.takeName, part: part, fileExtension: ext)
             let unique = ExportNaming.unique(name, existing: taken)
             taken.insert(unique)
             return job.folder.appendingPathComponent(unique)
@@ -74,9 +75,8 @@ enum Exporter {
             var info: CleanedInfo?
             switch part {
             case .cleaned:
-                guard let cleaned = job.cleaned else { throw ExportError.notCleaned }
-                samples = try CleanRenderer.readMono(cleaned.wav)
-                info = cleaned.info
+                guard let cleaned = job.cleaned else { throw ExportError.noResult(nil) }
+                (samples, info) = try result(cleaned, at: job.settings.choices.loudness)
             case .original:
                 samples = try CleanRenderer.readMono(job.original)
             case .unmastered:
@@ -94,13 +94,41 @@ enum Exporter {
             try write(samples, to: url, format: format, job: job, part: part, info: info)
             written.append(url)
 
-            if job.settings.resolvedSettingsFile, let info {
+            if job.settings.choices.settingsFile, let info {
                 let json = url.deletingPathExtension().appendingPathExtension("json")
                 try info.encoded().write(to: json, options: .atomic)
                 written.append(json)
             }
         }
         return written
+    }
+
+    /// The cleaned copy, brought to `loudness` if that's not how it was made.
+    private static func result(
+        _ cleaned: (wav: URL, info: CleanedInfo?), at loudness: CleanOptions.Loudness?
+    ) throws -> (samples: [Float], info: CleanedInfo?) {
+        var samples = try CleanRenderer.readMono(cleaned.wav)
+        var info = cleaned.info
+        guard let loudness, loudness != info?.options.loudness else { return (samples, info) }
+        var options = info?.options ?? CleanOptions()
+        options.loudness = loudness
+        let settings = options.chainSettings
+        let step = LoudnessStep(
+            targetLUFS: settings.targetLUFS, ceilingDB: settings.truePeakCeilingDB,
+            maxGainDB: settings.maxGainDB - (info?.report.gainDB ?? 0), maxLimitingDB: settings.maxLimitingDB
+        ).process(&samples, sampleRate: CleanRenderer.sampleRate)
+        if var changed = info {
+            changed.options = options
+            changed.report.gainDB += step.gainDB
+            changed.report.limitedDB = max(changed.report.limitedDB, step.limitedDB)
+            changed.report.reachedTarget = step.reachedTarget
+            changed.report.roomToneBeforeDB? += step.gainDB
+            changed.report.roomToneAfterDB? += step.gainDB
+            changed.report.outputLUFS = Loudness.integratedLUFS(samples, sampleRate: CleanRenderer.sampleRate)
+            changed.report.outputTruePeakDB = Loudness.truePeakDB(samples)
+            info = changed
+        }
+        return (samples, info)
     }
 
     /// Original, Voice, Echo and Noise as 48 kHz 24-bit WAVs, whatever
@@ -132,7 +160,7 @@ enum Exporter {
         _ samples: [Float], to url: URL, format: ExportFormat, job: Job, part: ExportPart, info: CleanedInfo?
     ) throws {
         let rate = CleanRenderer.sampleRate
-        let encoding = job.settings.resolvedEncoding ?? .int24
+        let encoding = job.settings.encoding ?? .int24
         switch format {
         case .wav:
             let broadcast = job.settings.broadcastMetadata
@@ -179,7 +207,7 @@ enum Exporter {
         }
         if part == .original { history += "A=PCM,F=\(rate),W=\(width),M=mono,T=Duvet export\r\n" }
         return BroadcastInfo(
-            description: "\(job.takeName) - \(part.label(style: job.style))",
+            description: "\(job.takeName)\(part.label.map { " - \($0)" } ?? "")",
             originatorReference: String(job.original.deletingPathExtension().lastPathComponent.prefix(32)),
             date: job.createdAt,
             codingHistory: history

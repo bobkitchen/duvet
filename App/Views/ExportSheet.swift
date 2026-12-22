@@ -2,31 +2,29 @@ import AppKit
 import SwiftUI
 import DuvetCore
 
-/// Exports one take: an M4A to send, a Broadcast WAV for an editor, or any
-/// format and set of files.
+/// Exports one take. Where it's going decides the rest; everything that can
+/// be changed is under Options.
 struct ExportSheet: View {
     let take: Take
     @Environment(RecorderModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var busy = false
+    @AppStorage("showsExportOptions") private var showsOptions = false
+    @State private var waitsForBest = true
+    @State private var export: Task<Void, Never>?
     @State private var error: String?
+
+    private var settings: ExportSettings { model.exportSettings }
+    private var includesResult: Bool { settings.choices.parts.contains(.cleaned) }
+    private var showsWaitChoice: Bool { includesResult && model.isImproving(take) }
 
     var body: some View {
         @Bindable var model = model
-        let settings = model.exportSettings
-        let cleaned = model.isCleaned(take)
-        let cleaning = model.cleaning.contains(take.id)
-        let style = model.exportJob(for: take, to: model.cleanedFolder).style
-        let needsClean = settings.resolvedParts.contains(.cleaned) && !cleaned
 
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Export “\(take.name)”").font(.flatTitle).foregroundStyle(Color.flatInk)
-                Text(!cleaned ? "Getting it ready…" : model.improving[take.id] != nil ? "Better quality is still on its way. Exporting now uses the quick version." : "Ready")
-                    .font(.flatMeta).foregroundStyle(Color.flatInk2)
-            }
-            .padding(20)
-            .task { model.updateResult(for: take) }
+            Text("Export \u{201C}\(take.name)\u{201D}").font(.flatTitle).foregroundStyle(Color.flatInk)
+                .lineLimit(1)
+                .padding(20)
+                .task { model.updateResult(for: take) }
 
             Hairline()
 
@@ -35,80 +33,38 @@ struct ExportSheet: View {
                     label: "Export for", selection: $model.exportSettings.preset,
                     options: ExportSettings.Preset.allCases
                 ) { $0.title }
-                Text(settings.preset.detail)
+                Text(settings.preset.detail + (includesResult && settings.choices.loudness == .broadcast
+                    ? " It\u{2019}s quieter than it plays here, to leave room to mix." : ""))
                     .font(.flatMeta).foregroundStyle(Color.flatInk2)
                     .fixedSize(horizontal: false, vertical: true)
-
-                if settings.preset == .custom {
-                    LabeledRow("Format") {
-                        FlatSegmentedPicker(
-                            label: "Format", selection: $model.exportSettings.format,
-                            options: ExportFormat.allCases
-                        ) { $0.title }
+                if showsWaitChoice { waitChoice }
+                optionsToggle
+                if showsOptions {
+                    // Scrolls, so the sheet and its buttons still fit the
+                    // smallest window, with a second line of names or an error.
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) { options }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    let encodings = settings.format.encodings
-                    if !encodings.isEmpty {
-                        LabeledRow("Bit depth") {
-                            FlatSegmentedPicker(
-                                label: "Bit depth",
-                                selection: Binding(
-                                    get: { settings.format.supported(model.exportSettings.encoding) ?? .int24 },
-                                    set: { model.exportSettings.encoding = $0 }
-                                ),
-                                options: encodings
-                            ) { $0.title }
-                        }
-                    }
-                }
-
-                if settings.preset != .send {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Include").font(.flatCaption).foregroundStyle(Color.flatInk3)
-                        PartToggle(
-                            title: "Result",
-                            detail: cleaned ? "With your edits and sound settings" : "Getting it ready…",
-                            isOn: partBinding(.cleaned)
-                        )
-                        .disabled(!cleaned)
-                        PartToggle(title: "Original recording", detail: "Untouched, quiet start included", isOn: partBinding(.original))
-                        PartToggle(
-                            title: "Cleaned, before loudness",
-                            detail: "Noise and boom removed, with no compression or loudness, for the editor to finish",
-                            isOn: partBinding(.unmastered)
-                        )
-                        PartToggle(
-                            title: "Stems",
-                            detail: model.cleanModel.isReady
-                                ? "Original, voice, echo and noise as four matching 24-bit WAVs, for the editor to mix"
-                                : "Needs the Best quality download, under Sound",
-                            isOn: partBinding(.stems)
-                        )
-                        .disabled(!model.cleanModel.isReady)
-                        PartToggle(
-                            title: "Settings file (.json)",
-                            detail: "The sound settings and levels, beside each result file",
-                            isOn: $model.exportSettings.settingsFile
-                        )
-                    }
-                    .padding(.top, 4)
+                    .frame(height: showsWaitChoice ? 152 : 200)
                 }
             }
             .padding(20)
+            .disabled(export != nil)
 
             Hairline()
 
             VStack(alignment: .leading, spacing: 6) {
-                if needsClean {
-                    Text("The result isn't ready yet. Wait a moment, or choose the original under For an Editor or Custom.")
-                        .font(.flatMeta).foregroundStyle(Color.flatInk2)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else if settings.resolvedParts.isEmpty {
-                    Text("Choose at least one file.").font(.flatMeta).foregroundStyle(Color.flatInk2)
+                if settings.parts.isEmpty {
+                    Text("Choose at least one file, under Options.").font(.flatMeta).foregroundStyle(Color.flatInk2)
                 } else {
-                    Text("Files").font(.flatCaption).foregroundStyle(Color.flatInk3)
-                    ForEach(Exporter.plannedNames(takeName: take.name, style: style, settings: settings), id: \.self) { name in
-                        Text(name).font(.flatMeta).foregroundStyle(Color.flatInk).lineLimit(1).truncationMode(.middle)
-                    }
+                    let names = Exporter.plannedNames(takeName: take.name, settings: settings)
+                    Text(names.count == 1 ? "File" : "\(names.count) files").font(.flatCaption).foregroundStyle(Color.flatInk3)
+                    Text(names.joined(separator: ", "))
+                        .font(.flatMeta).foregroundStyle(Color.flatInk)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help(names.joined(separator: "\n"))
                 }
                 if let error {
                     Text(error).font(.flatMeta).foregroundStyle(Color.flatRecord)
@@ -119,18 +75,18 @@ struct ExportSheet: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 8) {
-                if busy || cleaning {
-                    ProgressView().controlSize(.small)
-                    Text(cleaning ? "Getting ready…" : "Exporting…").font(.flatMeta).foregroundStyle(Color.flatInk2)
-                }
+                if export != nil { progress }
                 Spacer()
-                Button("Cancel") { dismiss() }
-                    .buttonStyle(.flat)
-                    .keyboardShortcut(.cancelAction)
+                Button("Cancel") {
+                    export?.cancel()
+                    dismiss()
+                }
+                .buttonStyle(.flat)
+                .keyboardShortcut(.cancelAction)
                 Button("Export…") { chooseFolderAndExport() }
                     .buttonStyle(.flatProminent)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(busy || cleaning || needsClean || settings.resolvedParts.isEmpty)
+                    .disabled(export != nil || settings.parts.isEmpty)
             }
             .controlSize(.large)
             .padding(.horizontal, 20).padding(.bottom, 20)
@@ -140,11 +96,143 @@ struct ExportSheet: View {
         .tint(.flatInk)
     }
 
+    // MARK: Waiting
+
+    private var waitChoice: some View {
+        TimelineView(.periodic(from: .now, by: 5)) { context in
+            PartToggle(
+                title: "Wait for the better quality",
+                detail: "It\u{2019}s still being worked out\(timeLeft(context.date)). Turn this off to export the quick version now.",
+                isOn: $waitsForBest
+            )
+        }
+    }
+
+    private func timeLeft(_ now: Date) -> String {
+        guard let seconds = model.improveSecondsLeft(take, now: now) else { return "" }
+        if seconds < 10 { return ", almost done" }
+        if seconds < 90 { return ", about \(Int((seconds / 10).rounded(.up)) * 10) seconds left" }
+        return ", about \(Int((seconds / 60).rounded(.up))) minutes left"
+    }
+
+    private var progress: some View {
+        TimelineView(.periodic(from: .now, by: 5)) { context in
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(waitsForBest && showsWaitChoice
+                     ? "Waiting for the better quality\(timeLeft(context.date))…"
+                     : model.cleaning.contains(take.id) ? "Getting it ready…" : "Exporting…")
+                    .font(.flatMeta).foregroundStyle(Color.flatInk2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    // MARK: Options
+
+    private var optionsToggle: some View {
+        HStack(spacing: 6) {
+            Button {
+                withAnimation(.easeOut(duration: 0.15)) { showsOptions.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .rotationEffect(.degrees(showsOptions ? 90 : 0))
+                    Text("Options").font(.flatLabel)
+                    if !showsOptions {
+                        Text(summary).font(.flatMeta).foregroundStyle(Color.flatInk2).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(Color.flatInk)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(showsOptions ? "Open" : "Closed")
+            if settings.isCustomised {
+                Button("Reset") { model.exportSettings.resetChoices() }
+                    .buttonStyle(.flatQuiet)
+                    .font(.system(size: 12, weight: .medium))
+                    .help("Go back to what suits \u{201C}\(settings.preset.title)\u{201D}")
+            }
+        }
+        .frame(minHeight: 24)
+    }
+
+    /// What the options come to, for when they're closed.
+    private var summary: String {
+        var parts = [settings.format.title]
+        if let encoding = settings.encoding { parts.append(encoding.title) }
+        if includesResult { parts.append(settings.choices.loudness?.summary ?? "as loud as it plays") }
+        return parts.joined(separator: " · ")
+    }
+
+    @ViewBuilder
+    private var options: some View {
+        @Bindable var model = model
+        LabeledRow("Format") {
+            FlatSegmentedPicker(
+                label: "Format", selection: $model.exportSettings.choices.format,
+                options: ExportFormat.allCases
+            ) { $0.title }
+        }
+        let encodings = settings.format.encodings
+        if !encodings.isEmpty {
+            LabeledRow("Bit depth") {
+                FlatSegmentedPicker(
+                    label: "Bit depth",
+                    selection: Binding(
+                        get: { settings.encoding ?? .int24 },
+                        set: { model.exportSettings.choices.encoding = $0 }
+                    ),
+                    options: encodings
+                ) { $0.title }
+            }
+        }
+        if includesResult {
+            LabeledRow("Loudness") {
+                FlatSegmentedPicker(
+                    label: "Loudness", selection: $model.exportSettings.choices.loudness,
+                    options: [nil] + CleanOptions.Loudness.allCases.map(Optional.some)
+                ) { $0?.title ?? "As It Plays" }
+            }
+            Text(settings.choices.loudness?.detail ?? "The same as you hear in Duvet")
+                .font(.flatMeta).foregroundStyle(Color.flatInk2)
+                .padding(.leading, 82)
+                .padding(.top, -8)
+        }
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Include").font(.flatCaption).foregroundStyle(Color.flatInk3)
+            PartToggle(title: "Result", detail: "With your edits and sound settings", isOn: partBinding(.cleaned))
+            PartToggle(title: "Original recording", detail: "Untouched, quiet start included", isOn: partBinding(.original))
+            PartToggle(
+                title: "Before loudness",
+                detail: "Noise and boom removed, with no compression or loudness, for the editor to finish",
+                isOn: partBinding(.unmastered)
+            )
+            PartToggle(
+                title: "Stems",
+                detail: model.cleanModel.isReady
+                    ? "Original, voice, echo and noise as four matching 24-bit WAVs, for the editor to mix"
+                    : "Needs the Best quality download, under Sound",
+                isOn: partBinding(.stems)
+            )
+            .disabled(!model.cleanModel.isReady)
+            PartToggle(
+                title: "Settings file (.json)",
+                detail: "The sound settings and levels, beside each result file",
+                isOn: $model.exportSettings.choices.settingsFile
+            )
+        }
+        .padding(.top, 4)
+    }
+
     private func partBinding(_ part: ExportPart) -> Binding<Bool> {
         Binding(
-            get: { model.exportSettings.parts.contains(part) },
+            get: { model.exportSettings.choices.parts.contains(part) },
             set: { on in
-                if on { model.exportSettings.parts.insert(part) } else { model.exportSettings.parts.remove(part) }
+                if on { model.exportSettings.choices.parts.insert(part) } else { model.exportSettings.choices.parts.remove(part) }
             }
         )
     }
@@ -156,16 +244,16 @@ struct ExportSheet: View {
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = "Export Here"
-        panel.message = "Choose where to save the exported files."
+        panel.message = "Choose where to save \(Exporter.plannedNames(takeName: take.name, settings: settings).count == 1 ? "the file" : "the files")."
         guard panel.runModal() == .OK, let folder = panel.url else { return }
-        busy = true
         error = nil
-        Task {
-            defer { busy = false }
+        export = Task {
+            defer { export = nil }
             do {
-                let files = try await model.export(take, to: folder)
+                let files = try await model.export(take, to: folder, waitingForBest: waitsForBest)
                 NSWorkspace.shared.activateFileViewerSelecting(files)
                 dismiss()
+            } catch is CancellationError {
             } catch {
                 self.error = error.localizedDescription
             }
@@ -213,15 +301,13 @@ extension ExportSettings.Preset {
         switch self {
         case .send: "To Send"
         case .editor: "For an Editor"
-        case .custom: "Custom"
         }
     }
 
     var detail: String {
         switch self {
-        case .send: "An M4A (AAC, 256 kbps) of the result. It plays everywhere: Mail, Messages, WhatsApp."
-        case .editor: "A 48 kHz, 24-bit WAV with the take's name, date and sound settings inside (Broadcast WAV). Pro Tools, Premiere, Resolve and Logic all read it."
-        case .custom: "Lossless formats keep every detail; M4A is the smallest file."
+        case .send: "To share by Mail, Messages or WhatsApp."
+        case .editor: "For Pro Tools, Premiere, Resolve or Logic."
         }
     }
 }
@@ -244,6 +330,19 @@ extension PCMEncoding {
         case .int16: "16-bit"
         case .int24: "24-bit"
         case .float32: "32-bit float"
+        }
+    }
+}
+
+extension CleanOptions.Loudness {
+    /// In a line with other choices.
+    var summary: String { "\(title) loudness" }
+
+    var detail: String {
+        switch self {
+        case .broadcast: "\u{2212}23 LUFS, for mixing with music"
+        case .standard: "\u{2212}16 LUFS, for podcasts and voice messages"
+        case .loud: "\u{2212}14 LUFS, for phones in noisy places"
         }
     }
 }

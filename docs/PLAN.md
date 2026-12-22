@@ -8,7 +8,7 @@ Based on the [research report](research/voiceover-research.md). Goal: one Mac ap
 2. **Faithful by default.** Natural and Clean filter the voice. Studio, which rebuilds it, is opt-in.
 3. **48 kHz end to end.** No stage drops to 16 kHz.
 4. **Never lose a take.** The raw recording is always kept and every setting can be undone.
-5. **One click for most messages.** The app remembers the last settings.
+5. **One click for most messages.** New takes start with the sound you choose: Standard, or one you saved.
 6. **Permissive parts only.** MIT/Apache/BSD code and weights. No GPL, no non-commercial weights.
 
 ## Milestones
@@ -88,11 +88,11 @@ Ground rules that hold for all of them:
 - New settings get defaults, so sidecars and the takes index written by earlier versions still load.
 
 ### M7 — Share and export
-*Status: built. Share button and drag-out on every take; Export… (⌘E) with To Send, For an Editor and Custom. FLAC is 24-bit only (macOS's encoder); AIFF is written as plain AIFF in `DuvetCore`, since macOS's own writer makes AIFF-C. Cleaned M4As are now 256 kbps. `--export-test` exports the newest take in every format.*
+*Status: built. Share button and drag-out on every take; Export… (⌘E) with To Send and For an Editor, which decide the format and loudness; anything can be changed under Options. FLAC is 24-bit only (macOS's encoder); AIFF is written as plain AIFF in `DuvetCore`, since macOS's own writer makes AIFF-C. Cleaned M4As are now 256 kbps. `--export-test` exports the newest take in every format.*
 *Done when a cleaned take can be sent from the app in one click, and an editor can be given a WAV with metadata, the raw take, an unmastered clean, or (after M9) stems.*
 - **Share:** a Share button on each take and in the panel (Mail, Messages, AirDrop, Notes), using `ShareLink`. It sends the M4A by default.
 - **Drag out:** drag a take from the list into Mail, Finder or an editing program. The cleaned copy goes if there is one, otherwise the raw take. Holding Option drags the WAV instead of the M4A.
-- **Export…** (⌘E) opens a sheet with two presets and a custom option. It remembers the last choice.
+- **Export…** (⌘E) opens a sheet with two presets, and options for each. It remembers the last choices.
   - **To send:** M4A (AAC, 256 kbps, 48 kHz). This is the file the app already writes.
   - **For an editor:** WAV, 48 kHz, 24-bit, mono, with a Broadcast WAV (`bext`) chunk: take name, description, "Duvet" as originator, recording date and time, and the cleaning settings in the coding history. A matching `.json` goes beside it.
   - **Custom:** choose the format (WAV, AIFF, FLAC, Apple Lossless (ALAC), or M4A), the bit depth (16, 24, or 32-bit float), and which files to include (cleaned, original, unmastered clean, and stems once M9 lands).
