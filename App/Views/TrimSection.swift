@@ -16,6 +16,8 @@ struct TrimSection: View {
     /// The line of words under the waveform; off in the editor, where the
     /// editor shows the words itself.
     var showsWords = true
+    /// How tall the waveform is.
+    var height: CGFloat = PaneSize.waveform
 
     /// The handles while being dragged, in seconds; nil when not dragging.
     @State private var dragging: ClosedRange<Double>?
@@ -122,7 +124,7 @@ struct TrimSection: View {
             .pointerStyle(nearHandle || dragging != nil ? .columnResize : nil)
             .help("Drag a handle to trim. Click a marked change to open it, or anywhere else to play from there.")
         }
-        .frame(height: 96)
+        .frame(height: height)
         .background(Color.flatInk.opacity(0.035), in: .rect(cornerRadius: 6))
         .clipShape(.rect(cornerRadius: 6))
         .accessibilityElement(children: .contain)
