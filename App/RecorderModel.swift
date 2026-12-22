@@ -686,7 +686,7 @@ final class RecorderModel {
         }
     }
 
-    /// Words selected in the Edit tab, ready to remove.
+    /// Words selected in the editor, ready to remove.
     var wordSelection: WordSelection?
 
     struct WordSelection: Equatable {

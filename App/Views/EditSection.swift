@@ -2,13 +2,13 @@ import AppKit
 import SwiftUI
 import DuvetCore
 
-/// Edit: tidy the take in three steps. Tidy Up looks for ums, fumbles,
+/// Editing the take. Tidy Up looks for ums, fumbles,
 /// retakes and long pauses. What it finds is listed and marked in the
 /// waveform and the words: remove all of it, or just the ones ticked. Click
 /// one to hear it and drag its edges up close. Words can also be selected
 /// and removed by hand. The recording is never changed: cuts apply to the
 /// cleaned copy and exports.
-struct EditTab: View {
+struct EditSection: View {
     @Environment(RecorderModel.self) private var model
     @Environment(TranscriptStore.self) private var transcripts
     let take: Take
@@ -85,7 +85,7 @@ struct EditTab: View {
         return "\(take.id)-\(requested)-\(take.trim?.startFrame ?? 0)-\(take.trim?.endFrame ?? 0)-\(strength.rawValue)-\(words)"
     }
 
-    // MARK: Step 1: Tidy Up
+    // MARK: Tidy Up
 
     private var startCard: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -133,7 +133,7 @@ struct EditTab: View {
         Task { await transcripts.tidyUp(take, url: model.url(for: take), strength: strength, force: true) }
     }
 
-    // MARK: Step 2: the list
+    // MARK: What was found
 
     private var list: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -287,21 +287,17 @@ struct EditTab: View {
                     .help("Removed")
                     .accessibilityLabel("Removed")
             }
-            Text(item.kind.tag)
-                .font(.flatCaption)
-                .foregroundStyle(item.state == .found ? Color.flatWarn : Color.flatInk3)
-                .frame(width: 64, alignment: .leading)
-                .help(item.kind.explanation)
-            context(item)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .help(item.note.map { "Why: \($0)" } ?? "")
-            if let note = item.note, item.state == .found {
-                Text(note)
+            VStack(alignment: .leading, spacing: 1) {
+                context(item)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(item.note.map { "Why: \($0)" } ?? "")
+                Text("\(Text(item.kind.tag).foregroundStyle(item.state == .found ? Color.flatWarn : Color.flatInk3)) · \(String(format: "%.1f s", item.length))\(item.state == .found ? item.note.map { " · \($0)" } ?? "" : "")")
                     .font(.flatMeta)
+                    .monospacedDigit()
                     .foregroundStyle(Color.flatInk3)
                     .lineLimit(1)
-                    .layoutPriority(-1)
+                    .help(item.kind.explanation)
             }
             Spacer(minLength: 8)
             if item.rough && item.state == .found {
@@ -311,11 +307,6 @@ struct EditTab: View {
                     .help("There's no quiet moment to cut at, so this may sound abrupt. Listen before removing it.")
                     .accessibilityLabel("May sound abrupt")
             }
-            Text(String(format: "%.1f s", item.length))
-                .font(.flatMeta)
-                .monospacedDigit()
-                .foregroundStyle(Color.flatInk2)
-                .frame(width: 42, alignment: .trailing)
             if item.state == .removed {
                 Button("Put Back") { putBack(item) }
                     .buttonStyle(.flatQuiet)
@@ -332,37 +323,53 @@ struct EditTab: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 8) {
-            if !found.isEmpty {
-                let all = tickedFound.count == found.count
-                Button(all ? "Untick All" : "Tick All") {
-                    ticked = all ? [] : Set(found.map(\.id))
-                }
-                .buttonStyle(.flatQuiet)
-                .font(.system(size: 12, weight: .medium))
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                bulkButtons
+                Spacer(minLength: 8)
+                removeButtons
             }
-            if !removed.isEmpty {
-                Button("Put Back All") {
-                    transcripts.focused = nil
-                    model.setCuts(nil, for: take)
-                }
-                .buttonStyle(.flatQuiet)
-                .font(.system(size: 12, weight: .medium))
-                .help("Put back everything that was removed")
-            }
-            Spacer(minLength: 8)
-            if !found.isEmpty {
-                Button("Remove Selected (\(tickedFound.count))") { remove(tickedFound) }
-                    .buttonStyle(.flat)
-                    .disabled(tickedFound.isEmpty)
-                    .help("Remove the ones ticked")
-                Button("Remove All (\(found.count))") { remove(found) }
-                    .buttonStyle(.flatProminent)
-                    .help("Remove everything found")
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) { bulkButtons }
+                HStack(spacing: 8) { removeButtons }
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
+    }
+
+    @ViewBuilder
+    private var bulkButtons: some View {
+        if !found.isEmpty {
+            let all = tickedFound.count == found.count
+            Button(all ? "Untick All" : "Tick All") {
+                ticked = all ? [] : Set(found.map(\.id))
+            }
+            .buttonStyle(.flatQuiet)
+            .font(.system(size: 12, weight: .medium))
+        }
+        if !removed.isEmpty {
+            Button("Put Back All") {
+                transcripts.focused = nil
+                model.setCuts(nil, for: take)
+            }
+            .buttonStyle(.flatQuiet)
+            .font(.system(size: 12, weight: .medium))
+            .help("Put back everything that was removed")
+        }
+    }
+
+    @ViewBuilder
+    private var removeButtons: some View {
+        if !found.isEmpty {
+            Button("Remove Selected (\(tickedFound.count))") { remove(tickedFound) }
+                .buttonStyle(.flat)
+                .disabled(tickedFound.isEmpty)
+                .help("Remove the ones ticked")
+            Button("Remove All (\(found.count))") { remove(found) }
+                .buttonStyle(.flatProminent)
+                .help("Remove everything found")
+        }
     }
 
     /// "the **uh** roads": the words either side, and what's taken out.
@@ -388,7 +395,7 @@ struct EditTab: View {
         return Text("\(lead)\(marked)\(tail)").font(.system(size: 13))
     }
 
-    // MARK: Step 3: remove
+    // MARK: Removing
 
     private func remove(_ list: [TidyItem], keepOpen: Bool = false) {
         guard !list.isEmpty else { return }

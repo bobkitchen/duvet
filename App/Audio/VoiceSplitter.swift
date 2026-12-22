@@ -17,7 +17,7 @@ final class VoiceSplitter: Sendable {
         case modelMissing
 
         var errorDescription: String? {
-            "Best quality needs a one-time download. Get it in the Sound tab."
+            "Best quality needs a one-time download. Get it under Sound."
         }
     }
 

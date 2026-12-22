@@ -1,8 +1,9 @@
 import SwiftUI
 import DuvetCore
 
-/// The cleaning panel beside the takes: how the selected take is cleaned,
-/// and the button that cleans it. Drawn like WhoNext's detail column.
+/// The editor beside the takes, all on one page: the waveform, the words to
+/// edit, how the take sounds, and playing and exporting it. Drawn like
+/// WhoNext's detail column.
 struct CleaningPanel: View {
     @Environment(RecorderModel.self) private var model
 
@@ -31,66 +32,74 @@ private struct TakeCleaningPanel: View {
         Binding(get: { model.options(for: take) }, set: { model.setOptions($0, for: take) })
     }
 
-    @AppStorage("editorTab") private var tab: EditorTab = .edit
+    /// Room for the words and the sound side by side.
+    @State private var isWide = true
+    private static let wideWidth: CGFloat = 660
+    private static let soundWidth: CGFloat = 290
 
     var body: some View {
         VStack(spacing: 0) {
-            // Stays put while the steps below scroll.
+            // Stays put while the page below scrolls.
             VStack(alignment: .leading, spacing: 0) {
                 header
                     .padding(.bottom, 14)
-
-                TrimSection(take: take, showsControls: false, showsWords: false, selectsChanges: tab == .edit)
-
-                FlatSegmentedPicker(label: "Editor", selection: $tab, options: EditorTab.allCases) { $0.title }
-                    .frame(maxWidth: 300)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 14)
+                TrimSection(take: take, showsControls: false, showsWords: false)
             }
             .padding(.horizontal, 20)
             .padding(.top, 18)
             .padding(.bottom, 12)
 
             Hairline()
-            ScrollViewReader { scroll in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    switch tab {
-                    case .edit: editTab
-                    case .clean: SoundTab(take: take, options: options)
-                    case .check: CheckTab(take: take, compare: compare)
+            HStack(spacing: 0) {
+                main
+                if isWide {
+                    Rectangle().fill(Color.flatLine).frame(width: 1)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) { sound }
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 12)
                     }
+                    .frame(width: Self.soundWidth)
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 12)
-            }
-            // The model just arrived: move on to Best quality.
-            .onChange(of: model.cleanModel.isReady) { model.updateResult(for: take) }
-            // A change opened from the waveform may be out of sight below.
-            .onChange(of: transcripts.focused) { _, focused in
-                guard focused != nil else { return }
-                Task { withAnimation { scroll.scrollTo(EditTab.changeEditorID) } }
-            }
             }
 
             Hairline()
-            Group {
-                if tab == .edit {
-                    EditFooter(take: take) { tab = .clean }
-                } else {
-                    ResultFooter(take: take, compare: compare)
-                }
-            }
+            ResultFooter(take: take, compare: compare)
                 .padding(.horizontal, 20)
                 .padding(.top, 14)
                 .padding(.bottom, 16)
         }
+        .onGeometryChange(for: Bool.self) { $0.size.width >= Self.wideWidth } action: { isWide = $0 }
+        // The model just arrived: move on to Best quality.
+        .onChange(of: model.cleanModel.isReady) { model.updateResult(for: take) }
     }
 
-    // MARK: Tabs
+    /// The edits and the words, then the sound when there's no room beside
+    /// them, then how the recording came out.
+    private var main: some View {
+        ScrollViewReader { scroll in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    EditSection(take: take)
+                    if !isWide {
+                        Hairline().padding(.top, 16)
+                        sound
+                    }
+                    DetailsSection(take: take, compare: compare)
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 12)
+            }
+            // A change opened from the waveform may be out of sight below.
+            .onChange(of: transcripts.focused) { _, focused in
+                guard focused != nil else { return }
+                Task { withAnimation { scroll.scrollTo(EditSection.changeEditorID) } }
+            }
+        }
+    }
 
-    private var editTab: some View {
-        EditTab(take: take)
+    private var sound: some View {
+        SoundSection(take: take, options: options)
     }
 
     private var header: some View {
@@ -181,7 +190,7 @@ struct Setting<Control: View>: View {
     }
 }
 
-/// Under the Sound and Check steps: how the take stands, hearing it with or
+/// Under the page: how the take stands, hearing it with or
 /// without the changes, and exporting it. The cleaned copy keeps itself up
 /// to date, so there's nothing to apply.
 private struct ResultFooter: View {
@@ -212,7 +221,7 @@ private struct ResultFooter: View {
 
     private var buttons: some View {
         HStack(spacing: 8) {
-            PlayControls(take: take, isProminent: true)
+            PlayControls(take: take)
             Button {
                 model.exporting = take
             } label: {
@@ -288,18 +297,13 @@ private struct ResultStatus: View {
 private struct PlayControls: View {
     @Environment(RecorderModel.self) private var model
     let take: Take
-    var isProminent = false
 
     var body: some View {
         @Bindable var model = model
         FlatSegmentedPicker(label: "Hear", selection: $model.hearsOriginal, options: [false, true]) { $0 ? "Original" : "Result" }
             .frame(width: 170)
             .help("Result: the sound as you've set it. Original: the recording's own sound. Your edits apply to both.")
-        if isProminent {
-            playButton.buttonStyle(.flatProminent)
-        } else {
-            playButton.buttonStyle(.flat)
-        }
+        playButton.buttonStyle(.flatProminent)
     }
 
     private var playButton: some View {
@@ -428,292 +432,6 @@ extension CleanOptions.Loudness {
         case .standard: "Standard"
         case .loud: "Loud"
         }
-    }
-}
-
-/// Step 1's footer: hear the take, then go on to its sound. Edits are kept
-/// as they're made.
-private struct EditFooter: View {
-    @Environment(RecorderModel.self) private var model
-    let take: Take
-    let next: () -> Void
-
-    /// Cuts inside the kept part, and the seconds they take out.
-    private var summary: (count: Int, seconds: Double) {
-        let lower = take.trim?.startSeconds ?? 0, upper = take.trim?.endSeconds ?? .infinity
-        // A cut can lie wholly in the part trimmed off the end.
-        let ranges = Cuts.Map(origin: lower, cuts: (take.cuts ?? []).map(\.seconds)).cuts
-            .filter { $0.lowerBound < upper }
-            .map { $0.lowerBound...min($0.upperBound, upper) }
-        return ((take.cuts ?? []).filter { $0.endSeconds > lower && $0.startSeconds < upper }.count,
-                ranges.reduce(0) { $0 + $1.upperBound - $1.lowerBound })
-    }
-
-    var body: some View {
-        let summary = summary
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 16) {
-                status(summary)
-                Spacer(minLength: 0)
-                buttons
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                status(summary)
-                buttons
-            }
-        }
-    }
-
-    private func status(_ summary: (count: Int, seconds: Double)) -> some View {
-        HStack(spacing: 7) {
-            Circle()
-                .fill(summary.count > 0 ? Color.flatGood : Color.flatInk3.opacity(0.6))
-                .frame(width: 7, height: 7)
-            if summary.count > 0 {
-                Text("\(Text(summary.count == 1 ? "1 edit" : "\(summary.count) edits").fontWeight(.semibold).foregroundStyle(Color.flatInk)) · \(String(format: "%.1f", summary.seconds)) s shorter · saved as you go")
-            } else {
-                Text("\(Text("No edits yet").fontWeight(.semibold).foregroundStyle(Color.flatInk)) · tidy up above, or select words to remove")
-            }
-        }
-        .font(.flatMeta)
-        .foregroundStyle(Color.flatInk2)
-    }
-
-    private var buttons: some View {
-        HStack(spacing: 8) {
-            PlayControls(take: take)
-            Button(action: next) {
-                Label("Next: Sound", systemImage: "arrow.right")
-                    .labelStyle(TrailingIconLabelStyle())
-                    .frame(minWidth: 110)
-            }
-            .buttonStyle(.flatProminent)
-            .help("Step 2: background noise, room sound and tone")
-        }
-        .controlSize(.large)
-        .disabled(model.isTakeInProgress)
-    }
-}
-
-private struct TrailingIconLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 6) { configuration.title; configuration.icon }
-    }
-}
-
-/// The three steps under the waveform.
-enum EditorTab: String, CaseIterable {
-    case edit, clean, check
-
-    var title: String {
-        switch self {
-        case .edit: "1  Edit"
-        case .clean: "2  Sound"
-        case .check: "3  Check"
-        }
-    }
-}
-
-/// Check: how the recording came out (level, clipping, room noise, pace),
-/// the cleaned copy's loudness, the word check and the script check.
-private struct CheckTab: View {
-    @Environment(RecorderModel.self) private var model
-    @Environment(TranscriptStore.self) private var transcripts
-    let take: Take
-    let compare: () -> Void
-
-    @State private var report: RecordingReport?
-
-    private var info: CleanedInfo? { model.cleanedInfo[take.fileName] ?? nil }
-
-    var body: some View {
-        SectionHeader("Recording")
-        recording
-            .task(id: take.fileName) { await analyze() }
-
-        SectionHeader("Result")
-        loudness
-
-        if take.scriptCheck != nil || model.checkingScript.contains(take.id) {
-            SectionHeader("Script")
-            ScriptCheckSection(take: take)
-        }
-
-        SectionHeader("Words") {
-            if model.isCleaned(take) {
-                Button(model.wordCheck(for: take) == nil ? "Check Words" : "Check Again") {
-                    Task { await model.checkWords(take) }
-                }
-                .buttonStyle(.flatQuiet)
-                .font(.system(size: 12, weight: .medium))
-                .disabled(model.checkingWords.contains(take.id))
-                .help("Transcribe the recording and the result and compare the words")
-            }
-        }
-        words
-    }
-
-    private func analyze() async {
-        let url = model.url(for: take)
-        let take = take
-        report = await Task.detached(priority: .utility) { () -> RecordingReport? in
-            guard let samples = try? CleanRenderer.readMono(url) else { return nil }
-            let region = take.region(totalFrames: samples.count)
-            let tone = region.roomToneFrames > 0 ? region.roomToneStart..<(region.roomToneStart + region.roomToneFrames) : nil
-            return RecordingReport.analyze(samples, sampleRate: CleanRenderer.sampleRate, voice: region.start..<region.end, roomTone: tone)
-        }.value
-    }
-
-    @ViewBuilder
-    private var recording: some View {
-        if let report {
-            VStack(alignment: .leading, spacing: 0) {
-                adviceRow(report)
-                Hairline()
-                row("Loudness", lufs(report.loudnessLUFS))
-                Hairline()
-                row("Loudest peak", String(format: "%.1f dBFS", report.peakDB))
-                if let tone = report.roomToneDB {
-                    Hairline()
-                    row("Room noise", String(format: "%.0f dBFS", tone) + roomVerdict(tone))
-                }
-                if let pace = SpeechPace(words: transcripts.words(for: take.id), within: keptRange) {
-                    Hairline()
-                    row("Pace", String(format: "%.0f words a minute", pace.wordsPerMinute) + paceVerdict(pace.wordsPerMinute))
-                    Hairline()
-                    row("Longest pause", String(format: "%.1f s at %@", pace.longestPause, TrimSection.format(pace.longestPauseAt - take.hiddenLeadSeconds)))
-                }
-            }
-        } else {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.mini)
-                note("Measuring the recording…")
-            }
-        }
-    }
-
-    private var keptRange: ClosedRange<Double> {
-        let rate = CleanRenderer.sampleRate
-        let duration = take.duration ?? .infinity
-        let lower = max(Double(take.contentStartFrame) / rate, take.trim?.startSeconds ?? 0)
-        return lower...max(lower, min(duration, take.trim?.endSeconds ?? duration))
-    }
-
-    private func adviceRow(_ report: RecordingReport) -> some View {
-        let (icon, color, text): (String, Color, String) = switch report.advice {
-        case .clipped(let places):
-            ("exclamationmark.triangle.fill", .flatRecord,
-             "Clipped in \(places == 1 ? "1 place" : "\(places) places"). Lower your mic gain; cleaning can't undo clipping.")
-        case .hot:
-            ("exclamationmark.triangle.fill", .flatWarn, "Very close to clipping. Lower your mic gain a little.")
-        case .quiet(let raise):
-            ("speaker.wave.1.fill", .flatWarn,
-             "Recorded quietly. Raise your mic gain by about \(raise) dB, so cleaning needs less boost.")
-        case .good:
-            ("checkmark.circle.fill", .flatGood, "Good level: loud, with room to spare.")
-        }
-        return Label {
-            Text(text).font(.flatMeta).foregroundStyle(Color.flatInk)
-        } icon: {
-            Image(systemName: icon).foregroundStyle(color)
-        }
-        .padding(.vertical, 8)
-    }
-
-    private func roomVerdict(_ db: Double) -> String {
-        db < -60 ? " · quiet" : db < -48 ? " · some noise" : " · noisy"
-    }
-
-    private func paceVerdict(_ wpm: Double) -> String {
-        wpm < 120 ? " · unhurried" : wpm <= 170 ? " · conversational" : " · fast"
-    }
-
-    @ViewBuilder
-    private var words: some View {
-        if !model.isCleaned(take) {
-            note("You can check the words once the take is ready to play.")
-        } else if model.checkingWords.contains(take.id) {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.mini)
-                note("Checking the words…")
-            }
-        } else if let check = model.wordCheck(for: take) {
-            if check.differences.isEmpty {
-                note("All \(check.wordCount) words match the recording.")
-            } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(check.differences.enumerated()), id: \.offset) { index, difference in
-                        if index > 0 { Hairline() }
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Text(TrimSection.format(difference.start))
-                                .font(.flatMeta)
-                                .monospacedDigit()
-                                .foregroundStyle(Color.flatInk3)
-                            Text(describe(difference))
-                                .font(.flatMeta)
-                                .foregroundStyle(Color.flatInk)
-                            Spacer()
-                        }
-                        .padding(.vertical, 8)
-                    }
-                    Button("Compare to listen", systemImage: "arrow.left.arrow.right", action: compare)
-                        .buttonStyle(.flatQuiet)
-                        .font(.system(size: 12, weight: .medium))
-                        .padding(.top, 6)
-                }
-            }
-        } else {
-            note("Not checked yet.")
-        }
-    }
-
-    private func describe(_ d: WordCheck.Difference) -> String {
-        let before = d.original.joined(separator: " ")
-        let after = d.cleaned.joined(separator: " ")
-        switch d.kind {
-        case .changed: return "“\(before)” came out as “\(after)”"
-        case .missing: return "“\(before)” is missing"
-        case .added: return "“\(after)” was added"
-        }
-    }
-
-    @ViewBuilder
-    private var loudness: some View {
-        if let report = info?.report {
-            VStack(alignment: .leading, spacing: 0) {
-                row("Recording", lufs(report.inputLUFS))
-                Hairline()
-                row("Result", lufs(report.outputLUFS) + (report.reachedTarget ? "" : " · under the target, so it isn't squashed"))
-                Hairline()
-                row("Loudest peak", String(format: "%.1f dBTP", report.outputTruePeakDB))
-                Hairline()
-                row("Raised by", String(format: "%.1f dB", report.gainDB))
-                Hairline()
-                row("Peaks limited by", String(format: "%.1f dB", report.limitedDB))
-            }
-        } else {
-            note("You'll see how loud it comes out once the take is ready to play.")
-        }
-    }
-
-    private func lufs(_ value: Double) -> String {
-        value.isFinite ? String(format: "%.1f LUFS", value) : "Silent"
-    }
-
-    private func row(_ label: String, _ value: String) -> some View {
-        HStack {
-            Text(label).font(.flatLabel).foregroundStyle(Color.flatInk)
-            Spacer()
-            Text(value).font(.flatMeta).monospacedDigit().foregroundStyle(Color.flatInk2)
-        }
-        .padding(.vertical, 8)
-    }
-
-    private func note(_ text: String) -> some View {
-        Text(text)
-            .font(.flatMeta)
-            .foregroundStyle(Color.flatInk2)
-            .padding(.vertical, 6)
     }
 }
 

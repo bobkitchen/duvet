@@ -31,21 +31,25 @@ struct ChangeEditor: View {
     private var shown: ClosedRange<Double> { window ?? Self.window(around: item.range, duration: duration, from: take.hiddenLeadSeconds) }
     private var url: URL { model.url(for: take) }
 
+    private var times: String {
+        String(format: "%@ – %@ · %.2f s", TrimSection.format(range.lowerBound - take.hiddenLeadSeconds),
+               TrimSection.format(range.upperBound - take.hiddenLeadSeconds), range.upperBound - range.lowerBound)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(item.kind.tag)
-                    .font(.flatCaption)
-                    .foregroundStyle(item.state == .found ? Color.flatWarn : Color.flatInk2)
-                context
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                VStack(alignment: .leading, spacing: 1) {
+                    context
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("\(Text(item.kind.tag).foregroundStyle(item.state == .found ? Color.flatWarn : Color.flatInk2)) · \(times)")
+                        .font(.flatMeta)
+                        .monospacedDigit()
+                        .foregroundStyle(Color.flatInk2)
+                        .lineLimit(1)
+                }
                 Spacer(minLength: 8)
-                Text(String(format: "%@ – %@ · %.2f s", TrimSection.format(range.lowerBound - take.hiddenLeadSeconds), TrimSection.format(range.upperBound - take.hiddenLeadSeconds),
-                            range.upperBound - range.lowerBound))
-                    .font(.flatMeta)
-                    .monospacedDigit()
-                    .foregroundStyle(Color.flatInk2)
                 Button {
                     transcripts.focused = nil
                 } label: {
@@ -58,6 +62,9 @@ struct ChangeEditor: View {
             }
             strip
                 .frame(height: 112)
+            Text("Drag the edges to take out more or less.")
+                .font(.flatMeta)
+                .foregroundStyle(Color.flatInk2)
             HStack(spacing: 8) {
                 Button {
                     model.previewCut(take, start: range.lowerBound, end: range.upperBound)
@@ -73,10 +80,6 @@ struct ChangeEditor: View {
                 }
                 .buttonStyle(.flat)
                 .help("Hear it with this taken out, with a moment either side")
-                Text("Drag the edges to take out more or less.")
-                    .font(.flatMeta)
-                    .foregroundStyle(Color.flatInk2)
-                    .lineLimit(1)
                 Spacer(minLength: 8)
                 if item.state == .found {
                     Button("Remove", action: remove)
