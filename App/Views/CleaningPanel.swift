@@ -1,5 +1,5 @@
 import SwiftUI
-import VoiceoverCore
+import DuvetCore
 
 /// The cleaning panel beside the takes: how the selected take is cleaned,
 /// and the button that cleans it. Drawn like WhoNext's detail column.

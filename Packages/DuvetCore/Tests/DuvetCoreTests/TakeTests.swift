@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import VoiceoverCore
+@testable import DuvetCore
 
 @Suite("Take naming")
 struct TakeNamingTests {
@@ -50,7 +50,7 @@ struct TakeStoreTests {
 
     init() throws {
         folder = FileManager.default.temporaryDirectory
-            .appendingPathComponent("VoiceoverCoreTests-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("DuvetCoreTests-\(UUID().uuidString)", isDirectory: true)
         store = TakeStore(folder: folder, timeZone: TimeZone(identifier: "UTC")!)
         try store.ensureFolderExists()
     }

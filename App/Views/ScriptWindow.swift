@@ -1,6 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
-import VoiceoverCore
+import DuvetCore
 
 /// The teleprompter, in its own window so it can sit near the microphone.
 /// Write shows the script and names; Read shows it large, following the

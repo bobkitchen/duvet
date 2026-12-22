@@ -7,7 +7,7 @@
 	<!-- The app's socket lives in this shared container -->
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>$(TeamIdentifierPrefix)voiceover</string>
+		<string>$(TeamIdentifierPrefix)duvet</string>
 	</array>
 </dict>
 </plist>

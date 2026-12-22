@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import VoiceoverCore
+@testable import DuvetCore
 
 @Suite("Voice, echo and noise split")
 struct VoiceSplitTests {

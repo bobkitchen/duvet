@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import VoiceoverCore
+import DuvetCore
 
 /// Edit: tidy the take in three steps. Tidy Up looks for ums, fumbles,
 /// retakes and long pauses. What it finds is listed and marked in the

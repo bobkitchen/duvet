@@ -1,5 +1,5 @@
 import SwiftUI
-import VoiceoverCore
+import DuvetCore
 
 /// One change up close: the waveform a moment either side, the part taken
 /// out marked, with a handle on each edge to drag it longer or shorter.

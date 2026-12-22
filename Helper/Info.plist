@@ -5,12 +5,12 @@
 	<key>CFBundleIdentifier</key>
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleName</key>
-	<string>voiceover-mcp</string>
+	<string>duvet-mcp</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>VOAppGroup</key>
-	<string>$(TeamIdentifierPrefix)voiceover</string>
+	<string>$(TeamIdentifierPrefix)duvet</string>
 </dict>
 </plist>

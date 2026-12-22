@@ -1,5 +1,5 @@
 import SwiftUI
-import VoiceoverCore
+import DuvetCore
 
 /// One line in the Edit tab's list: something Tidy Up found that's still
 /// in, or a cut already made (by Tidy Up or by hand).

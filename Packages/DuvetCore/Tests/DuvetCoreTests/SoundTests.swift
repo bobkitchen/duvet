@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import VoiceoverCore
+@testable import DuvetCore
 
 @Suite("One-off sounds")
 struct SoundTests {

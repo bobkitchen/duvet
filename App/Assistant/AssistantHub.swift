@@ -2,12 +2,12 @@ import Foundation
 import MCP
 import Network
 import Observation
-import VoiceoverCore
+import DuvetCore
 
 /// Lets assistants such as Claude read and control Duvet over MCP.
 ///
 /// The app is the MCP server. It listens on a socket in the app group
-/// container it shares with `voiceover-mcp`, the relay an assistant launches;
+/// container it shares with `duvet-mcp`, the relay an assistant launches;
 /// each connection gets its own `Server`. Everything an assistant does goes
 /// through the same model as the window, so the person sees it happen.
 ///
@@ -61,7 +61,7 @@ final class AssistantHub {
         self.model = model
     }
 
-    /// The socket's path, in the container shared with `voiceover-mcp`.
+    /// The socket's path, in the container shared with `duvet-mcp`.
     static var socketURL: URL? {
         guard let group = Bundle.main.object(forInfoDictionaryKey: "VOAppGroup") as? String,
               let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
@@ -71,7 +71,7 @@ final class AssistantHub {
 
     /// The relay to give an assistant: inside this app.
     static var relayURL: URL {
-        Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/voiceover-mcp")
+        Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/duvet-mcp")
     }
 
     // MARK: Listening

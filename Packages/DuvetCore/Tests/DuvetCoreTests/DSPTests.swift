@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import VoiceoverCore
+@testable import DuvetCore
 
 let rate = 48_000.0
 

@@ -1,5 +1,5 @@
 import SwiftUI
-import VoiceoverCore
+import DuvetCore
 
 /// The Compare window: the take chosen with Compare, or a hint.
 struct CompareWindow: View {

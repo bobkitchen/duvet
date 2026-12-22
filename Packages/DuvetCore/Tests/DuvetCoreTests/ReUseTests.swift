@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import VoiceoverCore
+@testable import DuvetCore
 
 @Suite struct ReUseTests {
     /// Three tones with a slow tremolo, 0.2 s at 48 kHz.

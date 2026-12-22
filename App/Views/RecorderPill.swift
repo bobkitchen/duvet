@@ -1,5 +1,5 @@
 import SwiftUI
-import VoiceoverCore
+import DuvetCore
 
 /// The recorder, as one pill in the middle of the toolbar: Record, the timer,
 /// a small level meter and the mic's volume, which opens the mic popover.

@@ -1,15 +1,15 @@
 import AVFoundation
 import AppKit
-import VoiceoverCore
+import DuvetCore
 
 /// Hidden `--self-test` launch argument: records one short take from the
 /// system default input (room-tone countdown included), saves it to the takes
 /// folder like any other take, prints the file's path and quits.
 ///
 /// Launch through Launch Services so macOS asks for the microphone on
-/// Voiceover's behalf, not the terminal's:
+/// Duvet's behalf, not the terminal's:
 ///
-///     open -W --stdout /tmp/voiceover-self-test.txt Voiceover.app --args --self-test
+///     open -W --stdout /tmp/duvet-self-test.txt Duvet.app --args --self-test
 @MainActor
 enum SelfTest {
     static let argument = "--self-test"

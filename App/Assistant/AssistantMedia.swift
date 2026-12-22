@@ -3,7 +3,7 @@ import AppKit
 import AVFoundation
 import Foundation
 import ScreenCaptureKit
-import VoiceoverCore
+import DuvetCore
 
 /// Turns a take into things an assistant can see, hear and read: pictures of
 /// its waveform and spectrum, an audio clip, and measurements.
@@ -308,7 +308,7 @@ enum AssistantMedia {
     static func clip(url: URL, start: Double?, end: Double?, maxSeconds: Double) throws -> Clip {
         let from = start ?? 0
         let audio = try read(url, start: from, end: min(end ?? .infinity, from + maxSeconds))
-        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("voiceover-clip-\(UUID().uuidString).m4a")
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("duvet-clip-\(UUID().uuidString).m4a")
         defer { try? FileManager.default.removeItem(at: temp) }
         let settings: [String: Any] = [
             AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: audio.rate, AVNumberOfChannelsKey: 1,

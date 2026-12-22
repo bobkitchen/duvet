@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Builds, signs, notarises and packages a Voiceover release.
+# Builds, signs, notarises and packages a Duvet release.
 #
 #   scripts/release.sh setup            once per Mac: Sparkle key (+ optional notary login)
 #   scripts/release.sh build 0.2.0      signed app and DMG, not notarised (a check)
@@ -10,7 +10,7 @@
 # certificate in the keychain, and DEVELOPMENT_TEAM in
 # Config/Signing.local.xcconfig.
 #
-# Notarising uses the notarytool profile "voiceover" if there is one (that
+# Notarising uses the notarytool profile "duvet" if there is one (that
 # notarises the DMG as well as the app). Without it, the app is notarised
 # through the Apple account Xcode is signed in to, and the DMG is signed but
 # not notarised: Gatekeeper checks the stapled app inside it.
@@ -18,8 +18,8 @@ set -euo pipefail
 
 ROOT=${0:A:h:h}
 cd "$ROOT"
-PROFILE=voiceover                # notarytool keychain profile
-REPO=bobkitchen/voiceover
+PROFILE=duvet                # notarytool keychain profile
+REPO=bobkitchen/duvet
 OUT="$ROOT/build/release"
 DERIVED="$ROOT/build/DerivedData"
 
@@ -36,7 +36,7 @@ sparkle_bin() {
   local bin="$DERIVED/SourcePackages/artifacts/sparkle/Sparkle/bin"
   if [[ ! -x $bin/generate_keys ]]; then
     xcodegen -q
-    xcodebuild -resolvePackageDependencies -project Voiceover.xcodeproj -scheme Voiceover -derivedDataPath "$DERIVED" >/dev/null
+    xcodebuild -resolvePackageDependencies -project Duvet.xcodeproj -scheme Duvet -derivedDataPath "$DERIVED" >/dev/null
   fi
   [[ -x $bin/generate_keys ]] || die "Sparkle's tools weren't found in $bin"
   print $bin
@@ -66,7 +66,7 @@ has_profile() { xcrun notarytool history --keychain-profile $PROFILE >/dev/null 
 # Uploads the archive to Apple's notary service with Xcode's signed-in account,
 # waits, then replaces the exported app with the notarised, stapled one.
 notarise_with_xcode() {
-  print "Notarising Voiceover.app through Xcode's account (a few minutes)…"
+  print "Notarising Duvet.app through Xcode's account (a few minutes)…"
   cat > "$OUT/ExportUpload.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -77,17 +77,17 @@ notarise_with_xcode() {
   <key>signingStyle</key><string>automatic</string>
 </dict></plist>
 PLIST
-  xcodebuild -exportArchive -archivePath "$OUT/Voiceover.xcarchive" -exportPath "$OUT/upload" \
+  xcodebuild -exportArchive -archivePath "$OUT/Duvet.xcarchive" -exportPath "$OUT/upload" \
     -exportOptionsPlist "$OUT/ExportUpload.plist" -allowProvisioningUpdates \
     > "$OUT/upload.log" 2>&1 || { tail -30 "$OUT/upload.log"; die "upload for notarisation failed (build/release/upload.log)"; }
   local i
   for i in {1..60}; do
     sleep 30
-    if xcodebuild -exportNotarizedApp -archivePath "$OUT/Voiceover.xcarchive" -exportPath "$OUT/notarised" \
+    if xcodebuild -exportNotarizedApp -archivePath "$OUT/Duvet.xcarchive" -exportPath "$OUT/notarised" \
         > "$OUT/notarised.log" 2>&1; then
-      rm -rf "$OUT/export/Voiceover.app"
-      ditto "$OUT/notarised/Voiceover.app" "$OUT/export/Voiceover.app"
-      xcrun stapler validate "$OUT/export/Voiceover.app" || die "the notarised app isn't stapled"
+      rm -rf "$OUT/export/Duvet.app"
+      ditto "$OUT/notarised/Duvet.app" "$OUT/export/Duvet.app"
+      xcrun stapler validate "$OUT/export/Duvet.app" || die "the notarised app isn't stapled"
       return
     fi
     grep -qi "invalid\|rejected" "$OUT/notarised.log" && { tail -20 "$OUT/notarised.log"; die "notarisation was rejected"; }
@@ -100,9 +100,9 @@ build_app() {
   local number=$(git rev-list --count HEAD)
   rm -rf "$OUT" && mkdir -p "$OUT"
   xcodegen -q
-  print "Archiving Voiceover $version ($number)…"
-  xcodebuild archive -project Voiceover.xcodeproj -scheme Voiceover -configuration Release \
-    -derivedDataPath "$DERIVED" -archivePath "$OUT/Voiceover.xcarchive" -allowProvisioningUpdates \
+  print "Archiving Duvet $version ($number)…"
+  xcodebuild archive -project Duvet.xcodeproj -scheme Duvet -configuration Release \
+    -derivedDataPath "$DERIVED" -archivePath "$OUT/Duvet.xcarchive" -allowProvisioningUpdates \
     MARKETING_VERSION=$version CURRENT_PROJECT_VERSION=$number SPARKLE_PUBLIC_KEY="$key" \
     > "$OUT/archive.log" 2>&1 || { tail -30 "$OUT/archive.log"; die "archive failed (build/release/archive.log)"; }
   cat > "$OUT/ExportOptions.plist" <<PLIST
@@ -114,27 +114,27 @@ build_app() {
   <key>signingStyle</key><string>automatic</string>
 </dict></plist>
 PLIST
-  xcodebuild -exportArchive -archivePath "$OUT/Voiceover.xcarchive" -exportPath "$OUT/export" \
+  xcodebuild -exportArchive -archivePath "$OUT/Duvet.xcarchive" -exportPath "$OUT/export" \
     -exportOptionsPlist "$OUT/ExportOptions.plist" -allowProvisioningUpdates \
     > "$OUT/export.log" 2>&1 || { tail -30 "$OUT/export.log"; die "export failed (build/release/export.log)"; }
-  codesign --verify --deep --strict "$OUT/export/Voiceover.app"
-  local details=$(codesign -dvv "$OUT/export/Voiceover.app" 2>&1)
+  codesign --verify --deep --strict "$OUT/export/Duvet.app"
+  local details=$(codesign -dvv "$OUT/export/Duvet.app" 2>&1)
   [[ $details == *"Authority=Developer ID Application"* ]] || die "not signed with Developer ID"
-  print "Signed: $OUT/export/Voiceover.app"
+  print "Signed: $OUT/export/Duvet.app"
 }
 
 make_dmg() {
   local version=$1
-  local stage="$OUT/dmg" dmg="$OUT/Voiceover-$version.dmg"
+  local stage="$OUT/dmg" dmg="$OUT/Duvet-$version.dmg"
   rm -rf "$stage" && mkdir -p "$stage"
-  ditto "$OUT/export/Voiceover.app" "$stage/Voiceover.app"
+  ditto "$OUT/export/Duvet.app" "$stage/Duvet.app"
   ln -s /Applications "$stage/Applications"
   local identity=$(security find-identity -v -p codesigning | sed -n "s/.*\"\(Developer ID Application: .*($(team))\)\"/\1/p" | head -1)
   [[ -n $identity ]] || die "no Developer ID Application certificate for team $(team)"
   local try
   for try in 1 2 3; do
     rm -f "$dmg"
-    hdiutil create -quiet -volname "Voiceover" -srcfolder "$stage" -fs HFS+ -format UDZO "$dmg"
+    hdiutil create -quiet -volname "Duvet" -srcfolder "$stage" -fs HFS+ -format UDZO "$dmg"
     codesign --sign "$identity" --timestamp "$dmg"
     hdiutil verify -quiet "$dmg" 2>/dev/null && break
     print -u2 "release: the DMG didn't verify; making it again"
@@ -165,16 +165,16 @@ case $cmd in
     build_app $version "$key"
     if [[ $cmd == release ]]; then
       if has_profile; then
-        ditto -c -k --keepParent "$OUT/export/Voiceover.app" "$OUT/Voiceover-app.zip"
-        notarise "$OUT/Voiceover-app.zip"
-        xcrun stapler staple "$OUT/export/Voiceover.app"
+        ditto -c -k --keepParent "$OUT/export/Duvet.app" "$OUT/Duvet-app.zip"
+        notarise "$OUT/Duvet-app.zip"
+        xcrun stapler staple "$OUT/export/Duvet.app"
       else
         notarise_with_xcode
       fi
-      spctl -a -t exec -vv "$OUT/export/Voiceover.app"
+      spctl -a -t exec -vv "$OUT/export/Duvet.app"
     fi
     make_dmg $version
-    dmg="$OUT/Voiceover-$version.dmg"
+    dmg="$OUT/Duvet-$version.dmg"
     if [[ $cmd == build ]]; then
       print "\nCheck build done (not notarised, updates off)."
       exit 0
@@ -193,14 +193,14 @@ case $cmd in
 
     # Homebrew cask
     sha=$(shasum -a 256 "$dmg" | cut -d' ' -f1)
-    sed -i '' -e "s/^  version \".*\"/  version \"$version\"/" -e "s/^  sha256 \".*\"/  sha256 \"$sha\"/" Casks/voiceover.rb
+    sed -i '' -e "s/^  version \".*\"/  version \"$version\"/" -e "s/^  sha256 \".*\"/  sha256 \"$sha\"/" Casks/duvet.rb
 
     git push -q origin HEAD 2>/dev/null || true
-    gh release create "v$version" --repo $REPO --target "$(git rev-parse HEAD)" --draft --title "Voiceover $version" \
-      --notes "Download Voiceover-$version.dmg, open it and drag Voiceover to Applications. Needs macOS 26 on Apple silicon." \
+    gh release create "v$version" --repo $REPO --target "$(git rev-parse HEAD)" --draft --title "Duvet $version" \
+      --notes "Download Duvet-$version.dmg, open it and drag Duvet to Applications. Needs macOS 26 on Apple silicon." \
       "$dmg" "$feed/appcast.xml"
     print "\nDraft release v$version created. Check it on GitHub, then publish it."
-    print "Then commit Casks/voiceover.rb (version $version, sha256 $sha) and push."
+    print "Then commit Casks/duvet.rb (version $version, sha256 $sha) and push."
     ;;
   *) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

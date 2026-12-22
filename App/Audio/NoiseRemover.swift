@@ -1,8 +1,8 @@
 import CoreML
-import VoiceoverCore
+import DuvetCore
 
 /// Runs DeepFilterNet 3 through Core ML for the Natural chain's noise
-/// removal. The signal processing around the network is in VoiceoverCore's
+/// removal. The signal processing around the network is in DuvetCore's
 /// `DeepFilterNet`; this file only feeds the network.
 enum NoiseRemover {
     static var modelURL: URL? {

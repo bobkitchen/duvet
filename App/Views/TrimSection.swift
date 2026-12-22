@@ -1,5 +1,5 @@
 import SwiftUI
-import VoiceoverCore
+import DuvetCore
 
 /// Trim: the take's waveform with a handle at each end of the part that's
 /// kept, a playhead while it plays and its words underneath. The recording

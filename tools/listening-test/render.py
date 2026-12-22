@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Voiceover listening test: render every recording through each cleaning engine.
+"""Duvet listening test: render every recording through each cleaning engine.
 
     python3 render.py recordings/ out/
 
@@ -521,7 +521,7 @@ def print_summary(clips: dict):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Render recordings for the Voiceover listening test.")
+    ap = argparse.ArgumentParser(description="Render recordings for the Duvet listening test.")
     ap.add_argument("recordings", type=Path, help="folder with your raw recordings")
     ap.add_argument("out", type=Path, help="output folder (created)")
     ap.add_argument("--adobe", type=Path, help="folder with Adobe Podcast exports "

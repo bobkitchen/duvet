@@ -1,6 +1,6 @@
 import Foundation
 import Observation
-import VoiceoverCore
+import DuvetCore
 
 /// The words of each take with their times, for the words in the Edit tab
 /// and Tidy Up. Transcribed on this Mac the first time a take is shown, then

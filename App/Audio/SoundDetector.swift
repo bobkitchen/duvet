@@ -2,7 +2,7 @@ import AVFoundation
 import Foundation
 import Synchronization
 import SoundAnalysis
-import VoiceoverCore
+import DuvetCore
 
 /// Finds one-off sounds with Apple's built-in sound classifier
 /// (SoundAnalysis, version 1: on the device, nothing to download).

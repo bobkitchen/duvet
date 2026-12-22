@@ -16,7 +16,7 @@ public enum PCMEncoding: String, Codable, Sendable, CaseIterable {
     public var isFloat: Bool { self == .float32 }
 }
 
-/// The file formats Voiceover exports. There's no MP3: the encoders are
+/// The file formats Duvet exports. There's no MP3: the encoders are
 /// LGPL, and the project uses permissive licences only.
 public enum ExportFormat: String, Codable, Sendable, CaseIterable {
     case wav, aiff, flac, alac, m4a
@@ -203,11 +203,11 @@ public struct BroadcastInfo: Sendable, Equatable {
     /// Samples since midnight of the first sample; 0 when it doesn't matter.
     public var timeReference: UInt64
     /// One or more lines, each ending in CR LF, such as
-    /// "A=PCM,F=48000,W=24,M=mono,T=Voiceover\r\n".
+    /// "A=PCM,F=48000,W=24,M=mono,T=Duvet\r\n".
     public var codingHistory: String
 
     public init(
-        description: String, originator: String = "Voiceover", originatorReference: String = "",
+        description: String, originator: String = "Duvet", originatorReference: String = "",
         originationDate: String, originationTime: String, timeReference: UInt64 = 0, codingHistory: String = ""
     ) {
         self.description = description

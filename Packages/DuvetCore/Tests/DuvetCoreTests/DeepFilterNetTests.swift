@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import VoiceoverCore
+@testable import DuvetCore
 
 @Suite struct FFTTests {
     @Test(arguments: [8, 12, 15, 60, 960])

@@ -1,5 +1,5 @@
 import Testing
-@testable import VoiceoverCore
+@testable import DuvetCore
 
 @Suite struct WordCheckTests {
     /// Words one per half second.

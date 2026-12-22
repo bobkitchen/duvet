@@ -1,4 +1,4 @@
-// voiceover-mcp: the bridge between an assistant and Duvet.
+// duvet-mcp: the bridge between an assistant and Duvet.
 //
 // An MCP client (Claude Desktop, Claude Code, Codex, Cursor…) launches this
 // tool and speaks MCP over its stdin and stdout, one JSON message per line.
@@ -10,15 +10,15 @@ import AppKit
 import Foundation
 import Network
 
-let bundleID = "com.bobkitchen.voiceover"
+let bundleID = "com.bobkitchen.duvet"
 
 func fail(_ message: String) -> Never {
-    FileHandle.standardError.write(Data("voiceover-mcp: \(message)\n".utf8))
+    FileHandle.standardError.write(Data("duvet-mcp: \(message)\n".utf8))
     exit(1)
 }
 
 func log(_ message: String) {
-    FileHandle.standardError.write(Data("voiceover-mcp: \(message)\n".utf8))
+    FileHandle.standardError.write(Data("duvet-mcp: \(message)\n".utf8))
 }
 
 guard let group = Bundle.main.object(forInfoDictionaryKey: "VOAppGroup") as? String,
@@ -50,7 +50,7 @@ func openApp() {
     _ = done.wait(timeout: .now() + 15)
 }
 
-let queue = DispatchQueue(label: "voiceover-mcp")
+let queue = DispatchQueue(label: "duvet-mcp")
 
 /// Connects to the app's socket; nil if nothing is listening.
 func connect(timeout: TimeInterval) -> NWConnection? {

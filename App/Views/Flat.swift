@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// The flat look Voiceover shares with WhoNext (its build 127, "without the
+// The flat look Duvet shares with WhoNext (its build 127, "without the
 // glass"): warm off-white or charcoal surfaces, hairlines, neutral filled
 // buttons, segmented switches with a white thumb, grey selection, ink in place
 // of blue, and red only for recording.

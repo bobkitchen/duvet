@@ -24,18 +24,18 @@ Status: early. The recorder (M1) works, and the first cleaning style, Natural, i
 
 The app is MIT-licensed. It ships no GPL code and no model weights that bar commercial use, so anyone can reuse it.
 
-Every notice is also in the app: Voiceover ▸ About Voiceover.
+Every notice is also in the app: Duvet ▸ About Duvet.
 
 ## Install
 
-Download the DMG from [Releases](https://github.com/bobkitchen/voiceover/releases), or use Homebrew:
+Download the DMG from [Releases](https://github.com/bobkitchen/duvet/releases), or use Homebrew:
 
 ```sh
-brew tap bobkitchen/voiceover https://github.com/bobkitchen/voiceover
-brew install --cask voiceover
+brew tap bobkitchen/duvet https://github.com/bobkitchen/duvet
+brew install --cask duvet
 ```
 
-Needs macOS 26 on Apple silicon. The app updates itself (Voiceover ▸ Check for Updates…).
+Needs macOS 26 on Apple silicon. The app updates itself (Duvet ▸ Check for Updates…).
 
 ## Docs
 
@@ -52,8 +52,8 @@ You need Xcode 26 and [XcodeGen](https://github.com/yonaskolb/XcodeGen). The Xco
 
 ```sh
 brew install xcodegen
-xcodegen                 # writes Voiceover.xcodeproj
-open Voiceover.xcodeproj
+xcodegen                 # writes Duvet.xcodeproj
+open Duvet.xcodeproj
 ```
 
 Before the first run, set your signing team: Xcode needs it to sign the sandboxed app, and a stable signature lets macOS remember the microphone permission between builds. Create `Config/Signing.local.xcconfig` (gitignored) with one line:
@@ -62,28 +62,28 @@ Before the first run, set your signing team: Xcode needs it to sign the sandboxe
 DEVELOPMENT_TEAM = ABCDE12345
 ```
 
-If you build your own copy under a different team, change the bundle id `com.bobkitchen.voiceover` in `project.yml` to your own. Then pick the Voiceover scheme and press Run. Takes are saved in `~/Music/Voiceover`.
+If you build your own copy under a different team, change the bundle id `com.bobkitchen.duvet` in `project.yml` to your own. Then pick the Duvet scheme and press Run. Takes are saved in `~/Music/Duvet`.
 
-The pure logic lives in `Packages/VoiceoverCore` and has its own tests: press ⌘U in Xcode, or run `swift test` in that folder. It includes the Natural cleaning chain, which you can try on any WAV without the app:
+The pure logic lives in `Packages/DuvetCore` and has its own tests: press ⌘U in Xcode, or run `swift test` in that folder. It includes the Natural cleaning chain, which you can try on any WAV without the app:
 
 ```sh
-cd Packages/VoiceoverCore
-swift run -c release voiceover-clean in.wav out.wav --start-seconds 3   # skip 3 s of room tone
+cd Packages/DuvetCore
+swift run -c release duvet-clean in.wav out.wav --start-seconds 3   # skip 3 s of room tone
 ```
 
-Cleaned copies are saved in `~/Music/Voiceover/Cleaned`; the takes themselves are never changed.
+Cleaned copies are saved in `~/Music/Duvet/Cleaned`; the takes themselves are never changed.
 
-To check a build end to end, run the hidden self-test. It records 5 seconds from the default input (room tone included), saves the take, prints its path and quits. Launch it with `open` so macOS asks for the microphone on Voiceover's behalf rather than your terminal's:
+To check a build end to end, run the hidden self-test. It records 5 seconds from the default input (room tone included), saves the take, prints its path and quits. Launch it with `open` so macOS asks for the microphone on Duvet's behalf rather than your terminal's:
 
 ```sh
-open -W --stdout /tmp/voiceover-self-test.txt Voiceover.app --args --self-test
-cat /tmp/voiceover-self-test.txt   # SELF-TEST OK <path to the take>
+open -W --stdout /tmp/duvet-self-test.txt Duvet.app --args --self-test
+cat /tmp/duvet-self-test.txt   # SELF-TEST OK <path to the take>
 ```
 
 
 ## Releasing
 
-`scripts/release.sh` builds a release signed with Developer ID, notarises and staples it, makes the DMG, signs the Sparkle appcast, updates `Casks/voiceover.rb` and creates a draft GitHub release.
+`scripts/release.sh` builds a release signed with Developer ID, notarises and staples it, makes the DMG, signs the Sparkle appcast, updates `Casks/duvet.rb` and creates a draft GitHub release.
 
 ```sh
 scripts/release.sh setup          # once per Mac: Sparkle key and notary sign-in

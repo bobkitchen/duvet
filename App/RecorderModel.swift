@@ -3,9 +3,9 @@ import AppKit
 import AVFoundation
 import Observation
 import UniformTypeIdentifiers
-import VoiceoverCore
+import DuvetCore
 
-/// State and actions for the one Voiceover window.
+/// State and actions for the one Duvet window.
 @MainActor
 @Observable
 final class RecorderModel {

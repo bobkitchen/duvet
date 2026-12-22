@@ -74,7 +74,7 @@ def check_outputs(out, expect_ok):
 def main():
     if not shutil.which("ffmpeg"):
         sys.exit("ffmpeg is required")
-    tmp = Path(tempfile.mkdtemp(prefix="voiceover-lt-"))
+    tmp = Path(tempfile.mkdtemp(prefix="duvet-lt-"))
     rec = tmp / "recordings"
     (rec / "adobe").mkdir(parents=True)
     print("making test clips in", rec)

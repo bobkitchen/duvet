@@ -1,9 +1,9 @@
 import AVFoundation
 import Speech
-import VoiceoverCore
+import DuvetCore
 
 /// Transcribes a take and its cleaned copy on this Mac with Apple's
-/// SpeechAnalyzer and compares the words (VoiceoverCore's `WordCheck`).
+/// SpeechAnalyzer and compares the words (DuvetCore's `WordCheck`).
 enum WordChecker {
     enum CheckError: LocalizedError {
         case unsupportedLanguage

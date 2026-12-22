@@ -496,7 +496,7 @@ private enum DER {
 private enum Keychain {
     nonisolated(unsafe) private static let query: [CFString: Any] = [
         kSecClass: kSecClassGenericPassword,
-        kSecAttrService: "com.bobkitchen.voiceover.chatgpt",
+        kSecAttrService: "com.bobkitchen.duvet.chatgpt",
         kSecAttrAccount: "session",
     ]
 

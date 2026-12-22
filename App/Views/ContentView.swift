@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import VoiceoverCore
+import DuvetCore
 
 struct ContentView: View {
     @Environment(RecorderModel.self) private var model

@@ -1,5 +1,5 @@
 import SwiftUI
-import VoiceoverCore
+import DuvetCore
 
 /// After a take read from a script: which lines were skipped or changed.
 struct ScriptCheckSection: View {

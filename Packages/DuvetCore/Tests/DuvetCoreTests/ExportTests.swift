@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import VoiceoverCore
+@testable import DuvetCore
 
 @Suite("Export")
 struct ExportTests {
@@ -42,7 +42,7 @@ struct ExportTests {
     let info = BroadcastInfo(
         description: "Thank you, Renée", originatorReference: "take-3",
         originationDate: "2026-12-19", originationTime: "11:42:03", timeReference: 1 << 33 | 7,
-        codingHistory: "A=PCM,F=48000,W=24,M=mono,T=Voiceover\r\n"
+        codingHistory: "A=PCM,F=48000,W=24,M=mono,T=Duvet\r\n"
     )
 
     @Test func bextHasTheStandardLayout() {
@@ -51,7 +51,7 @@ struct ExportTests {
         let b = [UInt8](body)
         #expect(String(decoding: b[0..<16], as: UTF8.self) == "Thank you, Renee")   // accent folded to ASCII
         #expect(b[16] == 0)
-        #expect(String(decoding: b[256..<265], as: UTF8.self) == "Voiceover")
+        #expect(String(decoding: b[256..<261], as: UTF8.self) == "Duvet")
         #expect(String(decoding: b[320..<330], as: UTF8.self) == "2026-12-19")
         #expect(String(decoding: b[330..<338], as: UTF8.self) == "11:42:03")
         #expect(b[338] == 7 && b[342] == 2)                                         // time reference, low then high

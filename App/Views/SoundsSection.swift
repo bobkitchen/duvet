@@ -1,5 +1,5 @@
 import SwiftUI
-import VoiceoverCore
+import DuvetCore
 
 /// One-off sounds found in the take ("Dog bark · 0:04"), each with Play and
 /// a Remove/Keep switch, and the mouth-click filter. Removals apply to the

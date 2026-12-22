@@ -1,6 +1,6 @@
 import Foundation
 import Observation
-import VoiceoverCore
+import DuvetCore
 
 /// The teleprompter: the script, the names to read it for, and where the
 /// reading is while a take is recorded.

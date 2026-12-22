@@ -43,7 +43,7 @@ struct AboutWindow: View {
                     Text(version).font(.flatMeta).foregroundStyle(Color.flatInk2)
                     HStack(spacing: 10) {
                         Text("© 2026 Bob Kitchen · MIT licence")
-                        licenceButton("Licence", file: "Voiceover")
+                        licenceButton("Licence", file: "Duvet")
                     }
                     .font(.flatMeta)
                     .foregroundStyle(Color.flatInk2)

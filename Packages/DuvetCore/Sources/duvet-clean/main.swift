@@ -1,9 +1,9 @@
 import Foundation
-import VoiceoverCore
+import DuvetCore
 
 // Runs the Natural chain on a WAV file, for checking the chain outside the app.
 //
-//   swift run -c release voiceover-clean in.wav out.wav [--start-seconds 3]
+//   swift run -c release duvet-clean in.wav out.wav [--start-seconds 3]
 //       [--high-pass Hz] [--deplosive 0|1] [--boom-cut dB] [--dynamic-boom dB]
 //       [--ratio N] [--de-ess dB] [--presence dB] [--target LUFS]
 
@@ -24,7 +24,7 @@ if let v = option("--de-ess") { settings.deEssMaxDB = v }
 if let v = option("--presence") { settings.presenceDB = v }
 if let v = option("--target") { settings.targetLUFS = v }
 guard args.count == 2 else {
-    FileHandle.standardError.write(Data("usage: voiceover-clean in.wav out.wav [--start-seconds s] [options]\n(noise removal needs Core ML and runs only in the app)\n".utf8))
+    FileHandle.standardError.write(Data("usage: duvet-clean in.wav out.wav [--start-seconds s] [options]\n(noise removal needs Core ML and runs only in the app)\n".utf8))
     exit(2)
 }
 
@@ -45,6 +45,6 @@ do {
                  r.reachedTarget ? "" : " (target not reached: too quiet or too peaky)"))
     print("rendered \(String(format: "%.1f", Double(input.samples.count) / input.sampleRate)) s in \(elapsed)")
 } catch {
-    FileHandle.standardError.write(Data("voiceover-clean: \(error)\n".utf8))
+    FileHandle.standardError.write(Data("duvet-clean: \(error)\n".utf8))
     exit(1)
 }

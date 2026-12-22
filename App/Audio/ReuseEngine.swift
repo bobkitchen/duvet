@@ -1,7 +1,7 @@
 import Foundation
 import Metal
 import MetalPerformanceShadersGraph
-import VoiceoverCore
+import DuvetCore
 
 /// Runs the RE-USE network (NVIDIA NemotronLabs RE-USE, OpenMDW-1.1) on the
 /// GPU, one window at a time, as a single submission.

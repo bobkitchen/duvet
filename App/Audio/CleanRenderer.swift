@@ -1,6 +1,6 @@
 import AVFoundation
 import Synchronization
-import VoiceoverCore
+import DuvetCore
 
 /// Renders cleaned copies of a take with the cleaning chain (noise removal
 /// included): a 48 kHz, 32-bit float WAV

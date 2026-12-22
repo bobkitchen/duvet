@@ -1,7 +1,7 @@
 import Foundation
 import FoundationModels
 import OSLog
-import VoiceoverCore
+import DuvetCore
 
 /// Reads a take's words with Apple's on-device language model to find where
 /// the speaker corrected themselves: "I'm based in Manchester. No, I'm not.
@@ -91,7 +91,7 @@ enum CorrectionReader {
         return kept
     }
 
-    private static let log = Logger(subsystem: "com.bobkitchen.voiceover", category: "CorrectionReader")
+    private static let log = Logger(subsystem: "com.bobkitchen.duvet", category: "CorrectionReader")
 
     private static func read(_ text: String) async -> [EditSuggestions.Quote] {
         await withTaskGroup(of: [EditSuggestions.Quote]?.self) { group in
