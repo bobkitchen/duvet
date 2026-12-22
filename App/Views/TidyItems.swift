@@ -83,3 +83,51 @@ extension TakeCut.Kind {
         }
     }
 }
+
+extension TidyItem {
+    /// "the **uh** roads": the words either side, and what's taken out.
+    func context(in words: [WordCheck.Word]) -> Text {
+        let inside = words.filter { WordLane.covers(range, $0) }
+        // The nearest word either side that isn't taken out (word times can
+        // overlap a cut by a little).
+        let middleTime = (range.lowerBound + range.upperBound) / 2
+        let before = words.last { ($0.start + $0.end) / 2 < range.lowerBound + 0.02 && !inside.contains($0) && $0.end < middleTime }
+        let after = words.first { ($0.start + $0.end) / 2 > range.upperBound - 0.02 && !inside.contains($0) && $0.start > middleTime }
+        let middle: String = switch kind {
+        case .pause: "‖ pause"
+        case .breath: "(breath)"
+        case .fumble where inside.isEmpty: "(sound)"
+        default: inside.isEmpty ? "…" : inside.map(\.text).joined(separator: " ")
+        }
+        var marked = Text(middle)
+            .fontWeight(.medium)
+            .foregroundStyle(state == .found ? Color.flatWarn : Color.flatInk3)
+        if state == .removed { marked = marked.strikethrough() }
+        let lead = Text(before.map { "…\($0.text) " } ?? "").foregroundStyle(Color.flatInk2)
+        let tail = Text(after.map { " \($0.text)…" } ?? "").foregroundStyle(Color.flatInk2)
+        return Text("\(lead)\(marked)\(tail)").font(.system(size: 13))
+    }
+}
+
+extension RecorderModel {
+    /// Takes `list` out of the take. `keepOpen` leaves the first one open, so
+    /// it can be heard and put back.
+    func remove(_ list: [TidyItem], from take: Take, transcripts: TranscriptStore, keepOpen: Bool = false) {
+        guard !list.isEmpty else { return }
+        let cuts = list.map {
+            TakeCut(start: $0.range.lowerBound, end: $0.range.upperBound, sampleRate: CleanRenderer.sampleRate, kind: $0.kind)
+        }
+        setCuts((take.cuts ?? []) + cuts, for: take)
+        if keepOpen, let cut = cuts.first {
+            transcripts.focused = cut.itemID
+        } else if let focused = transcripts.focused, list.contains(where: { $0.id == focused }) {
+            transcripts.focused = nil
+        }
+    }
+
+    func putBack(_ item: TidyItem, in take: Take, transcripts: TranscriptStore) {
+        guard let cut = item.cut else { return }
+        if transcripts.focused == item.id { transcripts.focused = nil }
+        setCuts((take.cuts ?? []).filter { $0 != cut }, for: take)
+    }
+}

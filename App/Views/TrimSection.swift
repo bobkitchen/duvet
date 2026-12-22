@@ -1,95 +1,93 @@
-import SwiftUI
+import AppKit
 import DuvetCore
+import SwiftUI
 
-/// Trim: the take's waveform with a handle at each end of the part that's
-/// kept, a playhead while it plays and its words underneath. The recording
-/// is never cut; the trim applies to the cleaned copy, Compare and exports.
-/// Drag a handle to trim; click or drag anywhere else to play from there.
+/// The recording's waveform, where all its edits are made: grips at each end
+/// trim it, and every edit is marked in place. Click an edit to open it, then
+/// drag its ends to take out more or less, or its middle to move it. Pinch,
+/// or use the buttons, to zoom. The recording is never cut; edits apply to
+/// the cleaned copy, Compare and exports.
 struct TrimSection: View {
     @Environment(RecorderModel.self) private var model
     @Environment(WaveformStore.self) private var waveforms
     @Environment(TranscriptStore.self) private var transcripts
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let take: Take
-    /// The kept range, Trim Silence and so on underneath; off when the Edit
-    /// tab shows them (`TrimControls`).
-    var showsControls = true
-    /// The line of words under the waveform; off in the editor, where the
-    /// editor shows the words itself.
-    var showsWords = true
     /// How tall the waveform is.
     var height: CGFloat = PaneSize.waveform
 
-    /// The handles while being dragged, in seconds; nil when not dragging.
-    @State private var dragging: ClosedRange<Double>?
-    @State private var draggingEnd: Bool?
-    /// True while a click or drag away from the handles moves the playhead.
-    @State private var scrubbing = false
-    @State private var nearHandle = false
-    /// True while a click on a marked change opens it.
-    @State private var picked = false
-    /// How close to a handle, in points, a drag must start to move it.
-    private let handleReach: CGFloat = 8
-    @Environment(\.displayScale) private var displayScale
+    /// The bar under the waveform, and the gap above it.
+    static let barHeight: CGFloat = 38
 
+    /// What the pointer has hold of.
+    private enum Grab: Equatable {
+        case trimStart, trimEnd
+        case edit(EditGrip)
+        case playhead
+        /// A click that opened an edit: nothing moves until the next one.
+        case opened
+    }
+
+    private enum Hover: Equatable { case edge, middle, edit(String), none }
+
+    @State private var grab: Grab?
+    /// The trim or the open edit while it's being dragged, in seconds.
+    @State private var trimming: ClosedRange<Double>?
+    @State private var shaping: ClosedRange<Double>?
+    @State private var hover = Hover.none
+    @State private var zoomed: WaveformWindow?
+    /// What was shown before an edit was zoomed in on, to go back to.
+    @State private var beforeEdit: WaveformWindow?
+    @State private var zooming: Task<Void, Never>?
+    @State private var pinchStart: WaveformWindow?
+    @State private var barStart: WaveformWindow?
+    @State private var pointer: CGPoint = .zero
+    @State private var width: CGFloat = 1
+    @State private var scrollMonitor: Any?
+
+    private let reach: CGFloat = 10
     private let minimumKept = 0.5
     private let step = 0.1
 
     private var duration: Double { max(take.duration ?? 0, 0.01) }
     private var rate: Double { CleanRenderer.sampleRate }
-    /// Where the voice can start: after a recorded take's room tone.
-    private var earliest: Double { min(Double(take.contentStartFrame) / rate, duration) }
+    /// Where the voice can start: after a recorded take's room tone, which is
+    /// kept for cleaning but never shown.
+    private var origin: Double { min(Double(take.contentStartFrame) / rate, duration) }
     private var saved: ClosedRange<Double> {
-        guard let trim = take.trim else { return earliest...duration }
-        let lower = max(earliest, min(trim.startSeconds, duration))
+        guard let trim = take.trim else { return origin...duration }
+        let lower = max(origin, min(trim.startSeconds, duration))
         return lower...max(lower, min(trim.endSeconds, duration))
     }
-    private var kept: ClosedRange<Double> { dragging ?? saved }
+    private var kept: ClosedRange<Double> { trimming ?? saved }
     private var url: URL { model.url(for: take) }
-    /// The waveform starts where the voice can: a recorded take's room tone
-    /// is kept for cleaning but never shown.
-    private var origin: Double { earliest }
-    private var span: Double { max(duration - origin, 0.01) }
+    private var window: WaveformWindow {
+        let whole = origin...max(duration, origin + 0.01)
+        if let zoomed, zoomed.whole == whole { return zoomed }
+        return WaveformWindow(whole: whole)
+    }
+    private var shown: ClosedRange<Double> { window.shown }
+
+    private var items: [TidyItem] { transcripts.items(for: take) }
+    private var open: TidyItem? {
+        guard let id = transcripts.focused else { return nil }
+        return items.first { $0.id == id }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            VStack(spacing: 3) {
-                strip
-                ruler
-                if showsWords {
-                    WordLane(take: take, duration: duration, kept: kept)
-                }
-            }
-            if showsControls {
-            HStack(spacing: 8) {
-                Text(summary)
-                    .font(.system(size: 11))
-                    .lineLimit(1)
-                    .help("Start – end of the part kept, and its length")
-                    .monospacedDigit()
-                    .foregroundStyle(Color.flatInk2)
-                Spacer()
-                if model.trimming.contains(take.id) {
-                    ProgressView().controlSize(.mini)
-                }
-                Button("Trim Silence") { Task { await model.trimSilence(take) } }
-                    .buttonStyle(.flatQuiet)
-                    .font(.system(size: 12, weight: .medium))
-                    .disabled(model.trimming.contains(take.id))
-                    .help("Cut the quiet before the first word and after the last, keeping a moment either side")
-            }
-            }
+        VStack(alignment: .leading, spacing: 0) {
+            strip
+            ruler.padding(.top, 3)
+            bar
+                .frame(height: Self.barHeight - 8)
+                .padding(.top, 8)
         }
         .task(id: url) { await waveforms.loadDetail(url) }
         .task(id: take.id) { transcripts.load(id: take.id, url: url) }
-    }
-
-    private var summary: String {
-        let range = kept
-        let length = range.upperBound - range.lowerBound
-        if take.trim == nil && dragging == nil {
-            return "Whole recording · \(Self.exact(length))"
-        }
-        return "\(Self.exact(range.lowerBound - origin)) – \(Self.exact(range.upperBound - origin)) · \(String(format: "%.3f", length)) s"
+        .onChange(of: take.id) { stopZooming(); watchScrolling(false); zoomed = nil; beforeEdit = nil }
+        .onChange(of: transcripts.focused) { _, _ in reveal() }
+        .onDisappear { stopZooming(); watchScrolling(false) }
     }
 
     // MARK: Strip
@@ -97,51 +95,85 @@ struct TrimSection: View {
     private var strip: some View {
         GeometryReader { geometry in
             let width = geometry.size.width
-            let range = kept
-            let startX = x(range.lowerBound, width)
-            let endX = x(range.upperBound, width)
+            let open = open
             ZStack(alignment: .topLeading) {
-                Canvas { context, size in
-                    draw(context, size: size, startX: startX, endX: endX)
+                Canvas { context, size in draw(context, size: size) }
+                Playhead(take: take, shown: shown) { follow($0) }
+                trimGrip(isEnd: false, width: width)
+                trimGrip(isEnd: true, width: width)
+                if let open {
+                    editGrip(open, .start, width: width)
+                    editGrip(open, .end, width: width)
                 }
-                Playhead(take: take, origin: origin, span: span)
-                handle(at: startX, isEnd: false, width: width)
-                handle(at: endX, isEnd: true, width: width)
-                if dragging != nil {
-                    timecode(range.lowerBound, at: startX, isEnd: false, active: draggingEnd == false, width: width)
-                    timecode(range.upperBound, at: endX, isEnd: true, active: draggingEnd == true, width: width)
+                if grab == .trimStart { timecode(kept.lowerBound, width: width) }
+                if grab == .trimEnd { timecode(kept.upperBound, width: width) }
+                if let shaping {
+                    if grab != .edit(.end) { timecode(shaping.lowerBound, width: width) }
+                    if grab != .edit(.start), grab == .edit(.end) || x(shaping.upperBound, width) - x(shaping.lowerBound, width) > 70 { timecode(shaping.upperBound, width: width) }
                 }
+                if window.isZoomed { scroller(width: width) }
             }
             .contentShape(.rect)
             .gesture(drag(width: width))
+            .simultaneousGesture(pinch(width: width))
             .onContinuousHover { phase in
                 if case .active(let point) = phase {
-                    nearHandle = min(abs(point.x - startX), abs(point.x - endX)) <= handleReach
+                    pointer = point
+                    hover = whatIsAt(point.x, width: width)
+                    watchScrolling(true)
                 } else {
-                    nearHandle = false
+                    hover = .none
+                    watchScrolling(false)
                 }
             }
-            .pointerStyle(nearHandle || dragging != nil ? .columnResize : nil)
-            .help("Drag a handle to trim. Click a marked change to open it, or anywhere else to play from there.")
+            .pointerStyle(pointerStyle)
+            .help(help)
+            .onChange(of: width, initial: true) { _, new in self.width = new }
         }
         .frame(height: height)
         .background(Color.flatInk.opacity(0.035), in: .rect(cornerRadius: 6))
         .clipShape(.rect(cornerRadius: 6))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Trim")
+        .accessibilityLabel("Waveform")
     }
 
-    /// Seconds along the take, under the waveform: a labelled tick at a round
-    /// step that leaves room for its label, and a small tick halfway.
+    private var pointerStyle: PointerStyle? {
+        switch grab {
+        case .trimStart, .trimEnd, .edit(.start), .edit(.end): return .columnResize
+        case .edit(.all): return .grabActive
+        case .playhead, .opened: return nil
+        case nil: break
+        }
+        return switch hover {
+        case .edge: .columnResize
+        case .middle: .grabIdle
+        case .edit: .link
+        case .none: nil
+        }
+    }
+
+    private var help: String {
+        switch hover {
+        case .edge: "Drag to take out more or less"
+        case .middle: "Drag to move this edit, or click to hear the recording from here"
+        case .edit: "Click to change this edit"
+        case .none: "Click to play from here"
+        }
+    }
+
+    /// Seconds along the recording, under the waveform: a labelled tick at a
+    /// round step that leaves room for its label, and a small tick halfway.
     private var ruler: some View {
         Canvas { context, size in
-            let perSecond = size.width / span
+            let length = shown.upperBound - shown.lowerBound
+            let perSecond = size.width / length
             let steps: [Double] = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600]
             let step = steps.first { $0 * perSecond >= 56 } ?? 600
-            var i = 0
-            while Double(i) * step / 2 <= span + 1e-9 {
+            let from = shown.lowerBound - origin
+            var i = Int((from / (step / 2)).rounded(.up))
+            while Double(i) * step / 2 <= from + length + 1e-9 {
                 let time = Double(i) * step / 2
-                let x = min(CGFloat(time) * perSecond, size.width - 0.5)
+                let x = min(CGFloat(time - from) * perSecond, size.width - 0.5)
                 let major = i.isMultiple(of: 2)
                 context.fill(Path(CGRect(x: x, y: 0, width: 0.5, height: major ? 5 : 3)),
                              with: .color(Color.flatInk3))
@@ -168,20 +200,18 @@ struct TrimSection: View {
 
     /// The waveform, one column per screen pixel: each column spans the lowest
     /// to the highest sample in its slice of time, so it follows the real wave.
-    private func draw(_ context: GraphicsContext, size: CGSize, startX: CGFloat, endX: CGFloat) {
+    private func draw(_ context: GraphicsContext, size: CGSize) {
         let middle = size.height / 2
         let reach = middle - 4
-        // Centre line.
         context.fill(Path(CGRect(x: 0, y: middle - 0.25, width: size.width, height: 0.5)),
                      with: .color(Color.flatInk.opacity(0.12)))
         guard let wave = waveforms.detail(for: url), wave.count > 0, size.width > 0 else { return }
 
+        let gain = CGFloat(gain(of: wave))
         let column = 1 / max(displayScale, 1)
         let columns = Int((size.width / column).rounded(.up))
         var shape = Path()
-        var tops: [CGPoint] = []
         var bottoms: [CGPoint] = []
-        tops.reserveCapacity(columns + 1)
         bottoms.reserveCapacity(columns + 1)
         for i in 0...columns {
             let px = min(CGFloat(i) * column, size.width)
@@ -189,174 +219,474 @@ struct TrimSection: View {
             let to = max(from + wave.secondsPerBucket, seconds(px + column / 2, size.width))
             let (low, high) = wave.range(from: from, to: to) ?? (0, 0)
             // Keep at least a hairline so silence still reads as the line.
-            let top = middle - max(CGFloat(high) * reach, column / 2)
-            let bottom = middle - min(CGFloat(low) * reach, -column / 2)
-            tops.append(CGPoint(x: px, y: top))
-            bottoms.append(CGPoint(x: px, y: bottom))
+            let top = CGPoint(x: px, y: middle - min(max(CGFloat(high) * gain * reach, column / 2), reach))
+            bottoms.append(CGPoint(x: px, y: middle - max(min(CGFloat(low) * gain * reach, -column / 2), -reach)))
+            if i == 0 { shape.move(to: top) } else { shape.addLine(to: top) }
         }
-        shape.move(to: tops[0])
-        for point in tops.dropFirst() { shape.addLine(to: point) }
         for point in bottoms.reversed() { shape.addLine(to: point) }
         shape.closeSubpath()
 
-        // Room tone, the parts cut away, and the part kept, each in its own ink.
-        let earliestX = x(earliest, size.width)
+        func area(_ range: ClosedRange<Double>, atLeast least: CGFloat = 1) -> CGRect {
+            let left = x(range.lowerBound, size.width)
+            return CGRect(x: left, y: 0, width: max(least, x(range.upperBound, size.width) - left), height: size.height)
+        }
         func fill(_ rect: CGRect, _ color: Color) {
             guard rect.width > 0 else { return }
             var layer = context
             layer.clip(to: Path(rect))
             layer.fill(shape, with: .color(color))
         }
-        fill(CGRect(x: 0, y: 0, width: earliestX, height: size.height), Color.flatInk3.opacity(0.22))
-        fill(CGRect(x: earliestX, y: 0, width: max(0, startX - earliestX), height: size.height), Color.flatInk3.opacity(0.38))
-        fill(CGRect(x: startX, y: 0, width: endX - startX, height: size.height), Color.flatInk.opacity(0.82))
-        fill(CGRect(x: endX, y: 0, width: size.width - endX, height: size.height), Color.flatInk3.opacity(0.38))
 
-        // One-off sounds: a fine mark along the bottom, stronger if it will be removed.
-        for sound in take.sounds ?? [] {
-            let left = x(sound.startSeconds, size.width)
-            let right = max(left + 2, x(sound.endSeconds, size.width))
-            let mark = CGRect(x: left, y: size.height - 2.5, width: right - left, height: 1.5)
-            context.fill(Path(mark), with: .color(sound.remove ? Color.flatWarn : Color.flatInk3.opacity(0.5)))
+        // What's trimmed off, faint; what's kept, in ink.
+        let start = x(kept.lowerBound, size.width), end = x(kept.upperBound, size.width)
+        fill(CGRect(x: 0, y: 0, width: start, height: size.height), Color.flatInk3.opacity(0.22))
+        fill(CGRect(x: end, y: 0, width: size.width - end, height: size.height), Color.flatInk3.opacity(0.22))
+
+        // The kept part around the edits, then each edit in its own colours:
+        // amber for something found, faint and hatched once it's removed.
+        let open = transcripts.focused
+        let marked = items.map { item in
+            (item: item, range: item.id == open ? shaping ?? item.range : item.range)
         }
-        // Veil what's cut.
-        let veil = Color.flatWindow.opacity(0.45)
-        if startX > 0 { context.fill(Path(CGRect(x: 0, y: 0, width: startX, height: size.height)), with: .color(veil)) }
-        if endX < size.width {
-            context.fill(Path(CGRect(x: endX, y: 0, width: size.width - endX, height: size.height)), with: .color(veil))
-        }
-        // Cuts: veiled like the trim; suggestions not yet cut: a band along the top.
-        let cuts = take.cuts ?? []
-        for cut in cuts {
-            let left = x(cut.startSeconds, size.width), right = max(left + 1, x(cut.endSeconds, size.width))
-            context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: size.height)), with: .color(veil))
-            context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: 2)), with: .color(Color.flatWarn))
+        var plain = Path(CGRect(x: start, y: 0, width: max(0, end - start), height: size.height))
+        for (_, range) in marked { plain = plain.subtracting(Path(area(range))) }
+        var layer = context
+        layer.clip(to: plain)
+        layer.fill(shape, with: .color(Color.flatInk.opacity(0.82)))
+
+        for (item, range) in marked {
+            let rect = area(range)
+            guard rect.maxX > 0, rect.minX < size.width else { continue }
+            let isOpen = item.id == open, isHovered = hover == .edit(item.id)
+            switch item.state {
+            case .found:
+                context.fill(Path(rect), with: .color(Color.flatWarn.opacity(isOpen || isHovered ? 0.24 : 0.13)))
+                fill(rect, Color.flatWarn)
+            case .removed:
+                context.fill(Path(rect), with: .color(Color.flatInk.opacity(isOpen || isHovered ? 0.12 : 0.04)))
+                fill(rect, Color.flatInk3.opacity(0.5))
+                hatch(context, rect: rect.intersection(CGRect(origin: .zero, size: size)))
+            }
         }
         if let selection = model.wordSelection, selection.takeID == take.id {
-            let left = x(selection.cut.lowerBound, size.width), right = max(left + 1, x(selection.cut.upperBound, size.width))
-            context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: size.height)), with: .color(Color.flatInk.opacity(0.12)))
+            context.fill(Path(area(selection.cut)), with: .color(Color.flatInk.opacity(0.16)))
         }
-        for item in transcripts.pendingSuggestions(for: take) {
-            let left = x(item.range.lowerBound, size.width), right = max(left + 1, x(item.range.upperBound, size.width))
-            context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: size.height)), with: .color(Color.flatWarn.opacity(0.14)))
-            context.fill(Path(CGRect(x: left, y: 0, width: right - left, height: 3)), with: .color(Color.flatWarn))
-        }
-        // The change open in the editor.
-        if let id = transcripts.focused, let item = transcripts.items(for: take).first(where: { $0.id == id }) {
-            let left = x(item.range.lowerBound, size.width), right = max(left + 2, x(item.range.upperBound, size.width))
-            context.stroke(Path(roundedRect: CGRect(x: left - 1, y: 1, width: right - left + 2, height: size.height - 2), cornerRadius: 3),
-                           with: .color(Color.flatInk), lineWidth: 1.5)
+        // One-off sounds: a fine mark along the bottom, stronger if it will be removed.
+        for sound in take.sounds ?? [] {
+            var mark = area(sound.startSeconds...max(sound.startSeconds, sound.endSeconds), atLeast: 2)
+            mark.origin.y = size.height - 2.5
+            mark.size.height = 1.5
+            context.fill(Path(mark), with: .color(sound.remove ? Color.flatWarn : Color.flatInk3.opacity(0.5)))
         }
     }
 
-    /// A hairline at the exact point, with a small tab at the top that faces
-    /// into the part kept.
-    private func handle(at position: CGFloat, isEnd: Bool, width: CGFloat) -> some View {
-        let line: CGFloat = 1
-        let tab = CGSize(width: 7, height: 9)
-        let x = min(max(position, line / 2), width - line / 2)
-        return ZStack(alignment: isEnd ? .topTrailing : .topLeading) {
-            Rectangle()
-                .fill(Color.flatInk)
-                .frame(width: line)
-                .frame(maxWidth: .infinity, alignment: isEnd ? .trailing : .leading)
-            UnevenRoundedRectangle(
-                bottomLeadingRadius: isEnd ? 3 : 0,
-                bottomTrailingRadius: isEnd ? 0 : 3
-            )
-            .fill(Color.flatInk)
-            .frame(width: tab.width, height: tab.height)
+    private func hatch(_ context: GraphicsContext, rect: CGRect) {
+        guard rect.width > 0 else { return }
+        var lines = Path()
+        // From a fixed point, so the lines stay still while an edge moves.
+        var x = ((rect.minX - rect.height) / 7).rounded(.down) * 7
+        while x < rect.maxX {
+            lines.move(to: CGPoint(x: x, y: rect.maxY))
+            lines.addLine(to: CGPoint(x: x + rect.height, y: rect.minY))
+            x += 7
         }
-        .frame(width: tab.width)
-        .offset(x: isEnd ? x + line / 2 - tab.width : x - line / 2)
-        .allowsHitTesting(false)
-        .accessibilityElement()
-        .accessibilityLabel(isEnd ? "Trim end" : "Trim start")
-        .accessibilityValue(Self.exact((isEnd ? kept.upperBound : kept.lowerBound) - origin))
-        .accessibilityAdjustableAction { direction in
-            let delta = direction == .increment ? step : -step
-            var range = saved
-            if isEnd {
-                range = range.lowerBound...clampEnd(range.upperBound + delta, start: range.lowerBound)
-            } else {
-                range = clampStart(range.lowerBound + delta, end: range.upperBound)...range.upperBound
+        var layer = context
+        layer.clip(to: Path(rect))
+        layer.stroke(lines, with: .color(Color.flatInk3.opacity(0.35)), lineWidth: 0.75)
+    }
+
+    /// Zoomed in on an edit, quiet sounds (breaths, pauses) are drawn taller
+    /// so there's something to aim at.
+    private func gain(of wave: DetailedWaveform) -> Float {
+        guard window.isZoomed, let open else { return 1 }
+        var near = window
+        near.show(edit: open.range)
+        guard let (low, high) = wave.range(from: near.shown.lowerBound, to: near.shown.upperBound) else { return 1 }
+        return min(6, max(1, 1 / max(abs(low), abs(high), 0.02)))
+    }
+
+    // MARK: Grips
+
+    private func trimGrip(isEnd: Bool, width: CGFloat) -> some View {
+        let time = isEnd ? kept.upperBound : kept.lowerBound
+        return Grip(color: .flatInk, pointsRight: !isEnd, position: x(time, width), width: width)
+            .accessibilityElement()
+            .accessibilityLabel(isEnd ? "Trim end" : "Trim start")
+            .accessibilityValue(Self.exact(time - origin))
+            .accessibilityAdjustableAction { direction in
+                let delta = direction == .increment ? step : -step
+                let range = saved
+                commit(trim: isEnd
+                    ? range.lowerBound...clampEnd(range.upperBound + delta, start: range.lowerBound)
+                    : clampStart(range.lowerBound + delta, end: range.upperBound)...range.upperBound)
             }
-            commit(range)
-        }
     }
 
-    /// The handle's exact time while dragging, beside it on the side kept.
-    private func timecode(_ time: Double, at position: CGFloat, isEnd: Bool, active: Bool, width: CGFloat) -> some View {
-        let label = Self.exact(time - origin)
-        let labelWidth: CGFloat = 66
-        let gap: CGFloat = 10
-        let wanted = isEnd ? position - gap - labelWidth : position + gap
-        return Text(label)
-            .font(.system(size: 10.5, weight: active ? .semibold : .regular).monospacedDigit())
-            .foregroundStyle(active ? Color.flatInk : Color.flatInk2)
-            .padding(.horizontal, 5)
+    /// On the outside of the edit, so the two don't collide on a short one.
+    private func editGrip(_ item: TidyItem, _ grip: EditGrip, width: CGFloat) -> some View {
+        let range = shaping ?? item.range
+        let time = grip == .end ? range.upperBound : range.lowerBound
+        return Grip(color: item.state == .found ? .flatWarn : .flatInk, pointsRight: grip == .end,
+                    position: x(time, width), width: width)
+            .accessibilityElement()
+            .accessibilityLabel(grip == .end ? "End of the edit" : "Start of the edit")
+            .accessibilityValue(Self.exact(time - origin))
+            .accessibilityAdjustableAction { direction in
+                commit(grip.move(item.range, by: direction == .increment ? 0.02 : -0.02, within: limits(of: item)), of: item)
+            }
+    }
+
+    /// The exact time while dragging, beside the edge.
+    private func timecode(_ time: Double, width: CGFloat) -> some View {
+        let labelWidth: CGFloat = 62
+        return Text(Self.exact(time - origin))
+            .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+            .foregroundStyle(Color.flatInk)
             .padding(.vertical, 1.5)
+            .frame(width: labelWidth)
             .background(Color.flatWindow.opacity(0.92), in: .rect(cornerRadius: 3))
-            .frame(width: labelWidth, alignment: isEnd ? .trailing : .leading)
-            .offset(x: min(max(wanted, 2), width - labelWidth - 2), y: 2)
+            .offset(x: min(max(x(time, width) - labelWidth / 2, 2), width - labelWidth - 2), y: 2)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
 
+    /// Where the part shown sits in the recording; drag it to move along.
+    private func scroller(width: CGFloat) -> some View {
+        let whole = window.wholeLength
+        let thumb = max(28, width * window.length / whole)
+        let room = max(whole - window.length, 0.001)
+        let left = (width - thumb) * (shown.lowerBound - window.whole.lowerBound) / room
+        return ZStack(alignment: .leading) {
+            Color.clear
+            Capsule()
+                .fill(Color.flatInk.opacity(barStart == nil ? 0.35 : 0.6))
+                .frame(width: thumb, height: 5)
+                .offset(x: left)
+        }
+        .frame(width: width, height: 11)
+        .contentShape(.rect)
+        .pointerStyle(.default)
+        .highPriorityGesture(DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                stopZooming()
+                let start = barStart ?? window
+                barStart = start
+                var moved = start
+                moved.pan(by: value.translation.width / max(width - thumb, 1) * room)
+                zoomed = moved
+            }
+            .onEnded { _ in barStart = nil })
+        .offset(y: height - 11)
+        .accessibilityHidden(true)
+    }
+
+    // MARK: Bar
+
+    @ViewBuilder
+    private var bar: some View {
+        if let open {
+            ViewThatFits(in: .horizontal) {
+                editBar(open, showsZoom: true)
+                editBar(open, showsZoom: false)
+            }
+        } else {
+            HStack(spacing: 8) {
+                Text(items.isEmpty
+                     ? "Drag the ends to trim. Click anywhere to play from there."
+                     : "Drag the ends to trim. Click a marked part to change it.")
+                    .font(.flatMeta)
+                    .foregroundStyle(Color.flatInk2)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                zoomButtons
+            }
+        }
+    }
+
+    private func editBar(_ item: TidyItem, showsZoom: Bool) -> some View {
+        let range = shaping ?? item.range
+        return HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 0) {
+                item.context(in: transcripts.words(for: take.id))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text("\(Text(item.state == .found ? item.kind.tag : "Removed").foregroundStyle(item.state == .found ? Color.flatWarn : Color.flatInk2)) · \(Self.format(range.lowerBound - origin)) – \(Self.format(range.upperBound - origin)) · \(String(format: "%.2f s", range.upperBound - range.lowerBound))")
+                    .font(.flatMeta)
+                    .monospacedDigit()
+                    .foregroundStyle(Color.flatInk2)
+                    .lineLimit(1)
+            }
+            .frame(minWidth: showsZoom ? 200 : 60, maxWidth: .infinity, alignment: .leading)
+            Group {
+                Button { model.previewCut(take, start: range.lowerBound, end: range.upperBound) } label: {
+                    Label("Original", systemImage: "play.fill")
+                }
+                .buttonStyle(.flat)
+                .help("Hear the recording here as it is, with a moment either side")
+                Button {
+                    model.previewEdited(take, around: range, removing: item.state == .found ? range : nil)
+                } label: {
+                    Label("Edited", systemImage: "play.fill")
+                }
+                .buttonStyle(.flat)
+                .help("Hear it with this taken out, with a moment either side")
+                if item.state == .found {
+                    Button("Remove") { model.remove([item], from: take, transcripts: transcripts, keepOpen: true) }
+                        .buttonStyle(.flatProminent)
+                        .keyboardShortcut(.defaultAction)
+                        .help("Take this out (Return)")
+                } else {
+                    Button("Put Back") { model.putBack(item, in: take, transcripts: transcripts) }
+                        .buttonStyle(.flat)
+                        .help("Put this back in")
+                }
+                if showsZoom { zoomButtons }
+                Button { transcripts.focused = nil } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.flatQuiet)
+                    .keyboardShortcut(.cancelAction)
+                    .help("Close (Esc)")
+                    .accessibilityLabel("Close")
+            }
+            .fixedSize()
+        }
+    }
+
+    private var zoomButtons: some View {
+        HStack(spacing: 2) {
+            Button { zoom(by: 0.5) } label: { Image(systemName: "minus.magnifyingglass") }
+                .keyboardShortcut("-")
+                .disabled(!window.isZoomed)
+                .help("Zoom out (⌘−)")
+                .accessibilityLabel("Zoom out")
+            Button { zoom(by: 2) } label: { Image(systemName: "plus.magnifyingglass") }
+                .keyboardShortcut("+")
+                .disabled(!window.canZoomIn)
+                .help("Zoom in (⌘+), or pinch on the waveform")
+                .accessibilityLabel("Zoom in")
+            // Always there, so the buttons beside it never move.
+            Button("Show All") {
+                beforeEdit = nil
+                glide(to: WaveformWindow(whole: window.whole))
+            }
+            .font(.system(size: 12, weight: .medium))
+            .keyboardShortcut("0")
+            .disabled(!window.isZoomed)
+            .help("Show the whole recording (⌘0)")
+        }
+        .buttonStyle(.flatQuiet)
+    }
+
+    // MARK: Zoom
+
+    /// Zooms around the open edit, or the middle.
+    private func zoom(by factor: Double) {
+        var wanted = window
+        let middle = open.map { ($0.range.lowerBound + $0.range.upperBound) / 2 }
+        wanted.zoom(by: factor, around: middle.flatMap { shown.contains($0) ? $0 : nil }
+                    ?? (shown.lowerBound + shown.upperBound) / 2)
+        glide(to: wanted)
+    }
+
+    /// Brings an edit that was just opened into view, closer if it's too
+    /// small to take hold of, and goes back when it's closed.
+    private func reveal() {
+        guard grab == nil || grab == .opened else { return }
+        guard let open else {
+            if let beforeEdit { glide(to: beforeEdit) }
+            beforeEdit = nil
+            return
+        }
+        let across = x(open.range.upperBound, width) - x(open.range.lowerBound, width)
+        let inView = shown.lowerBound <= open.range.lowerBound && open.range.upperBound <= shown.upperBound
+        guard across < 44 || !inView else { return }
+        if beforeEdit == nil { beforeEdit = window }
+        var wanted = window
+        wanted.show(edit: open.range)
+        glide(to: wanted)
+    }
+
+    /// Moves to `target` in a few quick steps, so it's clear where it went.
+    private func glide(to target: WaveformWindow) {
+        stopZooming()
+        let from = window
+        guard !reduceMotion, from.whole == target.whole else { zoomed = target; return }
+        zooming = Task {
+            let start = ContinuousClock.now
+            while !Task.isCancelled {
+                let part = min(1, (ContinuousClock.now - start) / .seconds(0.22))
+                let eased = 1 - pow(1 - part, 3)
+                var next = target
+                if part < 1 {
+                    next.show((from.shown.lowerBound + (target.shown.lowerBound - from.shown.lowerBound) * eased)
+                        ... (from.shown.upperBound + (target.shown.upperBound - from.shown.upperBound) * eased))
+                }
+                zoomed = next
+                if part >= 1 { return }
+                try? await Task.sleep(for: .milliseconds(12))
+            }
+        }
+    }
+
+    private func stopZooming() {
+        zooming?.cancel()
+        zooming = nil
+    }
+
+    /// Playing past the edge of what's shown: turn the page.
+    private func follow(_ time: Double) {
+        guard window.isZoomed, grab == nil else { return }
+        var next = window
+        next.pan(by: time - shown.lowerBound - window.length * 0.05)
+        glide(to: next)
+    }
+
+    private func pinch(width: CGFloat) -> some Gesture {
+        MagnifyGesture()
+            .onChanged { value in
+                stopZooming()
+                let start = pinchStart ?? window
+                pinchStart = start
+                var next = start
+                next.zoom(by: value.magnification,
+                          around: start.shown.lowerBound + Double(value.startAnchor.x) * start.length)
+                zoomed = next
+            }
+            .onEnded { _ in pinchStart = nil }
+    }
+
+    /// Two fingers sideways move along; with ⌘ or ⌥ held, up and down zooms.
+    private func watchScrolling(_ on: Bool) {
+        if !on {
+            if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
+            scrollMonitor = nil
+            return
+        }
+        guard scrollMonitor == nil else { return }
+        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+            let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
+            let zooms = !event.modifierFlags.isDisjoint(with: [.command, .option])
+            return MainActor.assumeIsolated {
+                var next = window
+                if zooms, dy != 0 {
+                    next.zoom(by: exp(Double(dy) * 0.01), around: seconds(pointer.x, width))
+                } else if window.isZoomed, abs(dx) > abs(dy) {
+                    next.pan(by: -Double(dx / max(width, 1)) * window.length)
+                } else {
+                    return false
+                }
+                stopZooming()
+                zoomed = next
+                return true
+            } ? nil : event
+        }
+    }
+
     // MARK: Dragging
+
+    /// The edge of the open edit, or of any wide enough to aim at.
+    private func edge(at px: CGFloat, width: CGFloat) -> (TidyItem, EditGrip)? {
+        func grip(_ range: ClosedRange<Double>, _ outside: CGFloat, _ inside: CGFloat) -> EditGrip? {
+            let left = px - x(range.lowerBound, width), right = px - x(range.upperBound, width)
+            let within = min(inside, (x(range.upperBound, width) - x(range.lowerBound, width)) / 3)
+            if left >= -outside, left <= within { return .start }
+            if right <= outside, right >= -within { return .end }
+            return nil
+        }
+        if let open, let found = grip(open.range, 14, reach) { return (open, found) }
+        for item in items where x(item.range.upperBound, width) - x(item.range.lowerBound, width) >= 44 {
+            if let found = grip(item.range, 4, 6) { return (item, found) }
+        }
+        return nil
+    }
+
+    private func trimEdge(at px: CGFloat, width: CGFloat) -> Grab? {
+        let toStart = abs(px - x(saved.lowerBound, width)), toEnd = abs(px - x(saved.upperBound, width))
+        guard min(toStart, toEnd) <= reach else { return nil }
+        return toEnd < toStart ? .trimEnd : .trimStart
+    }
+
+    private func item(at px: CGFloat, width: CGFloat) -> TidyItem? {
+        let time = seconds(px, width)
+        return items.first { $0.range.contains(time) }
+    }
+
+    /// An open edit comes first, then the trim, then the other edits.
+    private func whatIsAt(_ px: CGFloat, width: CGFloat) -> Hover {
+        let edge = edge(at: px, width: width)
+        if edge != nil || trimEdge(at: px, width: width) != nil { return .edge }
+        guard let item = item(at: px, width: width) else { return .none }
+        return item.id == transcripts.focused ? .middle : .edit(item.id)
+    }
+
+    private func takeHold(at px: CGFloat, width: CGFloat) -> Grab {
+        let edge = edge(at: px, width: width)
+        if let (item, grip) = edge, item.id == transcripts.focused { return .edit(grip) }
+        if let trim = trimEdge(at: px, width: width) { return trim }
+        if let (item, grip) = edge {
+            grab = .edit(grip)      // before it opens, so the view stays put
+            transcripts.focused = item.id
+            return .edit(grip)
+        }
+        guard let item = item(at: px, width: width) else { return .playhead }
+        if item.id == transcripts.focused { return .edit(.all) }
+        transcripts.focused = item.id
+        return .opened
+    }
+
+    private func limits(of item: TidyItem) -> ClosedRange<Double> {
+        EditGrip.limits(of: item.range, among: items.filter { $0.id != item.id }.map(\.range), kept: saved)
+    }
 
     private func drag(width: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
+                let hold: Grab
+                if let grab { hold = grab } else {
+                    stopZooming()
+                    hold = takeHold(at: value.startLocation.x, width: width)
+                    grab = hold
+                }
                 let time = seconds(value.location.x, width)
-                let current = dragging ?? saved
-                if picked { return }
-                if draggingEnd == nil, !scrubbing,
-                   let item = transcripts.items(for: take).first(where: { $0.range.contains(seconds(value.startLocation.x, width)) }) {
-                    transcripts.focused = item.id
-                    picked = true
-                    return
-                }
-                if draggingEnd == nil, !scrubbing {
-                    // Near a handle: move it. Anywhere else: play from there.
-                    let toStart = abs(value.startLocation.x - x(current.lowerBound, width))
-                    let toEnd = abs(value.startLocation.x - x(current.upperBound, width))
-                    if min(toStart, toEnd) <= handleReach {
-                        draggingEnd = toEnd < toStart
-                    } else {
-                        scrubbing = true
-                    }
-                }
-                if scrubbing {
-                    model.play(take, at: time)
-                    return
-                }
-                if draggingEnd == true {
-                    dragging = current.lowerBound...clampEnd(time, start: current.lowerBound)
-                } else {
-                    dragging = clampStart(time, end: current.upperBound)...current.upperBound
+                let moved = abs(value.translation.width) >= 2
+                switch hold {
+                case .opened: break
+                case .playhead: model.play(take, at: time)
+                case .trimStart:
+                    guard moved || trimming != nil else { return }
+                    trimming = clampStart(time, end: saved.upperBound)...saved.upperBound
+                case .trimEnd:
+                    guard moved || trimming != nil else { return }
+                    trimming = saved.lowerBound...clampEnd(time, start: saved.lowerBound)
+                case .edit(let grip):
+                    guard let open, moved || shaping != nil else { return }
+                    let delta = Double(value.translation.width / max(width, 1)) * window.length
+                    shaping = grip.move(open.range, by: delta, within: limits(of: open))
                 }
             }
-            .onEnded { _ in
-                if let range = dragging { commit(range) }
-                dragging = nil
-                draggingEnd = nil
-                scrubbing = false
-                picked = false
+            .onEnded { value in
+                if let trimming { commit(trim: trimming) }
+                if let shaping, let open {
+                    commit(shaping, of: open)
+                } else if grab == .edit(.all) {
+                    model.play(take, at: seconds(value.location.x, width), original: true)
+                }
+                trimming = nil
+                shaping = nil
+                grab = nil
             }
     }
 
     private func clampStart(_ time: Double, end: Double) -> Double {
-        min(max(time, earliest), max(earliest, end - minimumKept))
+        min(max(time, origin), max(origin, end - minimumKept))
     }
 
     private func clampEnd(_ time: Double, start: Double) -> Double {
         max(min(time, duration), min(duration, start + minimumKept))
     }
 
-    /// Saves the trim, or clears it if it keeps the whole take.
-    private func commit(_ range: ClosedRange<Double>) {
-        let whole = range.lowerBound <= earliest + 0.01 && range.upperBound >= duration - 0.01
+    /// Saves the trim, or clears it if it keeps the whole recording.
+    private func commit(trim range: ClosedRange<Double>) {
+        let whole = range.lowerBound <= origin + 0.01 && range.upperBound >= duration - 0.01
         let trim = whole ? nil : TakeTrim(
             startFrame: Int64((range.lowerBound * rate).rounded()),
             endFrame: Int64((range.upperBound * rate).rounded()),
@@ -365,13 +695,26 @@ struct TrimSection: View {
         if trim != take.trim { model.setTrim(trim, for: take) }
     }
 
+    private func commit(_ range: ClosedRange<Double>, of item: TidyItem) {
+        guard range != item.range else { return }
+        switch item.state {
+        case .found:
+            transcripts.adjust(item.id, in: take, to: range)
+        case .removed:
+            guard let old = item.cut else { return }
+            let cut = TakeCut(start: range.lowerBound, end: range.upperBound, sampleRate: old.sampleRate, kind: old.kind)
+            model.replaceCut(old, with: cut, for: take)
+            transcripts.focused = cut.itemID
+        }
+    }
+
     private func x(_ seconds: Double, _ width: CGFloat) -> CGFloat {
-        CGFloat((seconds - origin) / span) * width
+        CGFloat((seconds - shown.lowerBound) / max(window.length, 0.001)) * width
     }
 
     private func seconds(_ x: CGFloat, _ width: CGFloat) -> Double {
-        guard width > 0 else { return origin }
-        return origin + Double(min(max(x, 0), width) / width) * span
+        guard width > 0 else { return shown.lowerBound }
+        return shown.lowerBound + Double(min(max(x, 0), width) / width) * window.length
     }
 
     /// "0:04.3", for labels elsewhere.
@@ -387,33 +730,80 @@ struct TrimSection: View {
     }
 }
 
+/// A line at the exact point with a tab to take hold of, beside it.
+private struct Grip: View {
+    let color: Color
+    /// Which side of the line the tab is on.
+    let pointsRight: Bool
+    let position: CGFloat
+    let width: CGFloat
+
+    private let tab: CGFloat = 11
+    private let line: CGFloat = 2
+
+    var body: some View {
+        // The tab moves to the other side of the line at the very edge.
+        let right = position < tab ? true : position > width - tab ? false : pointsRight
+        let x = min(max(position, line / 2), width - line / 2)
+        if position > -1, position < width + 1 {
+            ZStack(alignment: right ? .leading : .trailing) {
+                Rectangle().fill(color).frame(width: line)
+                UnevenRoundedRectangle(
+                    topLeadingRadius: right ? 0 : 4, bottomLeadingRadius: right ? 0 : 4,
+                    bottomTrailingRadius: right ? 4 : 0, topTrailingRadius: right ? 4 : 0
+                )
+                .fill(color)
+                .frame(width: tab, height: 30)
+                .overlay {
+                    HStack(spacing: 2) {
+                        ForEach(0..<2, id: \.self) { _ in
+                            Capsule().fill(Color.flatWindow.opacity(0.75)).frame(width: 1, height: 12)
+                        }
+                    }
+                }
+            }
+            .frame(width: tab)
+            .frame(maxHeight: .infinity)
+            .offset(x: right ? x - line / 2 : x + line / 2 - tab)
+            .allowsHitTesting(false)
+        }
+    }
+}
+
 /// The playhead over the waveform while the take plays, with the part still
 /// to come dimmed. Its own view, so only it redraws as the take plays.
 private struct Playhead: View {
     @Environment(RecorderModel.self) private var model
     let take: Take
-    /// Where the waveform starts, and how long it is, in seconds of the take.
-    let origin: Double
-    let span: Double
+    /// The part of the recording the waveform shows, in seconds.
+    let shown: ClosedRange<Double>
+    /// Called when it plays past the end of what's shown.
+    let leaves: (Double) -> Void
 
     var body: some View {
-        if let time = model.playhead(for: take) {
-            GeometryReader { geometry in
+        let time = model.playhead(for: take)
+        GeometryReader { geometry in
+            if let time {
                 let width = geometry.size.width
-                let x = min(max(CGFloat((time - origin) / span) * width, 0), width)
+                let x = min(max(CGFloat((time - shown.lowerBound) / max(shown.upperBound - shown.lowerBound, 0.001)) * width, 0), width)
                 ZStack(alignment: .topLeading) {
                     Rectangle()
                         .fill(Color.flatWindow.opacity(0.45))
                         .frame(width: max(0, width - x))
                         .offset(x: x)
-                    Rectangle()
-                        .fill(Color.flatRecord)
-                        .frame(width: 1.5)
-                        .offset(x: x - 0.75)
+                    if shown.contains(time) {
+                        Rectangle()
+                            .fill(Color.flatRecord)
+                            .frame(width: 1.5)
+                            .offset(x: x - 0.75)
+                    }
                 }
             }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onChange(of: time) { old, new in
+            if let old, let new, shown.contains(old), new > shown.upperBound, new - old < 1 { leaves(new) }
         }
     }
 }

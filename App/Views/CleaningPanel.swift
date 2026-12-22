@@ -47,11 +47,12 @@ private struct TakeCleaningPanel: View {
         PaneSize.range(from: PaneSize.soundMin, in: panel.width, leaving: PaneSize.wordsMin + 1)
     }
 
-    /// The waveform's own ruler, padding and hairlines come to about 60.
+    /// The waveform's own ruler, padding and hairlines come to about 60, and
+    /// then there's its bar.
     private var waveformRange: ClosedRange<CGFloat> {
         PaneSize.range(
             from: PaneSize.waveformMin, in: panel.height,
-            leaving: headerHeight + footerHeight + 60 + PaneSize.pageMin
+            leaving: headerHeight + footerHeight + 60 + TrimSection.barHeight + PaneSize.pageMin
         )
     }
 
@@ -64,7 +65,7 @@ private struct TakeCleaningPanel: View {
                 header
                     .padding(.bottom, 14)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
-                TrimSection(take: take, showsControls: false, showsWords: false, height: waveform)
+                TrimSection(take: take, height: waveform)
             }
             .padding(.horizontal, 20)
             .padding(.top, 18)
@@ -109,24 +110,17 @@ private struct TakeCleaningPanel: View {
     /// The edits and the words, then the sound when there's no room beside
     /// them, then how the recording came out.
     private var main: some View {
-        ScrollViewReader { scroll in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    EditSection(take: take)
-                    if !isWide {
-                        Hairline().padding(.top, 16)
-                        sound
-                    }
-                    DetailsSection(take: take, compare: compare)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                EditSection(take: take)
+                if !isWide {
+                    Hairline().padding(.top, 16)
+                    sound
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 12)
+                DetailsSection(take: take, compare: compare)
             }
-            // A change opened from the waveform may be out of sight below.
-            .onChange(of: transcripts.focused) { _, focused in
-                guard focused != nil else { return }
-                Task { withAnimation { scroll.scrollTo(EditSection.changeEditorID) } }
-            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 12)
         }
     }
 
