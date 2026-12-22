@@ -124,9 +124,9 @@ private struct ScriptEditor: View {
                     }
 
                 if !script.script.names.isEmpty {
-                    heading("Take names", detail: "Each take is called this, with the person's name in place of {name}.") { EmptyView() }
+                    heading("Recording names", detail: "Each recording is called this, with the person's name in place of {name}.") { EmptyView() }
                         .padding(.top, 20)
-                    TextField("Take name", text: Binding(get: { script.script.takeName }, set: { script.script.takeName = $0 }))
+                    TextField("Recording name", text: Binding(get: { script.script.takeName }, set: { script.script.takeName = $0 }))
                         .textFieldStyle(.roundedBorder)
                     if let first = script.script.names.first {
                         Text("For example “\(script.script.takeName(for: first))”")
@@ -155,10 +155,10 @@ private struct ScriptEditor: View {
         let count = script.script.names.count
         if count == 0 {
             return script.script.usesNames
-                ? "One per line, or import a CSV. Each name gets its own take."
+                ? "One per line, or import a CSV. Each name gets its own recording."
                 : "Optional: add {name} to the script, then the names to read it for."
         }
-        return count == 1 ? "1 name: one take for them." : "\(count) names: one take each, in order."
+        return count == 1 ? "1 name: one recording for them." : "\(count) names: one recording each, in order."
     }
 
     private func heading<Accessory: View>(_ title: String, detail: String, @ViewBuilder accessory: () -> Accessory) -> some View {
@@ -209,7 +209,7 @@ private struct Prompter: View {
                     .help("Previous name")
                 VStack(alignment: .leading, spacing: 1) {
                     Text("For \(name)").font(.flatHeading).foregroundStyle(Color.flatInk)
-                    Text("\(script.nameIndex + 1) of \(script.script.names.count) · the take will be “\(script.takeName ?? name)”")
+                    Text("\(script.nameIndex + 1) of \(script.script.names.count) · the recording will be “\(script.takeName ?? name)”")
                         .font(.flatMeta).foregroundStyle(Color.flatInk2)
                 }
                 Button { script.moveName(by: 1) } label: { Image(systemName: "chevron.right") }

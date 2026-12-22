@@ -11,7 +11,7 @@ struct ScriptCheckSection: View {
             if model.checkingScript.contains(take.id) {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.mini)
-                    Text("Comparing the take with the script…")
+                    Text("Comparing the recording with the script…")
                 }
                 .font(.flatMeta)
                 .foregroundStyle(Color.flatInk2)

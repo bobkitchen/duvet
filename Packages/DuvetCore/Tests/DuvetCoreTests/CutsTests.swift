@@ -279,7 +279,10 @@ struct PauseFinderTests {
 @Suite("Tidy up")
 struct TidyTests {
     static let rate = 16_000.0
-    static func noise(_ s: Double, _ amp: Float) -> [Float] { (0..<Int(s * rate)).map { _ in Float.random(in: -amp...amp) } }
+    static func noise(_ s: Double, _ amp: Float) -> [Float] {
+        var random = SeededNoise()
+        return (0..<Int(s * rate)).map { _ in Float.random(in: -amp...amp, using: &random) }
+    }
     static func voice(_ s: Double) -> [Float] { (0..<Int(s * rate)).map { Float(sin(Double($0) * 0.07)) * 0.3 } }
     static func word(_ text: String, _ start: Double, _ end: Double) -> WordCheck.Word {
         WordCheck.Word(text: text, start: start, end: end)
@@ -299,8 +302,9 @@ struct TidyTests {
         let kinds = found.map(\.kind)
         #expect(kinds == [.pause, .fumble, .breath, .pause], "\(found)")
         guard kinds.count == 4 else { return }
-        // After a full stop, 0.6 s of the 1.2 s pause stays.
-        #expect(abs((found[0].end - found[0].start) - 0.6) < 0.08, "\(found)")
+        // After a full stop, 0.6 s of the 1.2 s pause stays, give or take the
+        // 60 ms each edge may move to the quietest moment.
+        #expect(abs((found[0].end - found[0].start) - 0.6) < 0.121, "\(found)")
         #expect(abs(found[0].span - 1.2) < 0.06)
         #expect(found[1].start > 5.7 && found[1].end < 6.6)
         #expect(found[2].start > 6.3 && found[2].end < 7.2)

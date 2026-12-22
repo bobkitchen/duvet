@@ -76,7 +76,7 @@ private extension CGFloat {
 /// small window shows less without forgetting it.
 enum PaneSize {
     static let takes: CGFloat = 300
-    static let takesMin: CGFloat = 180
+    static let takesMin: CGFloat = 190
     static let editorMin: CGFloat = 460
     static let waveform: CGFloat = 96
     static let waveformMin: CGFloat = 56

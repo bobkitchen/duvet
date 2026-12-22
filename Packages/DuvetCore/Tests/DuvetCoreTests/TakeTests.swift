@@ -5,12 +5,14 @@ import Testing
 @Suite("Take naming")
 struct TakeNamingTests {
     @Test func defaultNames() {
-        #expect(TakeNaming.defaultName(number: 1) == "Take 1")
+        #expect(TakeNaming.defaultName(number: 1) == "Recording 1")
     }
 
     @Test func nextNumberIgnoresRenamedTakes() {
         #expect(TakeNaming.nextNumber(existingNames: []) == 1)
-        #expect(TakeNaming.nextNumber(existingNames: ["Take 1", "Take 4", "Thanks Margaret", "Take x"]) == 5)
+        #expect(TakeNaming.nextNumber(existingNames: ["Recording 1", "Recording 4", "Thanks Margaret", "Recording x"]) == 5)
+        // Named before "Take N" became "Recording N".
+        #expect(TakeNaming.nextNumber(existingNames: ["Recording 1", "Take 6"]) == 7)
     }
 
     @Test func fileNamesAreDateStampedAndColonFree() {
@@ -74,10 +76,10 @@ struct TakeStoreTests {
     @Test func takesAreNumberedAndListedNewestFirst() throws {
         let first = try record(at: Date(timeIntervalSince1970: 1_000_000))
         let second = try record(at: Date(timeIntervalSince1970: 2_000_000))
-        #expect(first.name == "Take 1")
-        #expect(second.name == "Take 2")
+        #expect(first.name == "Recording 1")
+        #expect(second.name == "Recording 2")
         let listed = try store.list()
-        #expect(listed.map(\.name) == ["Take 2", "Take 1"])
+        #expect(listed.map(\.name) == ["Recording 2", "Recording 1"])
         #expect(listed.first?.roomTone?.frameCount == 144_000)
         #expect(listed.first?.duration == 5)
     }

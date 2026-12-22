@@ -90,7 +90,7 @@ struct EditSection: View {
     private var startCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Tidy up this take")
+                Text("Tidy up this recording")
                     .font(.flatHeading)
                     .foregroundStyle(Color.flatInk)
                 note("Finds ums, fumbles, retakes and long pauses, and shows you each one. Nothing is removed until you say so.")
@@ -435,7 +435,7 @@ struct EditSection: View {
                     }
                 }
             case .unavailable:
-                note("The words couldn't be transcribed for this take, so Tidy Up can only shorten its pauses.")
+                note("The words couldn't be transcribed for this recording, so Tidy Up can only shorten its pauses.")
             case .ready:
                 if let selection { selectionCard(selection) }
                 WordLane(take: take, duration: max(take.duration ?? 0, 0.01), kept: TranscriptStore.keptRange(of: take), editing: true)

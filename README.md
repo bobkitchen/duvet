@@ -2,11 +2,11 @@
 
 A free, open-source Mac app that records voice messages and cleans them in one place: background noise out, room boom gone, level set, ready to send.
 
-Status: early. The recorder (M1) works, and every take is cleaned by itself, on device: two sliders set how much background noise and room sound to take out, and changes are heard as they're made. Under Fine-tune are evenness, boominess, "s" sounds, loudness and quality. Fast quality (DeepFilterNet 3) is ready in seconds; Best quality (NVIDIA's RE-USE, a one-time download from Hugging Face) also removes room sound, and takes over when it's ready. The result is a level-matched WAV and an .m4a ready to send. A Result/Original switch compares the two while playing, and a word check transcribes the take and the result on device and points out any words that differ.
+Status: early. The recorder (M1) works, and every recording is cleaned by itself, on device: two sliders set how much background noise and room sound to take out, and changes are heard as they're made. Under Fine-tune are evenness, boominess, "s" sounds, loudness and quality. Fast quality (DeepFilterNet 3) is ready in seconds; Best quality (NVIDIA's RE-USE, a one-time download from Hugging Face) also removes room sound, and recordings over when it's ready. The result is a level-matched WAV and an .m4a ready to send. A Result/Original switch compares the two while playing, and a word check transcribes the recording and the result on device and points out any words that differ.
 
 ## What it will do
 
-- **Record** at 48 kHz with a level meter, a list of takes, and a short room-tone capture before each take.
+- **Record** at 48 kHz with a level meter, a list of recordings, and a short room-tone capture before each recording.
 - **Clean** with one button. A filter chain fixes the boom and evens out the level, and a small on-device AI model removes background noise.
 - **Stay simple.** Two sliders do most of the work, and everything else is tucked under Fine-tune. There is nothing to apply: what you hear is what you export.
 - **Keep your words.** Both styles clean your voice; they never rebuild it, and a word check flags anything that changed.
@@ -62,7 +62,7 @@ Before the first run, set your signing team: Xcode needs it to sign the sandboxe
 DEVELOPMENT_TEAM = ABCDE12345
 ```
 
-If you build your own copy under a different team, change the bundle id `com.bobkitchen.duvet` in `project.yml` to your own. Then pick the Duvet scheme and press Run. Takes are saved in `~/Music/Duvet`.
+If you build your own copy under a different team, change the bundle id `com.bobkitchen.duvet` in `project.yml` to your own. Then pick the Duvet scheme and press Run. Recordings are saved in `~/Music/Duvet`.
 
 The pure logic lives in `Packages/DuvetCore` and has its own tests: press ⌘U in Xcode, or run `swift test` in that folder. It includes the Natural cleaning chain, which you can try on any WAV without the app:
 
@@ -71,13 +71,13 @@ cd Packages/DuvetCore
 swift run -c release duvet-clean in.wav out.wav --start-seconds 3   # skip 3 s of room tone
 ```
 
-Cleaned copies are saved in `~/Music/Duvet/Cleaned`; the takes themselves are never changed.
+Cleaned copies are saved in `~/Music/Duvet/Cleaned`; the recordings themselves are never changed.
 
-To check a build end to end, run the hidden self-test. It records 5 seconds from the default input (room tone included), saves the take, prints its path and quits. Launch it with `open` so macOS asks for the microphone on Duvet's behalf rather than your terminal's:
+To check a build end to end, run the hidden self-test. It records 5 seconds from the default input (room tone included), saves the recording, prints its path and quits. Launch it with `open` so macOS asks for the microphone on Duvet's behalf rather than your terminal's:
 
 ```sh
 open -W --stdout /tmp/duvet-self-test.txt Duvet.app --args --self-test
-cat /tmp/duvet-self-test.txt   # SELF-TEST OK <path to the take>
+cat /tmp/duvet-self-test.txt   # SELF-TEST OK <path to the recording>
 ```
 
 

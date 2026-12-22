@@ -41,7 +41,7 @@ enum AssistantMedia {
         var errorDescription: String? {
             switch self {
             case .unreadable: "The audio file couldn't be read."
-            case .empty: "That part of the take is empty."
+            case .empty: "That part of the recording is empty."
             }
         }
     }

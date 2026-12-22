@@ -15,7 +15,7 @@ struct CompareWindow: View {
                 ContentUnavailableView(
                     "Nothing to Compare",
                     systemImage: "square.split.2x1",
-                    description: Text("Choose Compare in a take's … menu.")
+                    description: Text("Choose Compare in a recording's … menu.")
                 )
                 .frame(width: 480, height: 260)
             }
@@ -46,7 +46,7 @@ struct CompareView: View {
                 ProgressView()
                     .frame(maxWidth: .infinity, minHeight: 150)
             case .failed(let message):
-                ContentUnavailableView("Couldn't Load the Take", systemImage: "exclamationmark.triangle", description: Text(message))
+                ContentUnavailableView("Couldn't Load the Recording", systemImage: "exclamationmark.triangle", description: Text(message))
                     .frame(minHeight: 150)
             case .ready:
                 waveforms
@@ -85,7 +85,7 @@ struct CompareView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
-                .help("Switch between the original and the cleaned take without losing your place (B or A)")
+                .help("Switch between the original and the result without losing your place (B or A)")
 
                 // Hidden shortcuts for the toggle.
                 Button("Before") { player.showsBefore = true }

@@ -172,7 +172,7 @@ struct ExportTests {
     @Test func fileNamesAreReadableAndUnique() {
         #expect(ExportNaming.fileName(takeName: "Take 3", part: .cleaned, fileExtension: "wav") == "Take 3.wav")
         #expect(ExportNaming.fileName(takeName: "A/B: test", part: .original, fileExtension: "aif") == "A-B- test – Original.aif")
-        #expect(ExportNaming.fileName(takeName: "  ", part: .unmastered, fileExtension: "flac") == "Take – Before Loudness.flac")
+        #expect(ExportNaming.fileName(takeName: "  ", part: .unmastered, fileExtension: "flac") == "Recording – Before Loudness.flac")
         #expect(ExportNaming.stemFileName(takeName: "Take 3", stem: .voice) == "Take 3 – Stem 2 Voice.wav")
         let existing: Set = ["Take 3 – Original.wav", "take 3 – original 2.WAV"]
         #expect(ExportNaming.unique("Take 3 – Original.wav", existing: existing) == "Take 3 – Original 3.wav")
@@ -210,9 +210,16 @@ struct ExportTests {
         #expect(Loudness.truePeakDB(raw) <= -1 + 0.05)
         let lufs = Loudness.integratedLUFS(raw, sampleRate: rate)
         #expect(lufs < -18, "stays near the working level, not the −16 target: \(lufs)")
-        // Uncompressed audio keeps more of its peaks relative to its loudness.
-        let crest = { (x: [Float]) in Loudness.truePeakDB(x) - Loudness.integratedLUFS(x, sampleRate: rate) }
-        #expect(crest(raw) > crest(mastered))
+
+        // Quiet and loud passages stay further apart without compression.
+        let uneven = fixtureTake(level: 0.04) + fixtureTake(level: 0.2, roomToneSeconds: 0)
+        let (rawUneven, _) = try NaturalChain.render(uneven, sampleRate: rate, startFrame: start, settings: settings)
+        let (masteredUneven, _) = try NaturalChain.render(uneven, sampleRate: rate, startFrame: start)
+        let gap = { (x: [Float]) in
+            Loudness.integratedLUFS(Array(x.suffix(x.count / 2)), sampleRate: rate)
+                - Loudness.integratedLUFS(Array(x.prefix(x.count / 2)), sampleRate: rate)
+        }
+        #expect(gap(rawUneven) > gap(masteredUneven) + 1, "\(gap(rawUneven)) and \(gap(masteredUneven))")
     }
 
     @Test func masteringDecodesAsOnWhenMissing() throws {

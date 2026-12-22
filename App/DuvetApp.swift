@@ -22,7 +22,7 @@ struct DuvetApp: App {
             }
             CommandGroup(replacing: .newItem) {}
             CommandGroup(after: .newItem) {
-                Button("Open Takes Folder") { appDelegate.model.openTakesFolder() }
+                Button("Open Recordings Folder") { appDelegate.model.openTakesFolder() }
                     .keyboardShortcut("o", modifiers: [.command, .shift])
             }
             CommandGroup(replacing: .importExport) {

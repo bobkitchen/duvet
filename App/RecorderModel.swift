@@ -386,7 +386,7 @@ final class RecorderModel {
         refreshDevices()
         if wasRecording {
             notice = Notice(title: "Recording stopped because the microphone changed",
-                            detail: "What you recorded up to then is saved as a take.")
+                            detail: "What you recorded up to then is saved.")
         } else if wasCountingDown {
             notice = Notice(title: "Recording didn't start because the microphone changed",
                             detail: "Press Record to try again.")
@@ -605,7 +605,7 @@ final class RecorderModel {
     /// Gives other takes the settings `options`, with one undo for them all.
     func useOptions(_ options: CleanOptions, for ids: Set<UUID>) {
         setOptions(Dictionary(uniqueKeysWithValues: ids.map { ($0, options) }))
-        undoManager?.setActionName("Use Sound on Other Takes")
+        undoManager?.setActionName("Use Sound on Other Recordings")
     }
 
     private func setOptions(_ wanted: [UUID: CleanOptions]) {
@@ -820,7 +820,7 @@ final class RecorderModel {
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.prompt = "Import"
-        panel.message = "Choose audio or video files to add as takes. The files themselves aren't changed."
+        panel.message = "Choose audio or video files to add as recordings. The files themselves aren't changed."
         guard panel.runModal() == .OK else { return }
         let urls = panel.urls
         Task { await importFiles(urls) }
@@ -1153,7 +1153,7 @@ final class RecorderModel {
                         UserDefaults.standard.set(Date.now.timeIntervalSince(started) / duration, forKey: Self.improveRateKey)
                     }
                 } catch {
-                    cannotImprove[next] = "Best quality didn\u{2019}t work for this take: \(error.localizedDescription)"
+                    cannotImprove[next] = "Best quality didn\u{2019}t work for this recording: \(error.localizedDescription)"
                     resultProblem[next] = cannotImprove[next]
                 }
                 improving[next] = nil
@@ -1701,7 +1701,7 @@ final class RecorderModel {
                 try? FileManager.default.moveItem(at: file.url, to: target)
             }
         } catch TakeStore.StoreError.invalidName {
-            errorMessage = "A take needs a name."
+            errorMessage = "A recording needs a name."
         } catch {
             fail(error)
         }
@@ -1782,14 +1782,14 @@ final class RecorderModel {
         await startTake()
         guard let url = pending?.url else {
             let reason = permission == .granted ? errorMessage : "Microphone access was not granted."
-            throw SelfTestError(errorDescription: reason ?? "The take did not start.")
+            throw SelfTestError(errorDescription: reason ?? "The recording did not start.")
         }
         try? await Task.sleep(for: .seconds(seconds))
         stopTake()
 
         if let errorMessage { throw SelfTestError(errorDescription: errorMessage) }
         guard takes.contains(where: { $0.fileName == url.lastPathComponent }) else {
-            throw SelfTestError(errorDescription: "The take was not saved.")
+            throw SelfTestError(errorDescription: "The recording was not saved.")
         }
         return url.resolvingSymlinksInPath()
     }

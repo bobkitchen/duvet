@@ -274,11 +274,11 @@ struct AssistantSnapshot: Equatable {
         var out = Changes()
         if phase != old.phase { out.events.append("Recorder: \(phase)") }
         for id in order where old.takes[id] == nil {
-            out.events.append("New take: “\(takes[id]?.name ?? "")”")
+            out.events.append("New recording: “\(takes[id]?.name ?? "")”")
             out.takesChanged = true
         }
         for id in old.order where takes[id] == nil {
-            out.events.append("Take removed: “\(old.takes[id]?.name ?? "")”")
+            out.events.append("Recording removed: “\(old.takes[id]?.name ?? "")”")
             out.takesChanged = true
         }
         for id in order {
@@ -296,7 +296,7 @@ struct AssistantSnapshot: Equatable {
         }
         if selected != old.selected {
             let name = selected.flatMap { takes[$0]?.name }
-            out.events.append(name.map { "Selected “\($0)”" } ?? "No take selected")
+            out.events.append(name.map { "Selected “\($0)”" } ?? "No recording selected")
         }
         if playing != old.playing { out.events.append(playing.map { "Playing \($0)" } ?? "Playback stopped") }
         for job in busy where !old.busy.contains(job) { out.events.append("Started: \(job)") }
