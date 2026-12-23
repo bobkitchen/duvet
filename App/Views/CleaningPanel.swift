@@ -227,8 +227,8 @@ private struct ResultFooter: View {
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 16) {
-                status
-                Spacer(minLength: 0)
+                // Messages come and go: they wrap, and never move the buttons.
+                status.frame(idealWidth: 220, maxWidth: .infinity, alignment: .leading)
                 buttons
             }
             VStack(alignment: .leading, spacing: 10) {
@@ -277,7 +277,7 @@ private struct ResultFooter: View {
     }
 }
 
-/// How the take's cleaned copy stands, in a line.
+/// Where Duvet says what it's doing and what a setting did.
 private struct ResultStatus: View {
     @Environment(RecorderModel.self) private var model
     let take: Take
@@ -292,16 +292,34 @@ private struct ResultStatus: View {
                     .font(.flatMeta)
                     .foregroundStyle(Color.flatInk2)
                     .fixedSize(horizontal: false, vertical: true)
+                if isMissed {
+                    Button("Hear Result") { model.hears = .result }
+                        .buttonStyle(.flat)
+                        .controlSize(.small)
+                        .help("Original is the sound as recorded, so sound settings don't change it")
+                }
             }
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: isMissed ? .contain : .combine)
         }
     }
+
+    /// A setting was changed while listening to Original, which it can't change.
+    private var isMissed: Bool { model.hears == .original && model.lastChange[take.id] != nil }
 
     private func parts(now: Date) -> (String, String?, Color) {
         if let problem = model.resultProblem[take.id] {
             return (model.isCleaned(take) ? "Playing the quick version" : "Couldn't clean this recording", problem, .flatWarn)
         }
         guard model.isCleaned(take) else { return ("Getting it ready…", nil, .flatInk3.opacity(0.6)) }
+        if let change = model.changeUnderWay(for: take) { return ("Updating", "\(change.title)…", .flatInk3.opacity(0.6)) }
+        if model.cleaning.contains(take.id) {
+            return ("Updating", model.cleanedByOlderVersion(take) ? "using this version's better sound…" : "the sound…", .flatInk3.opacity(0.6))
+        }
+        if let change = model.lastChange[take.id], let outcome = model.outcome(of: change, for: take),
+           !model.checkingWords.contains(take.id), model.wordCheck(for: take) == nil {
+            let wait = model.improving[take.id] == nil ? "" : ". Better quality \(Self.wait(model.improveSecondsLeft(take, now: now)))"
+            return (change.title, isMissed ? "\(outcome). You're hearing Original" : outcome + wait, .flatGood)
+        }
         if model.improving[take.id] != nil {
             return ("Ready to play", "better quality \(Self.wait(model.improveSecondsLeft(take, now: now)))", .flatGood)
         }

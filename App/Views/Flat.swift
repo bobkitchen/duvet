@@ -1,4 +1,5 @@
 import AppKit
+import DuvetCore
 import SwiftUI
 
 // The flat look Duvet shares with WhoNext (its build 127, "without the
@@ -183,6 +184,7 @@ struct FlatSegmentedPicker<Value: Hashable>: View {
     let title: (Value) -> String
     @Namespace private var thumb
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.applying) private var applying
 
     var body: some View {
         HStack(spacing: 2) {
@@ -191,11 +193,16 @@ struct FlatSegmentedPicker<Value: Hashable>: View {
                 Button {
                     selection = option
                 } label: {
-                    Text(title(option))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(isSelected ? Color.flatInk : Color.flatInk2)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 22)
+                    ApplyLook(progress: isSelected ? applying : nil) { look in
+                        Text(title(option))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(isSelected ? Color.flatInk : Color.flatInk2)
+                            .opacity(1 - look.tick)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 22)
+                            .background { ApplyFill(look: look).clipShape(.rect(cornerRadius: 6)) }
+                            .overlay { ApplyTick(look: look) }
+                    }
                         .background {
                             if isSelected {
                                 RoundedRectangle(cornerRadius: 6)
@@ -226,21 +233,35 @@ struct FlatSegmentedPicker<Value: Hashable>: View {
 /// A small switch filled with ink when on.
 struct FlatSwitchStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
+        FlatSwitchBody(configuration: configuration)
+    }
+}
+
+private struct FlatSwitchBody: View {
+    let configuration: ToggleStyleConfiguration
+    @Environment(\.applying) private var applying
+
+    var body: some View {
         Button {
             configuration.isOn.toggle()
         } label: {
             HStack(spacing: 8) {
                 configuration.label
                 Spacer(minLength: 0)
-                Capsule()
-                    .fill(configuration.isOn ? Color.flatPrimary : Color.flatFillPressed)
-                    .frame(width: 30, height: 18)
-                    .overlay(alignment: configuration.isOn ? .trailing : .leading) {
-                        Circle()
-                            .fill(configuration.isOn ? Color.flatPrimaryText : Color.flatThumb)
-                            .shadow(color: .black.opacity(0.14), radius: 1, y: 1)
-                            .padding(2)
-                    }
+                ApplyLook(progress: applying) { look in
+                    Capsule()
+                        .fill(configuration.isOn ? Color.flatPrimary : Color.flatFillPressed)
+                        .overlay { ApplyFill(look: look).clipShape(.capsule) }
+                        .overlay(alignment: configuration.isOn ? .trailing : .leading) {
+                            Circle()
+                                .fill(configuration.isOn ? Color.flatPrimaryText : Color.flatThumb)
+                                .shadow(color: .black.opacity(0.14), radius: 1, y: 1)
+                                .padding(2)
+                                .opacity(1 - look.tick)
+                        }
+                        .overlay { ApplyTick(look: look, size: 10) }
+                }
+                .frame(width: 30, height: 18)
                     .animation(.snappy(duration: 0.15), value: configuration.isOn)
             }
             .contentShape(.rect)

@@ -10,6 +10,10 @@ import Foundation
 /// brought to a working level of −23 LUFS, and each dynamic stage measures
 /// its own band over the parts where someone is speaking.
 public enum NaturalChain {
+    /// Goes up when the same settings start to sound different, so copies
+    /// made before are made again. 2: the boom cut follows the voice.
+    public static let version = 2
+
     public struct Settings: Sendable, Equatable, Codable {
         public var highPassHz: Double = 80
         public var deplosive = true
@@ -98,6 +102,12 @@ public enum NaturalChain {
         /// or without at least a second of room tone.
         public var roomToneBeforeDB: Double?
         public var roomToneAfterDB: Double?
+        /// Where the voice boomed and how much was cut there. Nil if nothing was.
+        public var boomHz: Double?
+        public var boomCutDB: Double?
+        /// How much a harsh voice was turned down, leaving out what Tone
+        /// took. Nil if it wasn't harsh.
+        public var harshCutDB: Double?
         /// False if the target couldn't be reached within `maxGainDB` and
         /// `maxLimitingDB` (a very quiet or very peaky take).
         public var reachedTarget: Bool
@@ -136,8 +146,10 @@ public enum NaturalChain {
     /// Turns down 3–6 kHz until the voice is no brighter than usual, by at
     /// most `most` dB, and by `further` dB after that. With nothing further, a
     /// voice that isn't bright is left exactly as it was.
-    static func soften(_ x: inout [Float], at speech: Loudness.Measurement, sampleRate: Double, atMost most: Double, further: Double = 0) {
-        guard let excess = excessBrightness(x, at: speech, sampleRate: sampleRate), excess > 0.5 || further > 0 else { return }
+    /// Gives back how much of that was for being harsh; nil if it wasn't.
+    @discardableResult
+    static func soften(_ x: inout [Float], at speech: Loudness.Measurement, sampleRate: Double, atMost most: Double, further: Double = 0) -> Double? {
+        guard let excess = excessBrightness(x, at: speech, sampleRate: sampleRate), excess > 0.5 || further > 0 else { return nil }
         let wanted = min(max(0, excess), most) + further
         var cut = wanted, result = x
         // The filter takes a little less off the band than its peak, so
@@ -154,6 +166,7 @@ public enum NaturalChain {
             cut = min(max(0, cut + missing), wanted * 1.5)
         }
         x = result
+        return excess > 0.5 && most > 0 ? min(excess, most) : nil
     }
 
     /// RMS level of the room tone in `x[0..<end]`, leaving out its first and
@@ -290,9 +303,12 @@ public enum NaturalChain {
             stage.process(&x, sampleRate: sampleRate)
         }
 
+        var boomHz: Double?, boomCutDB: Double?, harshCutDB: Double?
         if settings.boomCutDB > 0, let spectrum = Boom.spectrum(x, at: speech),
            var boom = Boom.cut(for: spectrum, sampleRate: sampleRate, atMost: settings.boomCutDB, further: settings.boomFurtherDB) {
             boom.filter.process(&x)
+            boomHz = boom.hump.frequency
+            boomCutDB = -boom.filter.magnitudeDB(at: boom.hump.frequency, sampleRate: sampleRate)
             if settings.dynamicBoomMaxDB > 0 {
                 let lows = Biquad.bandPass(frequency: boom.hump.frequency, q: 1.4, sampleRate: sampleRate)
                 var stage = DynamicBand(
@@ -319,7 +335,7 @@ public enum NaturalChain {
         }
 
         if settings.mastering, settings.harshMaxDB > 0 || settings.softerDB > 0 {
-            soften(&x, at: speech, sampleRate: sampleRate, atMost: settings.harshMaxDB, further: settings.softerDB)
+            harshCutDB = soften(&x, at: speech, sampleRate: sampleRate, atMost: settings.harshMaxDB, further: settings.softerDB)
         }
 
         if settings.presenceDB != 0 {
@@ -359,6 +375,9 @@ public enum NaturalChain {
             denoised: denoised,
             roomToneBeforeDB: roomToneBeforeDB.map { $0 + stepDB },
             roomToneAfterDB: roomToneAfterDB.map { $0 + stepDB },
+            boomHz: boomHz,
+            boomCutDB: boomCutDB,
+            harshCutDB: harshCutDB,
             reachedTarget: reachedTarget
         )
         return (x, report)
@@ -409,6 +428,9 @@ extension NaturalChain.Report {
             denoised: try c.decodeIfPresent(Bool.self, forKey: .denoised) ?? false,
             roomToneBeforeDB: try c.decodeIfPresent(Double.self, forKey: .roomToneBeforeDB),
             roomToneAfterDB: try c.decodeIfPresent(Double.self, forKey: .roomToneAfterDB),
+            boomHz: try c.decodeIfPresent(Double.self, forKey: .boomHz),
+            boomCutDB: try c.decodeIfPresent(Double.self, forKey: .boomCutDB),
+            harshCutDB: try c.decodeIfPresent(Double.self, forKey: .harshCutDB),
             reachedTarget: try c.decode(Bool.self, forKey: .reachedTarget)
         )
     }

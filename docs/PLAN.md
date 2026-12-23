@@ -58,6 +58,8 @@ Tested with fixture signals: measured loudness and peak must land on target. Lou
 
 *Status: built. A Cleaning Settings popover above the takes list holds every control; Style has only Natural until M5. The settings map onto the chain in `DuvetCore/CleanOptions.swift`, are saved in UserDefaults, and are written next to each cleaned copy as `<name> (Natural).json`, so a take cleaned with different settings shows a Clean Again button. Compare opens its own window (so it never blocks quitting) with Before and After waveforms, a shared playhead, click to seek, ±5 s skip and B/A keys. Both sides play in sync and the louder one is turned down to match, so the switch compares cleaning rather than level.*
 
+*Showing that a setting took effect: the control that was changed fills green from the left while the sound is worked out, shows a white tick when it's really ready, then goes back (`ApplyProgress`, `App/Views/ApplyFill.swift`). The bottom left says what the setting did, from the chain's own measurements (`SoundChange`). Recordings cleaned by a version with an older `NaturalChain.version` are cleaned again when opened: raise it whenever the same settings would sound different.*
+
 ### M5 — Studio style and word check
 - Sidon through Core ML, blended against the denoised signal (not the raw take, to avoid a hollow sound).
 - Word check: transcribe before and after on-device with Apple SpeechAnalyzer, then highlight words that differ. On automatically for Studio.
