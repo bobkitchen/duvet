@@ -498,6 +498,7 @@ final class RecorderModel {
         didSet {
             guard selectedTakeID != oldValue, let selectedTake else { return }
             hears = .result
+            lastChange.removeAll()
             updateResult(for: selectedTake)
         }
     }
@@ -582,6 +583,7 @@ final class RecorderModel {
             registerUndo("Sound Settings", for: take) { $0.setOptions(previous, for: $1) }
         }
         lastOptionsEdit = isUndoingOrRedoing ? nil : (take.id, now)
+        if let change = SoundChange(from: previous, to: options) { showApplying(change, for: take) }
         updateResult(for: take)
     }
 
@@ -589,7 +591,10 @@ final class RecorderModel {
     private func want(_ options: CleanOptions, for take: Take) {
         // Asked for again, so worth another try.
         if options.style == .clean, self.options(for: take).style != .clean { cannotImprove[take.id] = nil }
-        pendingOptions[take.fileName] = isCleaned(take) && options == appliedOptions(for: take) ? nil : options
+        // While a render is under way, changing back has to be noted too: the
+        // render would otherwise bring back the settings it was started with.
+        let isApplied = isCleaned(take) && options == appliedOptions(for: take) && resultTasks[take.id] == nil
+        pendingOptions[take.fileName] = isApplied ? nil : options
     }
 
     /// Puts the take's sound settings back to how they start. The quality
@@ -705,7 +710,14 @@ final class RecorderModel {
     /// changed since, so cleaning again would give a different result.
     func cleanedWithOtherSettings(_ take: Take) -> Bool {
         isCleaned(take) && (pendingOptions[take.fileName] != nil || trimChangedSinceCleaning(take)
-            || soundsChangedSinceCleaning(take) || cutsChangedSinceCleaning(take))
+            || soundsChangedSinceCleaning(take) || cutsChangedSinceCleaning(take) || cleanedByOlderVersion(take))
+    }
+
+    /// True if the cleaned copy is from a version of Duvet whose settings
+    /// sounded different. It's made again when the recording is opened.
+    func cleanedByOlderVersion(_ take: Take) -> Bool {
+        guard let info = cleanedInfo[take.fileName] else { return false }
+        return (info?.madeByVersion ?? 1) < NaturalChain.version
     }
 
     /// True if sounds have been set to Remove or Keep since the take was
@@ -1012,6 +1024,55 @@ final class RecorderModel {
         folder.appendingPathComponent(cleanedBaseName(forFileName: fileName, style: style) + "." + fileExtension)
     }
 
+    // MARK: Showing that a setting took effect
+
+    /// The setting each take is taking on, until its control is itself again.
+    private var applying: [UUID: (change: SoundChange, progress: ApplyProgress)] = [:]
+    /// The last setting changed on a take since it was opened, once it's
+    /// been heard: what it did stays under the page.
+    private(set) var lastChange: [UUID: SoundChange] = [:]
+    /// How long each take's last render took, to go by for the next.
+    @ObservationIgnored private var renderSeconds: [UUID: Double] = [:]
+
+    func progress(of change: SoundChange, for take: Take) -> ApplyProgress? {
+        guard let now = applying[take.id], now.change == change else { return nil }
+        return now.progress
+    }
+
+    /// The setting that's being worked out, if any.
+    func changeUnderWay(for take: Take) -> SoundChange? {
+        guard let now = applying[take.id], now.progress.finishedAt == nil else { return nil }
+        return now.change
+    }
+
+    /// What the last setting did to the take, in its own words.
+    func outcome(of change: SoundChange, for take: Take) -> String? {
+        guard let info = cleanedInfo[take.fileName] ?? nil else { return nil }
+        return change.outcome(options: info.options, report: info.report)
+    }
+
+    private func showApplying(_ change: SoundChange, for take: Take) {
+        let expected = renderSeconds[take.id] ?? max(0.8, (take.duration ?? 30) * 0.03)
+        lastChange[take.id] = nil
+        applying[take.id] = (change, ApplyProgress(startedAt: .now, expected: expected))
+    }
+
+    /// The sound is ready: ticks the control, then lets it go back.
+    private func finishApplying(_ take: Take) {
+        guard var now = applying[take.id], now.progress.finishedAt == nil else { return }
+        now.progress.finishedAt = .now
+        let finished = now.progress
+        applying[take.id] = now
+        lastChange[take.id] = now.change
+        if let outcome = outcome(of: now.change, for: take) {
+            AccessibilityNotification.Announcement("\(now.change.title): \(outcome)").post()
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(ApplyProgress.ending))
+            if applying[take.id]?.progress == finished { applying[take.id] = nil }
+        }
+    }
+
     // MARK: Keeping the cleaned copy up to date
 
     /// Takes whose Best quality is being worked out, with when it started.
@@ -1057,6 +1118,8 @@ final class RecorderModel {
                 await bringUpToDate(id)
                 cleaning.remove(id)
             } while askedAgain.contains(id)
+            // It couldn't be done: no tick, and the line under the page says why.
+            if applying[id]?.progress.finishedAt == nil { applying[id] = nil }
             resultTasks[id] = nil
         }
     }
@@ -1072,6 +1135,7 @@ final class RecorderModel {
             if waitsForModel { options.style = .natural }
             if waitsForModel, isUpToDate(take, with: options) { break }
             cleaning.insert(id)
+            let started = Date.now
             do {
                 let prepared = try await prepared(take)
                 if options.style == .clean {
@@ -1084,6 +1148,7 @@ final class RecorderModel {
                     }
                 }
                 try await render(take, prepared: prepared, options: options, wanted: goal.options)
+                renderSeconds[id] = Date.now.timeIntervalSince(started)
                 resultProblem[id] = cannotImprove[id]
                 failedGoal[id] = nil
             } catch {
@@ -1093,13 +1158,15 @@ final class RecorderModel {
             }
         }
         cleaning.remove(id)
-        if let take = takes.first(where: { $0.id == id }), isCleaned(take) { await writeCopyToSend(take) }
+        guard let take = takes.first(where: { $0.id == id }), isCleaned(take) else { return }
+        finishApplying(take)
+        await writeCopyToSend(take)
     }
 
     /// Whether the cleaned copy was made with `options` and the take's edits.
     private func isUpToDate(_ take: Take, with options: CleanOptions) -> Bool {
         isCleaned(take) && appliedOptions(for: take) == options && !trimChangedSinceCleaning(take)
-            && !cutsChangedSinceCleaning(take) && !soundsChangedSinceCleaning(take)
+            && !cutsChangedSinceCleaning(take) && !soundsChangedSinceCleaning(take) && !cleanedByOlderVersion(take)
     }
 
     private func prepared(_ take: Take) async throws -> CleanRenderer.Prepared {

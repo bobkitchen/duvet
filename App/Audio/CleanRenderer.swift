@@ -72,6 +72,7 @@ enum CleanRenderer {
         try write(cleaned, to: folder.appendingPathComponent(baseName + ".wav"), settings: wavSettings)
         var info = CleanedInfo(options: options, report: report, trim: take.trim)
         info.cuts = take.cuts
+        info.madeByVersion = NaturalChain.version
         let removed = take.soundsToRemove
         info.removedSounds = removed.map(\.id)
         info.soundOutcomes = outcomes.value
@@ -324,6 +325,8 @@ struct CleanedInfo: Codable, Sendable, Equatable {
     var trim: TakeTrim? = nil
     /// The cuts the copy was made with; nil if none.
     var cuts: [TakeCut]? = nil
+    /// `NaturalChain.version` when the copy was made; nil before it had one.
+    var madeByVersion: Int? = nil
 
     private static let encoder: JSONEncoder = {
         let e = JSONEncoder()

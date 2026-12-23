@@ -20,6 +20,7 @@ struct SoundSection: View {
             value: reduction($options.backgroundDB), range: Self.reductionRange, ends: ("Leave", "Remove"),
             valueText: showsAdvanced ? Self.exactText(options.backgroundDB) : Self.amountText(options.backgroundDB)
         )
+        .environment(\.applying, progress(.background))
         if options.style == .natural, model.quality == .clean { useBest }
         if options.style == .clean, !model.cleanModel.isReady {
             ModelRow(model: model.cleanModel)
@@ -32,6 +33,7 @@ struct SoundSection: View {
             value: tone, range: -1...1, neutral: 0, ends: ("Softer", "Crisper"),
             valueText: toneText
         )
+        .environment(\.applying, progress(.tone))
         if take.sounds?.isEmpty == false {
             Hairline()
             FoundSounds(take: take)
@@ -40,6 +42,8 @@ struct SoundSection: View {
         advancedHeader
         if showsAdvanced { advanced }
     }
+
+    private func progress(_ change: SoundChange) -> ApplyProgress? { model.progress(of: change, for: take) }
 
     // MARK: Background
 
@@ -163,6 +167,7 @@ struct SoundSection: View {
             value: roomEcho, range: Self.reductionRange, ends: ("Leave", "Remove"),
             valueText: Self.exactText(options.roomEchoDB), isSmall: true
         )
+        .environment(\.applying, progress(.echo))
         .disabled(!canReduceRoom)
         .opacity(canReduceRoom ? 1 : 0.5)
         Hairline()
@@ -177,6 +182,7 @@ struct SoundSection: View {
             }
         }
         .toggleStyle(.flatSwitch)
+        .environment(\.applying, progress(.clicks))
         .padding(.vertical, 10)
         .help("Finds short, sharp clicks and takes out their high frequencies, leaving the voice under them.")
         Hairline()
@@ -188,6 +194,7 @@ struct SoundSection: View {
             help: "A de-esser: turns down 5–9 kHz only while an “s” sounds, by up to 12 dB. Too far and they start to lisp. It moves with Tone until you set it here; put it back where Tone has it and it follows again.",
             value: esses, ends: ("Leave", "Soften"), valueText: Self.percent(options.esses), isSmall: true
         )
+        .environment(\.applying, progress(.esses))
         Hairline()
         Toggle(isOn: $options.softenTone) {
             VStack(alignment: .leading, spacing: 1) {
@@ -201,6 +208,7 @@ struct SoundSection: View {
             }
         }
         .toggleStyle(.flatSwitch)
+        .environment(\.applying, progress(.harshness))
         .padding(.vertical, 10)
         .help("Measures the voice at 3–6 kHz and takes out only what's sharper than usual, by at most 8 dB. Tone goes on top of it.")
         Hairline()
@@ -211,6 +219,7 @@ struct SoundSection: View {
         ) {
             FlatSegmentedPicker(label: "Boominess", selection: $options.reduceBoom, options: CleanOptions.Amount.allCases) { $0.title }
         }
+        .environment(\.applying, progress(.boom))
 
         group("Level")
         Setting(
@@ -220,6 +229,7 @@ struct SoundSection: View {
         ) {
             FlatSegmentedPicker(label: "Evenness", selection: $options.strength, options: CleanOptions.Strength.allCases) { $0.title }
         }
+        .environment(\.applying, progress(.evenness))
         Hairline()
         Setting(
             "Loudness",
@@ -228,6 +238,7 @@ struct SoundSection: View {
         ) {
             FlatSegmentedPicker(label: "Loudness", selection: $options.loudness, options: CleanOptions.Loudness.allCases) { $0.title }
         }
+        .environment(\.applying, progress(.loudness))
     }
 
     /// Only Best can tell a voice from its echo.
@@ -259,6 +270,7 @@ private struct SoundSlider: View {
     let ends: (low: String, high: String)
     let valueText: String
     var isSmall = false
+    @Environment(\.applying) private var applying
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -273,12 +285,22 @@ private struct SoundSlider: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
-                Text(valueText)
-                    .font(.flatMeta)
-                    .monospacedDigit()
-                    .foregroundStyle(Color.flatInk2)
-                    .lineLimit(1)
-                    .fixedSize()
+                ApplyLook(progress: applying) { look in
+                    Text(valueText)
+                        .font(.flatMeta)
+                        .monospacedDigit()
+                        .foregroundStyle(look.opacity > 0 ? Color.flatInk : Color.flatInk2)
+                        .opacity(1 - look.tick)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .background {
+                            ApplyFill(look: look)
+                                .clipShape(.rect(cornerRadius: 6))
+                                .padding(.horizontal, -7)
+                                .padding(.vertical, -3)
+                        }
+                        .overlay { ApplyTick(look: look) }
+                }
             }
             HStack(spacing: 8) {
                 end(ends.low)
