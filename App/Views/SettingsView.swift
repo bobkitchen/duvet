@@ -377,6 +377,9 @@ private struct SettingsSection<Content: View>: View {
 
 /// In the toolbar while an assistant is connected: who, and what it's doing.
 struct AssistantChip: View {
+    /// Just the dot, for narrow windows.
+    var compact = false
+    @State private var isHovered = false
     @Environment(AssistantHub.self) private var hub
     @Environment(\.openSettings) private var openSettings
     @AppStorage("settingsTab") private var tab: SettingsView.Pane = .general
@@ -388,18 +391,21 @@ struct AssistantChip: View {
         } label: {
             HStack(spacing: 6) {
                 Circle().fill(Color.flatGood).frame(width: 7, height: 7)
-                Text(hub.activity ?? hub.connectedNames.first ?? "Assistant")
-                    .lineLimit(1)
-                    .frame(maxWidth: 220)
+                if !compact {
+                    Text(hub.activity ?? hub.connectedNames.first ?? "Assistant")
+                        .lineLimit(1)
+                        .frame(maxWidth: 110)
+                }
             }
             .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(Color.flatInk)
-            .padding(.horizontal, 10)
-            .frame(height: 24)
-            .background(Color.flatFill, in: .rect(cornerRadius: 6))
-            .contentShape(.rect(cornerRadius: 6))
+            .foregroundStyle(isHovered ? Color.flatInk : Color.flatInk2)
+            .padding(.horizontal, 6)
+            .frame(height: 26)
+            .background(isHovered ? Color.flatFill : .clear, in: .rect(cornerRadius: 7))
+            .contentShape(.rect(cornerRadius: 7))
         }
         .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
         .help("\(hub.connectedNames.joined(separator: ", ")) connected. Click for Assistants settings.")
         .accessibilityLabel("Assistant connected: \(hub.connectedNames.joined(separator: ", "))")
     }

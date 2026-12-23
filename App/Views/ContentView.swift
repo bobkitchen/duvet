@@ -10,7 +10,6 @@ struct ContentView: View {
     @State private var transcripts = TranscriptStore()
     @State private var dropTargeted = false
     @State private var spaceMonitor: Any?
-    @Environment(\.openWindow) private var openWindow
     @Environment(\.undoManager) private var undoManager
 
     /// The takes column's width while the editor is showing.
@@ -55,7 +54,7 @@ struct ContentView: View {
         .overlay(alignment: .bottom) { NoticeStack() }
         .overlay { CountdownOverlay() }
         .onChange(of: undoManager, initial: true) { model.undoManager = undoManager }
-        .frame(minWidth: showsCleaningPanel ? PaneSize.takes + 1 + PaneSize.editorMin : 520, minHeight: 560)
+        .frame(minWidth: showsCleaningPanel ? PaneSize.takes + 1 + PaneSize.editorMin : 660, minHeight: 560)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
         .dropDestination(for: URL.self) { urls, _ in
             let files = urls.filter(RecorderModel.canImport)
@@ -85,46 +84,30 @@ struct ContentView: View {
         }
         .toolbar {
             ToolbarItem(placement: .principal) {
-                ViewThatFits {
-                    RecorderPill()
-                    RecorderPill(compact: true)
+                // By the window's width: a toolbar hides what doesn't fit,
+                // Record too, rather than offering it less room.
+                HStack(spacing: 10) {
+                    TeleprompterButton(compact: windowWidth < 870)
+                    RecorderPill(compact: windowWidth < 990)
                 }
             }
             .sharedBackgroundVisibility(.hidden)
 
+            // One item, so the gaps between its parts are ours.
             ToolbarItem(placement: .primaryAction) {
-                OutputMenu()
-            }
-            .sharedBackgroundVisibility(.hidden)
-
-            if !assistants.clients.isEmpty {
-                ToolbarItem(placement: .primaryAction) {
-                    AssistantChip()
+                HStack(spacing: 12) {
+                    if !assistants.clients.isEmpty { AssistantChip(compact: windowWidth < 770) }
+                    // Otherwise it's part of the Play button.
+                    if !showsCleaningPanel { OutputMenu(look: .toolbar) }
+                    Button {
+                        showsCleaningPanel.toggle()
+                    } label: {
+                        Label(showsCleaningPanel ? "Hide Editor" : "Show Editor", systemImage: "sidebar.trailing")
+                            .labelStyle(.iconOnly)
+                    }
+                    .buttonStyle(.flatQuiet)
+                    .help(showsCleaningPanel ? "Hide the Editor" : "Show the Editor: the words and sound of the selected recording")
                 }
-                .sharedBackgroundVisibility(.hidden)
-            }
-
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    openWindow(id: ScriptWindow.id)
-                } label: {
-                    Label("Teleprompter", image: .teleprompter)
-                        .labelStyle(.iconOnly)
-                }
-                .buttonStyle(.flatQuiet)
-                .help("Open the teleprompter: a script that scrolls as you read it")
-            }
-            .sharedBackgroundVisibility(.hidden)
-
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showsCleaningPanel.toggle()
-                } label: {
-                    Label(showsCleaningPanel ? "Hide Editor" : "Show Editor", systemImage: "sidebar.trailing")
-                        .labelStyle(.iconOnly)
-                }
-                .buttonStyle(.flatQuiet)
-                .help(showsCleaningPanel ? "Hide the Editor" : "Show the Editor: the words and sound of the selected recording")
             }
             .sharedBackgroundVisibility(.hidden)
         }
@@ -153,81 +136,6 @@ enum RecordPrompt {
         Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond))
     }
 }
-
-/// Where takes play: speakers, headphones or AirPods, as a field-style menu.
-private struct OutputMenu: View {
-    @Environment(RecorderModel.self) private var model
-
-    /// The saved choice is set but not connected right now.
-    private var isMissing: Bool { model.selectedOutputUID != nil && model.activeOutputDevice == nil }
-
-    private var current: String {
-        if let device = model.activeOutputDevice { return device.name }
-        if isMissing, let name = model.selectedOutputName { return name }
-        return "System Default"
-    }
-
-    var body: some View {
-        @Bindable var model = model
-        DeviceMenu(systemImage: "headphones", title: current, accessibilityName: "Playback", dimmed: isMissing) {
-            Picker("Play Through", selection: $model.selectedOutputUID) {
-                Text("System Default").tag(String?.none)
-                Divider()
-                ForEach(model.outputDevices) { device in
-                    Text(device.name).tag(Optional(device.uid))
-                }
-                if isMissing, let uid = model.selectedOutputUID {
-                    Text("\(model.selectedOutputName ?? "Saved device") (not connected)").tag(Optional(uid))
-                }
-            }
-            .pickerStyle(.inline)
-        }
-        .help(isMissing
-              ? "Playback goes to the system default until \(current) is connected again"
-              : "Where you hear playback: speakers, headphones or AirPods. Recording still uses the microphone on the left.")
-    }
-}
-
-/// A device choice drawn as a WhoNext-style field: icon, name, chevron.
-private struct DeviceMenu<Content: View>: View {
-    let systemImage: String
-    let title: String
-    let accessibilityName: String
-    var dimmed = false
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        Menu {
-            content
-        } label: {
-            HStack(spacing: 7) {
-                Image(systemName: systemImage)
-                    .foregroundStyle(Color.flatInk2)
-                Text(title)
-                    .foregroundStyle(dimmed ? Color.flatInk2 : Color.flatInk)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: 170, alignment: .leading)
-                    .fixedSize(horizontal: true, vertical: false)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(Color.flatInk2)
-            }
-            .font(.system(size: 12.5, weight: .medium))
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .background(Color.flatField, in: .rect(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.flatFieldLine))
-            .contentShape(.rect(cornerRadius: 8))
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .accessibilityLabel("\(accessibilityName): \(title)")
-    }
-}
-
 
 /// A calm, dismissible notice at the top of the window.
 extension ContentView {

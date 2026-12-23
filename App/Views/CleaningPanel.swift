@@ -228,7 +228,7 @@ private struct ResultFooter: View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 16) {
                 // Messages come and go: they wrap, and never move the buttons.
-                status.frame(idealWidth: 220, maxWidth: .infinity, alignment: .leading)
+                status.frame(idealWidth: 160, maxWidth: .infinity, alignment: .leading)
                 buttons
             }
             VStack(alignment: .leading, spacing: 10) {
@@ -362,7 +362,10 @@ private struct PlayControls: View {
         FlatSegmentedPicker(label: "Hear", selection: $model.hears,
                             options: model.hears == .removed ? [.original, .result, .removed] : [.original, .result]) { $0.title }
             .help("Original: the sound as recorded. Result: the sound as you've set it. Your edits apply to both, and the waveform shows the one you pick.")
-        playButton.buttonStyle(.flatProminent)
+        HStack(spacing: 1) {
+            playButton.buttonStyle(FlatButtonStyle(prominent: true, joinsTrailing: true))
+            OutputMenu(look: .besidePlay)
+        }
     }
 
     private var playButton: some View {

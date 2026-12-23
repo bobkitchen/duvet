@@ -78,7 +78,7 @@ Tested with fixture signals: measured loudness and peak must land on target. Lou
 
 *Look: the window shares WhoNext's flat style (its build 127, "without the glass"): warm off-white or charcoal surfaces, hairlines, neutral filled buttons, segmented switches with a white thumb, grey selection, ink instead of blue, and red only for recording. Takes are listed like WhoNext's Meetings rows, with each take's waveform drawn to its real length; the Cleaning panel is laid out like WhoNext's detail column. Tokens and controls are in `App/Views/Flat.swift`; the approved mock-up is `docs/mockups/whonext-style.html`.*
 
-*Output device: a second toolbar menu, beside the microphone, chooses where takes and the Compare window play (speakers, headphones, AirPods), so a pro mic can record while you listen elsewhere. The choice is saved; while it's disconnected, playback uses the system default and the menu shows the saved name greyed. There is no live monitoring while recording.*
+*Output device: the headphones half of the Play button (a toolbar icon while the editor is hidden) chooses where takes and the Compare window play (speakers, headphones, AirPods), so a pro mic can record while you listen elsewhere. The choice is saved; while it's disconnected, playback uses the system default and the button shows a warning sign. There is no live monitoring while recording.*
 
 ### Next: from a recorder to a finished tool (M7–M11)
 Agreed December 2026, after comparing Duvet with Hush, Hush Pro, Adobe Podcast, Voice Memos, Descript and Auphonic. The aim: send a message or a file an editor can use straight from the app, bring in recordings made elsewhere, and match Hush Pro's cleaning while keeping Duvet's own strengths (recording with room tone, matched-loudness Compare, the word check). Each milestone is its own PR. M7 and M8 can be built in either order. M9 comes before M10, because M10 removes sounds using M9's split. The Release milestone (now M12) comes last.
@@ -171,6 +171,7 @@ What a person sees is Background noise, Voice, Tidy Up, Original/Result and Expo
 - Boom: cut by as much as the recording booms. A clear hump (3 dB or more over a usual voice) gets what High gave it; a slight one is only levelled.
 - Room echo goes with Background noise. Harsh voices and evenness adapt to the recording as before.
 - Loudness: brief spikes are taken off by up to 12 dB first, so a few of them don't keep a recording under podcast level. A voice that's peaky throughout still stays quieter rather than squashed.
+- Top bar: Teleprompter, with its name, sits beside the recorder; only Claude and Show/Hide Editor stay on the right.
 - One-off sounds and mouth clicks are in the Tidy Up list. Nothing is removed until asked.
 - Always the better quality; the quick one plays until it's ready.
 - Saved sounds, Advanced, listening to Noise and the Tidy Up strength are gone. New recordings start with the two sliders as last set.
