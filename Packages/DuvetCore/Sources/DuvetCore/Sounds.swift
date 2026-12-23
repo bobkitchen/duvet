@@ -1,7 +1,8 @@
 import Foundation
 
 /// A one-off sound found in a take: a bark, a horn, a cough, a knock.
-/// Saved with the take; `remove` is the person's Keep/Remove choice.
+/// Saved with the take. Nothing is removed until the person says so in
+/// Tidy Up, which sets `remove`.
 public struct SoundEvent: Codable, Sendable, Equatable, Identifiable {
     public var id: UUID
     /// The kind's key in `SoundCatalog`, e.g. "dog".
@@ -27,6 +28,8 @@ public struct SoundEvent: Codable, Sendable, Equatable, Identifiable {
     public var startSeconds: Double { sampleRate > 0 ? Double(startFrame) / sampleRate : 0 }
     public var endSeconds: Double { sampleRate > 0 ? Double(endFrame) / sampleRate : 0 }
     public var title: String { SoundCatalog.kind(key: kind)?.title ?? kind }
+    /// Worth offering to remove: a noise, not laughter or a breath.
+    public var isUnwanted: Bool { SoundCatalog.kind(key: kind)?.isUnwanted ?? true }
 }
 
 /// The classes of Apple's sound classifier (SoundAnalysis, version 1) that
@@ -36,8 +39,8 @@ public enum SoundCatalog {
         public let key: String
         public let title: String
         public let classes: [String]
-        /// Noises start as Remove; breathing and laughter as Keep.
-        public let removeByDefault: Bool
+        /// Tidy Up offers to remove noises, but not breathing or laughter.
+        public let isUnwanted: Bool
         /// A short, sharp sound (a knock, a bark) whose start can be found
         /// precisely, rather than a long one (a siren, wind).
         public let impulsive: Bool
@@ -47,30 +50,30 @@ public enum SoundCatalog {
     }
 
     public static let kinds: [Kind] = [
-        Kind(key: "dog", title: "Dog bark", classes: ["dog", "dog_bark", "dog_howl", "dog_bow_wow", "dog_growl", "dog_whimper"], removeByDefault: true, impulsive: true, threshold: 0.5),
-        Kind(key: "cat", title: "Cat", classes: ["cat", "cat_meow"], removeByDefault: true, impulsive: true, threshold: 0.5),
-        Kind(key: "horn", title: "Horn", classes: ["car_horn", "air_horn", "foghorn"], removeByDefault: true, impulsive: false, threshold: 0.5),
-        Kind(key: "train", title: "Train horn", classes: ["train_horn", "train_whistle"], removeByDefault: true, impulsive: false, threshold: 0.5),
-        Kind(key: "siren", title: "Siren", classes: ["siren", "police_siren", "ambulance_siren", "fire_engine_siren", "emergency_vehicle", "civil_defense_siren"], removeByDefault: true, impulsive: false, threshold: 0.5),
-        Kind(key: "cough", title: "Cough", classes: ["cough"], removeByDefault: true, impulsive: true, threshold: 0.5),
-        Kind(key: "sneeze", title: "Sneeze", classes: ["sneeze"], removeByDefault: true, impulsive: true, threshold: 0.5),
-        Kind(key: "hiccup", title: "Hiccup", classes: ["hiccup", "burp"], removeByDefault: true, impulsive: true, threshold: 0.5),
-        Kind(key: "nose", title: "Nose blowing", classes: ["nose_blowing"], removeByDefault: true, impulsive: false, threshold: 0.5),
-        Kind(key: "knock", title: "Knock", classes: ["knock", "tap", "thump_thud"], removeByDefault: true, impulsive: true, threshold: 0.5),
-        Kind(key: "door", title: "Door", classes: ["door", "door_slam", "door_sliding", "drawer_open_close"], removeByDefault: true, impulsive: true, threshold: 0.5),
-        Kind(key: "doorbell", title: "Doorbell", classes: ["door_bell"], removeByDefault: true, impulsive: false, threshold: 0.5),
-        Kind(key: "phone", title: "Phone ringing", classes: ["ringtone", "telephone_bell_ringing", "telephone", "alarm_clock"], removeByDefault: true, impulsive: false, threshold: 0.5),
-        Kind(key: "beep", title: "Beep", classes: ["beep", "reverse_beeps", "smoke_detector"], removeByDefault: true, impulsive: false, threshold: 0.5),
-        Kind(key: "typing", title: "Typing", classes: ["typing", "typing_computer_keyboard", "typewriter"], removeByDefault: true, impulsive: false, threshold: 0.6),
-        Kind(key: "dishes", title: "Dishes", classes: ["dishes_pots_pans", "cutlery_silverware"], removeByDefault: true, impulsive: true, threshold: 0.5),
-        Kind(key: "glass", title: "Glass clink", classes: ["glass_clink", "glass_breaking"], removeByDefault: true, impulsive: true, threshold: 0.5),
-        Kind(key: "keys", title: "Keys or coins", classes: ["keys_jangling", "coin_dropping"], removeByDefault: true, impulsive: false, threshold: 0.5),
-        Kind(key: "clap", title: "Clap or snap", classes: ["clapping", "finger_snapping", "slap_smack"], removeByDefault: true, impulsive: true, threshold: 0.5),
-        Kind(key: "birds", title: "Birds", classes: ["bird", "bird_vocalization", "bird_chirp_tweet", "bird_squawk", "crow_caw", "pigeon_dove_coo", "rooster_crow"], removeByDefault: true, impulsive: false, threshold: 0.5),
-        Kind(key: "baby", title: "Baby crying", classes: ["baby_crying", "crying_sobbing"], removeByDefault: true, impulsive: false, threshold: 0.5),
-        Kind(key: "wind", title: "Wind on the mic", classes: ["wind_noise_microphone", "wind"], removeByDefault: true, impulsive: false, threshold: 0.5),
-        Kind(key: "laughter", title: "Laughter", classes: ["laughter", "baby_laughter", "giggling", "snicker", "belly_laugh", "chuckle_chortle"], removeByDefault: false, impulsive: false, threshold: 0.6),
-        Kind(key: "breath", title: "Breath", classes: ["breathing", "gasp", "sigh"], removeByDefault: false, impulsive: false, threshold: 0.6),
+        Kind(key: "dog", title: "Dog bark", classes: ["dog", "dog_bark", "dog_howl", "dog_bow_wow", "dog_growl", "dog_whimper"], isUnwanted: true, impulsive: true, threshold: 0.5),
+        Kind(key: "cat", title: "Cat", classes: ["cat", "cat_meow"], isUnwanted: true, impulsive: true, threshold: 0.5),
+        Kind(key: "horn", title: "Horn", classes: ["car_horn", "air_horn", "foghorn"], isUnwanted: true, impulsive: false, threshold: 0.5),
+        Kind(key: "train", title: "Train horn", classes: ["train_horn", "train_whistle"], isUnwanted: true, impulsive: false, threshold: 0.5),
+        Kind(key: "siren", title: "Siren", classes: ["siren", "police_siren", "ambulance_siren", "fire_engine_siren", "emergency_vehicle", "civil_defense_siren"], isUnwanted: true, impulsive: false, threshold: 0.5),
+        Kind(key: "cough", title: "Cough", classes: ["cough"], isUnwanted: true, impulsive: true, threshold: 0.5),
+        Kind(key: "sneeze", title: "Sneeze", classes: ["sneeze"], isUnwanted: true, impulsive: true, threshold: 0.5),
+        Kind(key: "hiccup", title: "Hiccup", classes: ["hiccup", "burp"], isUnwanted: true, impulsive: true, threshold: 0.5),
+        Kind(key: "nose", title: "Nose blowing", classes: ["nose_blowing"], isUnwanted: true, impulsive: false, threshold: 0.5),
+        Kind(key: "knock", title: "Knock", classes: ["knock", "tap", "thump_thud"], isUnwanted: true, impulsive: true, threshold: 0.5),
+        Kind(key: "door", title: "Door", classes: ["door", "door_slam", "door_sliding", "drawer_open_close"], isUnwanted: true, impulsive: true, threshold: 0.5),
+        Kind(key: "doorbell", title: "Doorbell", classes: ["door_bell"], isUnwanted: true, impulsive: false, threshold: 0.5),
+        Kind(key: "phone", title: "Phone ringing", classes: ["ringtone", "telephone_bell_ringing", "telephone", "alarm_clock"], isUnwanted: true, impulsive: false, threshold: 0.5),
+        Kind(key: "beep", title: "Beep", classes: ["beep", "reverse_beeps", "smoke_detector"], isUnwanted: true, impulsive: false, threshold: 0.5),
+        Kind(key: "typing", title: "Typing", classes: ["typing", "typing_computer_keyboard", "typewriter"], isUnwanted: true, impulsive: false, threshold: 0.6),
+        Kind(key: "dishes", title: "Dishes", classes: ["dishes_pots_pans", "cutlery_silverware"], isUnwanted: true, impulsive: true, threshold: 0.5),
+        Kind(key: "glass", title: "Glass clink", classes: ["glass_clink", "glass_breaking"], isUnwanted: true, impulsive: true, threshold: 0.5),
+        Kind(key: "keys", title: "Keys or coins", classes: ["keys_jangling", "coin_dropping"], isUnwanted: true, impulsive: false, threshold: 0.5),
+        Kind(key: "clap", title: "Clap or snap", classes: ["clapping", "finger_snapping", "slap_smack"], isUnwanted: true, impulsive: true, threshold: 0.5),
+        Kind(key: "birds", title: "Birds", classes: ["bird", "bird_vocalization", "bird_chirp_tweet", "bird_squawk", "crow_caw", "pigeon_dove_coo", "rooster_crow"], isUnwanted: true, impulsive: false, threshold: 0.5),
+        Kind(key: "baby", title: "Baby crying", classes: ["baby_crying", "crying_sobbing"], isUnwanted: true, impulsive: false, threshold: 0.5),
+        Kind(key: "wind", title: "Wind on the mic", classes: ["wind_noise_microphone", "wind"], isUnwanted: true, impulsive: false, threshold: 0.5),
+        Kind(key: "laughter", title: "Laughter", classes: ["laughter", "baby_laughter", "giggling", "snicker", "belly_laugh", "chuckle_chortle"], isUnwanted: false, impulsive: false, threshold: 0.6),
+        Kind(key: "breath", title: "Breath", classes: ["breathing", "gasp", "sigh"], isUnwanted: false, impulsive: false, threshold: 0.6),
     ]
 
     public static func kind(key: String) -> Kind? {
@@ -133,7 +136,7 @@ public enum SoundFinder {
                 let placed = place(samples, rough: rough, sampleRate: sampleRate, bounds: bounds, impulsive: kind.impulsive)
                 found.append(SoundEvent(
                     kind: kind.key, startFrame: Int64(placed.lowerBound), endFrame: Int64(placed.upperBound),
-                    sampleRate: sampleRate, confidence: g.confidence, remove: kind.removeByDefault
+                    sampleRate: sampleRate, confidence: g.confidence, remove: false
                 ))
             }
         }

@@ -471,7 +471,11 @@ final class RecorderModel {
                 styles[take.fileName] = style
                 // Copies cleaned before settings were saved have no info.
                 let info = try? Data(contentsOf: Self.cleanedURL(forFileName: take.fileName, style: style, in: cleanedFolder, fileExtension: "json"))
-                cleaned[take.fileName] = info.flatMap { try? CleanedInfo.decode($0) }
+                var known = info.flatMap { try? CleanedInfo.decode($0) }
+                // Until version 3 people chose between Fast and Best. It's
+                // always Best now, made when the recording is next opened.
+                if (known?.madeByVersion ?? 1) < 3 { known?.options.style = .clean }
+                cleaned[take.fileName] = known
             }
             cleanedStyles = styles
             cleanedInfo = cleaned
@@ -505,9 +509,9 @@ final class RecorderModel {
 
     var selectedTake: Take? { takes.first { $0.id == selectedTakeID } }
 
-    /// The sounds saved on this Mac, and the one new takes start with.
-    var sounds: SoundLibrary = RecorderModel.savedSounds() {
-        didSet { if sounds != oldValue { Self.save(sounds, key: Self.soundsKey) } }
+    /// Where a new recording's two sliders start: as they were last set.
+    private(set) var startingOptions: CleanOptions = RecorderModel.savedStartingOptions() {
+        didSet { if startingOptions != oldValue { Self.save(startingOptions, key: Self.startingOptionsKey) } }
     }
 
     /// The settings wanted for a take while its cleaned copy was made with
@@ -517,38 +521,20 @@ final class RecorderModel {
         didSet { Self.save(pendingOptions, key: Self.pendingOptionsKey) }
     }
 
-    // "cleanOptions" held the last settings used, which new takes started
-    // from before sounds could be saved by name.
-    private static let lastOptionsKey = "cleanOptions"
-    private static let soundsKey = "sounds"
+    private static let startingOptionsKey = "startingOptions"
     private static let pendingOptionsKey = "pendingCleanOptions"
-    private static let bestByDefaultKey = "bestQualityByDefault"
 
-    private static let qualityKey = "quality"
-
-    /// How new recordings are cleaned: the best way or the fast one. Picking
-    /// a named sound goes by it too; other recordings keep what they have.
-    var quality: CleanOptions.Style = RecorderModel.savedQuality() {
-        didSet { UserDefaults.standard.set(quality.rawValue, forKey: Self.qualityKey) }
-    }
-
-    /// Before it was a setting of its own, it came with the starting sound.
-    private static func savedQuality() -> CleanOptions.Style {
-        UserDefaults.standard.string(forKey: qualityKey).flatMap(CleanOptions.Style.init(rawValue:)) ?? savedSounds().starting.options.style
-    }
-
-    private static func savedSounds() -> SoundLibrary {
-        if let sounds = load(SoundLibrary.self, key: soundsKey) { return sounds }
-        var last = load(CleanOptions.self, key: lastOptionsKey)
-        // Never opened since Best became the starting quality.
-        if !UserDefaults.standard.bool(forKey: bestByDefaultKey) {
-            last?.style = .clean
-            // The Voice slider is gone, so a lowered voice couldn't be put back.
-            last?.mix.voice.levelDB = 0
+    private static func savedStartingOptions() -> CleanOptions {
+        if let saved = load(CleanOptions.self, key: startingOptionsKey) { return saved.startingPoint }
+        // Until now sounds were saved by name, and new recordings started
+        // with one of them.
+        struct NamedSounds: Decodable {
+            struct Sound: Decodable { var id: UUID; var options: CleanOptions }
+            var sounds: [Sound]
+            var startingID: UUID
         }
-        let sounds = SoundLibrary(lastUsed: last)
-        save(sounds, key: soundsKey)
-        return sounds
+        let old = load(NamedSounds.self, key: "sounds")
+        return (old?.sounds.first { $0.id == old?.startingID }?.options ?? CleanOptions()).startingPoint
     }
 
     private static func load<T: Decodable>(_ type: T.Type, key: String) -> T? {
@@ -562,7 +548,7 @@ final class RecorderModel {
     /// What the take's cleaned copy was made with, or for a take not yet
     /// cleaned, those new takes start with.
     func appliedOptions(for take: Take) -> CleanOptions {
-        (cleanedInfo[take.fileName] ?? nil)?.options ?? sounds.starting.options.with(style: quality)
+        (cleanedInfo[take.fileName] ?? nil)?.options ?? startingOptions
     }
 
     /// The take's settings as the panel shows them: changes not yet applied
@@ -584,6 +570,12 @@ final class RecorderModel {
         }
         lastOptionsEdit = isUndoingOrRedoing ? nil : (take.id, now)
         if let change = SoundChange(from: previous, to: options) { showApplying(change, for: take) }
+        // Only the slider that moved: the other may have been set for a
+        // recording made somewhere else.
+        var starting = startingOptions
+        if options.tone != previous.tone { starting.setTone(options.tone) }
+        if options.backgroundDB != previous.backgroundDB { starting.backgroundDB = options.backgroundDB }
+        startingOptions = starting
         updateResult(for: take)
     }
 
@@ -597,54 +589,11 @@ final class RecorderModel {
         pendingOptions[take.fileName] = isApplied ? nil : options
     }
 
-    /// Puts the take's sound settings back to how they start. The quality
-    /// chosen stays.
+    /// Puts the take's sound settings back to how Duvet has them at first.
     func resetOptions(for take: Take) {
         lastOptionsEdit = nil
-        setOptions(CleanOptions(style: options(for: take).style), for: take)
+        setOptions(CleanOptions().startingPoint, for: take)
         undoManager?.setActionName("Reset Sound")
-    }
-
-    // MARK: Named sounds
-
-    func useSound(_ sound: NamedSound, for take: Take) {
-        let wanted = sound.options.with(style: quality)
-        guard wanted != options(for: take) else { return }
-        lastOptionsEdit = nil
-        setOptions(wanted, for: take)
-        lastOptionsEdit = nil
-        undoManager?.setActionName("Use \u{201C}\(sound.name)\u{201D}")
-    }
-
-    /// Gives other takes the settings `options`, with one undo for them all.
-    func useOptions(_ options: CleanOptions, for ids: Set<UUID>) {
-        setOptions(Dictionary(uniqueKeysWithValues: ids.map { ($0, options) }))
-        undoManager?.setActionName("Use Sound on Other Recordings")
-    }
-
-    private func setOptions(_ wanted: [UUID: CleanOptions]) {
-        var previous: [UUID: CleanOptions] = [:]
-        for (id, options) in wanted {
-            guard let take = takes.first(where: { $0.id == id }) else { continue }
-            previous[id] = self.options(for: take)
-            want(options, for: take)
-        }
-        lastOptionsEdit = nil
-        undoManager?.registerUndo(withTarget: severalTakesUndo) { [weak self] _ in
-            MainActor.assumeIsolated { self?.setOptions(previous) }
-        }
-        // One at a time, so many long takes don't fill the memory. A take
-        // that's opened meanwhile is done right away.
-        let earlier = severalTakesTask
-        severalTakesTask = Task {
-            await earlier?.value
-            let opened = selectedTakeID
-            for id in previous.keys.sorted(by: { a, b in a == opened && b != opened }) {
-                guard let take = takes.first(where: { $0.id == id }) else { continue }
-                updateResult(for: take)
-                await resultTasks[id]?.value
-            }
-        }
     }
 
     // MARK: Undo
@@ -653,9 +602,6 @@ final class RecorderModel {
     @ObservationIgnored weak var undoManager: UndoManager?
     /// One per take, so a trashed take's edits can be forgotten.
     @ObservationIgnored private var undoTargets: [UUID: UndoTarget] = [:]
-    /// For changes to several takes at once.
-    @ObservationIgnored private let severalTakesUndo = UndoTarget()
-    @ObservationIgnored private var severalTakesTask: Task<Void, Never>?
     @ObservationIgnored private var lastOptionsEdit: (takeID: UUID, at: Date)?
 
     private final class UndoTarget {}
@@ -718,6 +664,12 @@ final class RecorderModel {
     func cleanedByOlderVersion(_ take: Take) -> Bool {
         guard let info = cleanedInfo[take.fileName] else { return false }
         return (info?.madeByVersion ?? 1) < NaturalChain.version
+    }
+
+    /// True if the result had to stop short of its loudness, so its peaks
+    /// don't distort.
+    func isAsLoudAsItGoes(_ take: Take) -> Bool {
+        (cleanedInfo[take.fileName] ?? nil)?.report.reachedTarget == false
     }
 
     /// True if sounds have been set to Remove or Keep since the take was
@@ -988,7 +940,7 @@ final class RecorderModel {
         }
         let job = exportJob(for: take, settings: settings, to: folder)
         if settings.parts.contains(.unmastered), let needed = model(for: job.options.style), !needed.isReady {
-            throw CleanRenderer.RenderError.modelMissing(job.options.style)
+            throw CleanRenderer.RenderError.modelMissing
         }
         try Task.checkCancellation()
         return try await Task.detached(priority: .userInitiated) {
@@ -1241,7 +1193,7 @@ final class RecorderModel {
                         UserDefaults.standard.set(Date.now.timeIntervalSince(started) / duration, forKey: Self.improveRateKey)
                     }
                 } catch {
-                    cannotImprove[next] = "Best quality didn\u{2019}t work for this recording: \(error.localizedDescription)"
+                    cannotImprove[next] = "The better quality didn\u{2019}t work for this recording: \(error.localizedDescription)"
                     resultProblem[next] = cannotImprove[next]
                 }
                 improving[next] = nil

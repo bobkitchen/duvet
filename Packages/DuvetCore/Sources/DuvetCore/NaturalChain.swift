@@ -12,11 +12,15 @@ import Foundation
 public enum NaturalChain {
     /// Goes up when the same settings start to sound different, so copies
     /// made before are made again. 2: the boom cut follows the voice.
-    public static let version = 2
+    /// 3: how far it goes does too.
+    public static let version = 3
 
     public struct Settings: Sendable, Equatable, Codable {
         public var highPassHz: Double = 80
         public var deplosive = true
+        /// Works out how far to cut a boom from the recording, in place of
+        /// the three amounts below (see `Boom.automatic`).
+        public var automaticBoom = true
         /// Most the cut where the voice booms may take, in dB; how much
         /// depends on the recording (see `Boom`). 0 turns it off.
         public var boomCutDB: Double = 6
@@ -67,6 +71,8 @@ public enum NaturalChain {
             let d = Settings()
             highPassHz = try c.decodeIfPresent(Double.self, forKey: .highPassHz) ?? d.highPassHz
             deplosive = try c.decodeIfPresent(Bool.self, forKey: .deplosive) ?? d.deplosive
+            // Settings saved before this existed had their own amounts.
+            automaticBoom = try c.decodeIfPresent(Bool.self, forKey: .automaticBoom) ?? false
             boomCutDB = try c.decodeIfPresent(Double.self, forKey: .boomCutDB) ?? d.boomCutDB
             boomFurtherDB = try c.decodeIfPresent(Double.self, forKey: .boomFurtherDB) ?? d.boomFurtherDB
             dynamicBoomMaxDB = try c.decodeIfPresent(Double.self, forKey: .dynamicBoomMaxDB) ?? d.dynamicBoomMaxDB
@@ -108,6 +114,8 @@ public enum NaturalChain {
         /// How much a harsh voice was turned down, leaving out what Tone
         /// took. Nil if it wasn't harsh.
         public var harshCutDB: Double?
+        /// Mouth clicks heard in the voice, softened or not.
+        public var clicks: Int?
         /// False if the target couldn't be reached within `maxGainDB` and
         /// `maxLimitingDB` (a very quiet or very peaky take).
         public var reachedTarget: Bool
@@ -281,9 +289,9 @@ public enum NaturalChain {
             x = try editor(x, prepared.samples ?? x, start)
             precondition(x.count == inputCount, "the editor must keep the length")
         }
-        if settings.declick { Declick.process(&x, from: start, sampleRate: sampleRate) }
         x.removeFirst(start)
         if let keep { x = Array(x[keep.clamped(to: 0..<x.count)]) }
+        let clicks = Declick.process(&x, softens: settings.declick, sampleRate: sampleRate)
 
         let speech = Loudness.measure(x, sampleRate: sampleRate)
 
@@ -304,16 +312,20 @@ public enum NaturalChain {
         }
 
         var boomHz: Double?, boomCutDB: Double?, harshCutDB: Double?
-        if settings.boomCutDB > 0, let spectrum = Boom.spectrum(x, at: speech),
-           var boom = Boom.cut(for: spectrum, sampleRate: sampleRate, atMost: settings.boomCutDB, further: settings.boomFurtherDB) {
+        var amount = (further: settings.boomFurtherDB, most: settings.boomCutDB, dynamic: settings.dynamicBoomMaxDB)
+        let spectrum = settings.automaticBoom || amount.most > 0 ? Boom.spectrum(x, at: speech) : nil
+        if settings.automaticBoom, let hump = spectrum.flatMap({ Boom.hump(in: $0, sampleRate: sampleRate) }) {
+            amount = Boom.automatic(for: hump)
+        }
+        if let spectrum, var boom = Boom.cut(for: spectrum, sampleRate: sampleRate, atMost: amount.most, further: amount.further) {
             boom.filter.process(&x)
             boomHz = boom.hump.frequency
             boomCutDB = -boom.filter.magnitudeDB(at: boom.hump.frequency, sampleRate: sampleRate)
-            if settings.dynamicBoomMaxDB > 0 {
+            if amount.dynamic > 0 {
                 let lows = Biquad.bandPass(frequency: boom.hump.frequency, q: 1.4, sampleRate: sampleRate)
                 var stage = DynamicBand(
                     band: lows, thresholdDB: relativeThreshold(lows, offsetDB: 3),
-                    ratio: 3, maxReductionDB: settings.dynamicBoomMaxDB, attack: 0.005, release: 0.08
+                    ratio: 3, maxReductionDB: amount.dynamic, attack: 0.005, release: 0.08
                 )
                 stage.process(&x, sampleRate: sampleRate)
             }
@@ -378,6 +390,7 @@ public enum NaturalChain {
             boomHz: boomHz,
             boomCutDB: boomCutDB,
             harshCutDB: harshCutDB,
+            clicks: clicks,
             reachedTarget: reachedTarget
         )
         return (x, report)
@@ -431,6 +444,7 @@ extension NaturalChain.Report {
             boomHz: try c.decodeIfPresent(Double.self, forKey: .boomHz),
             boomCutDB: try c.decodeIfPresent(Double.self, forKey: .boomCutDB),
             harshCutDB: try c.decodeIfPresent(Double.self, forKey: .harshCutDB),
+            clicks: try c.decodeIfPresent(Int.self, forKey: .clicks),
             reachedTarget: try c.decode(Bool.self, forKey: .reachedTarget)
         )
     }

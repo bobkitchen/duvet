@@ -47,6 +47,16 @@ struct SoundChangeTests {
         #expect(SoundChange.boom.outcome(options: options, report: Self.report()) == "left as it was recorded")
     }
 
+    @Test func theTwoSlidersAnswerInWords() {
+        var options = CleanOptions()
+        #expect(SoundChange.background.outcome(options: options, report: Self.report()) == "now mostly gone")
+        #expect(SoundChange.tone.outcome(options: options, report: Self.report()) == "now natural")
+        options.backgroundDB = 0
+        options.setTone(0.4)
+        #expect(SoundChange.background.outcome(options: options, report: Self.report()) == "left as it was recorded")
+        #expect(SoundChange.tone.outcome(options: options, report: Self.report()) == "now clearer")
+    }
+
     @Test func loudnessOwnsUpWhenItFallsShort() {
         let options = CleanOptions()
         #expect(SoundChange.loudness.outcome(options: options, report: Self.report(lufs: -16.1)) == "now −16 LUFS")
@@ -56,7 +66,7 @@ struct SoundChangeTests {
     @Test func theReportSaysWhatWasCut() throws {
         let report = try NaturalChain.render(BoomTests.voice(extra: 6), sampleRate: rate).report
         let place = try #require(report.boomHz), cut = try #require(report.boomCutDB)
-        #expect(abs(place - 125) < 15 && cut > 4 && cut <= 6.05, "\(place) Hz, \(cut) dB")
+        #expect(abs(place - 125) < 15 && cut > 7 && cut <= 10.05, "\(place) Hz, \(cut) dB")
         #expect(try NaturalChain.render(BoomTests.voice(), sampleRate: rate).report.boomHz == nil)
         // It's saved beside the cleaned copy, so the message survives a restart.
         let saved = try JSONDecoder().decode(NaturalChain.Report.self, from: JSONEncoder().encode(report))

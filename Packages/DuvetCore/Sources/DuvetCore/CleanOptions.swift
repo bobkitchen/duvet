@@ -1,7 +1,9 @@
 import Foundation
 
-/// The choices in the app's cleaning panel, and how they map onto the
-/// chain's settings. Saved as JSON, so new fields need defaults.
+/// How a recording is cleaned, and how that maps onto the chain's settings.
+/// The app shows two of these, Background noise and Voice, and works the
+/// rest out by itself; assistants can still set each one (see `setByHand`).
+/// Saved as JSON, so new fields need defaults.
 public struct CleanOptions: Codable, Sendable, Equatable {
     public enum Style: String, Codable, Sendable, CaseIterable {
         /// Filters and noise removal only: the voice itself isn't re-synthesised.
@@ -35,6 +37,12 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         case off, low, medium, high
     }
 
+    public enum BoomCut: String, Codable, Sendable, CaseIterable {
+        /// As much as the recording needs (see `Boom.automatic`).
+        case automatic
+        case off, low, medium, high
+    }
+
     public enum Loudness: String, Codable, Sendable, CaseIterable {
         /// −23 LUFS: broadcast (EBU R128), and for editors who mix the
         /// voice with music and set the final level themselves.
@@ -55,7 +63,7 @@ public struct CleanOptions: Codable, Sendable, Equatable {
 
     public var style: Style = .natural
     public var strength: Strength = .medium
-    public var reduceBoom: Amount = .medium
+    public var reduceBoom: BoomCut = .automatic
     /// The background noise level in steps, as it was before the slider.
     /// Both styles use `mix.noise` now; this reads and sets it.
     public var reduceNoise: Amount {
@@ -110,14 +118,16 @@ public struct CleanOptions: Codable, Sendable, Equatable {
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case style, strength, reduceBoom, reduceNoise, esses, tameEsses, loudness, mix, removeClicks, softenTone, tone, harshness, clarity, essesAreSeparate, echoIsSeparate
+        case style, strength, boom, reduceBoom, reduceNoise, esses, tameEsses, loudness, mix, removeClicks, softenTone, tone, harshness, clarity, essesAreSeparate, echoIsSeparate
     }
 
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(style, forKey: .style)
         try c.encode(strength, forKey: .strength)
-        try c.encode(reduceBoom, forKey: .reduceBoom)
+        try c.encode(reduceBoom, forKey: .boom)
+        // For older versions of the app reading these settings.
+        try c.encode(reduceBoom == .automatic ? .medium : reduceBoom, forKey: .reduceBoom)
         try c.encode(esses, forKey: .esses)
         // For older versions of the app reading these settings.
         try c.encode(tameEsses, forKey: .tameEsses)
@@ -139,7 +149,13 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         let d = CleanOptions()
         style = Style.decode(c) ?? d.style
         strength = (try? c.decode(Strength.self, forKey: .strength)) ?? d.strength
-        reduceBoom = (try? c.decode(Amount.self, forKey: .reduceBoom)) ?? d.reduceBoom
+        if let saved = try? c.decode(BoomCut.self, forKey: .boom) {
+            reduceBoom = saved
+        } else if let old = try? c.decode(BoomCut.self, forKey: .reduceBoom), old == .off || old == .low {
+            // Medium was the usual and High was for a boomy room: automatic
+            // does both. Asking for less was a choice, so it stays.
+            reduceBoom = old
+        }
         if let saved = try? c.decode(Double.self, forKey: .esses) {
             esses = saved
         } else if (try? c.decode(Bool.self, forKey: .tameEsses)) == false {
@@ -224,7 +240,9 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         // catching softer "s" sounds.
         s.deEssMaxDB = esses * 12
         s.deEssOffsetDB = esses <= 0.75 ? 5 : 5 - (esses - 0.75) * 12
+        s.automaticBoom = reduceBoom == .automatic
         switch reduceBoom {
+        case .automatic: break
         case .off: s.boomCutDB = 0; s.dynamicBoomMaxDB = 0
         case .low: s.boomCutDB = 3; s.boomFurtherDB = -2; s.dynamicBoomMaxDB = 2
         case .medium: s.boomCutDB = 6; s.boomFurtherDB = 0; s.dynamicBoomMaxDB = 4
@@ -312,14 +330,59 @@ extension CleanOptions {
         }
     }
 
-    /// How many settings are set differently, leaving out the quality.
-    func differences(from other: CleanOptions) -> Int {
-        [
-            mix.voice != other.mix.voice, mix.noise != other.mix.noise, mix.echo != other.mix.echo,
-            removeClicks != other.removeClicks, harshness != other.harshness, esses != other.esses,
-            clarity != other.clarity, softenTone != other.softenTone, reduceBoom != other.reduceBoom, strength != other.strength,
-            loudness != other.loudness,
-        ].count { $0 }
+    /// What was set apart from the two sliders, by an assistant or in an
+    /// older version, in plain words. Empty when the rest is automatic.
+    public var setByHand: [String] {
+        var parts: [String] = []
+        if style == .natural { parts.append("fast cleaning") }
+        if echoIsSeparate { parts.append("room echo") }
+        if reduceBoom != .automatic { parts.append("boom") }
+        if toneIsAdjusted { parts.append("voice tone") }
+        if essesAreSeparate { parts.append("\u{201C}s\u{201D} sounds") }
+        if !softenTone { parts.append("harshness") }
+        if strength != .medium { parts.append("evenness") }
+        if mix.voice.levelDB != 0 { parts.append("voice level") }
+        if loudness != .standard { parts.append("loudness") }
+        return parts
+    }
+
+    /// The two sliders as they are, and everything else automatic. Mouth
+    /// clicks stay as they are too: those are part of Tidy Up.
+    public var automatic: CleanOptions {
+        var new = startingPoint
+        new.removeClicks = removeClicks
+        return new
+    }
+
+    /// What a new recording starts with after this one: the two sliders.
+    public var startingPoint: CleanOptions {
+        var new = CleanOptions()
+        new.style = .clean
+        new.setTone(tone)
+        new.backgroundDB = backgroundDB
+        return new
+    }
+
+    /// Where the Background noise slider is, in a word or two.
+    public var backgroundText: String {
+        switch -backgroundDB {
+        case ..<0.5: "Left in"
+        case ..<15: "Quieter"
+        case ..<40: "Mostly gone"
+        case ..<(-Mix.offDB): "Nearly gone"
+        default: "Gone"
+        }
+    }
+
+    /// Where the Voice slider is, in a word.
+    public var voiceText: String {
+        switch tone {
+        case ..<(-0.7): "Softest"
+        case ..<(-0.05): "Softer"
+        case ...0.05: "Natural"
+        case ...0.7: "Clearer"
+        default: "Clearest"
+        }
     }
 
     /// The same settings made with another quality.

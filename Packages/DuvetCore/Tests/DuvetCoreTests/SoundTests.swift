@@ -60,7 +60,7 @@ struct SoundTests {
         let events = SoundFinder.events(windows: windows("dog_bark", from: 1.0, to: 2.75), samples: take, sampleRate: rate)
         #expect(events.count == 1)
         let e = events[0]
-        #expect(e.kind == "dog" && e.remove && e.title == "Dog bark")
+        #expect(e.kind == "dog" && !e.remove && e.isUnwanted && e.title == "Dog bark")
         #expect(abs(e.startSeconds - 1.85) < 0.05)
         // Its fading tail is included, but not the word at 2.5 s.
         #expect(e.endSeconds > 1.95 && e.endSeconds < 2.5)
@@ -77,13 +77,13 @@ struct SoundTests {
         #expect(SoundFinder.events(windows: single, samples: take, sampleRate: rate).isEmpty)
     }
 
-    @Test func laughterIsKeptByDefaultAndSeparateHitsStaySeparate() {
+    @Test func laughterIsNotOfferedAndSeparateHitsStaySeparate() {
         let take = noise(Int(4 * rate), level: 0.01)
         var w = windows("laughter", from: 0, to: 1.5)
         w += windows("siren", from: 2.5, to: 4)
         let events = SoundFinder.events(windows: w, samples: take, sampleRate: rate)
         #expect(events.map(\.kind) == ["laughter", "siren"])
-        #expect(events[0].remove == false && events[1].remove == true)
+        #expect(events.allSatisfy { !$0.remove } && !events[0].isUnwanted && events[1].isUnwanted)
     }
 
     @Test func everyCatalogueClassIsOneAppleKnows() {
@@ -155,7 +155,12 @@ struct SoundTests {
         #expect(v == plain)
         let clicks = [Int(0.7 * rate), Int(1.1 * rate), Int(2.8 * rate)]
         for c in clicks { v[c] += 0.4; v[c + 1] -= 0.3 }
+        // Counting them leaves the sound alone.
+        let clicked = v
+        let counted = Declick.process(&v, softens: false, sampleRate: rate)
+        #expect(v == clicked)
         let found = Declick.process(&v, sampleRate: rate)
+        #expect(found == counted)
         #expect(found >= clicks.count)
         for c in clicks { #expect(abs(v[c] - plain[c]) < 0.2) }
     }

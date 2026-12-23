@@ -114,16 +114,16 @@ final class AssistantTools {
         }
 
         await server.addTool(tool("set_cleaning", "Set cleaning",
-            "Changes how a recording sounds. Only the values you pass change. The cleaned copy updates itself, and playback follows; call clean to wait until it's done.",
+            "Changes how a recording sounds. Only the values you pass change. The app itself shows two sliders, Background noise (noise_db and echo_db together) and Voice (tone), and works the rest out; anything else you set is listed there as set by hand, with a button back to automatic. The cleaned copy updates itself, and playback follows; call clean to wait until it's done.",
             ["take": take,
-             "style": ["type": "string", "enum": ["natural", "clean"], "description": "natural is Fast in the app, clean is Best: it also takes out room echo, but needs a minute or two per minute of audio the first time, and a model the person downloads."],
+             "style": ["type": "string", "enum": ["natural", "clean"], "description": "clean is what the app uses: it also takes out room echo, but needs a minute or two per minute of audio the first time, and a model the person downloads. natural is quicker."],
              "strength": ["type": "string", "enum": ["light", "medium", "strong"], "description": "Compression and de-essing."],
-             "reduce_boom": ["type": "string", "enum": ["off", "low", "medium", "high"], "description": "Low rumble and proximity boom."],
+             "reduce_boom": ["type": "string", "enum": ["automatic", "off", "low", "medium", "high"], "description": "Low rumble and proximity boom. automatic cuts as much as the recording needs, and is usual."],
              "reduce_noise": ["type": "string", "enum": ["off", "low", "medium", "high"], "description": "Background noise in steps; noise_db sets it exactly."],
              "tame_esses": ["type": "boolean", "description": "Turns softening of sharp s sounds off, or on at the usual amount."],
              "esses": ["type": "number", "minimum": 0, "maximum": 1, "description": "How much to soften sharp s sounds: 0 off, 0.5 usual, 1 most (up to 12 dB off the s band)."],
              "remove_clicks": ["type": "boolean", "description": "Soften mouth clicks."],
-             "tone": ["type": "number", "minimum": -1, "maximum": 1, "description": "The Tone slider: -1 softest, 0 natural (the usual), 1 crispest. The s sounds move with it unless esses was set."],
+             "tone": ["type": "number", "minimum": -1, "maximum": 1, "description": "The Voice slider: -1 softest, 0 natural (the usual), 1 clearest. The s sounds move with it unless esses was set."],
              "soften_tone": ["type": "boolean", "description": "Softens a voice that measures harsher than usual (3-6 kHz), only as far as it needs, whatever tone is. On is usual."],
              "loudness": ["type": "string", "enum": ["broadcast", "standard", "loud"], "description": "-23, -16 or -14 LUFS."],
              "voice_db": ["type": "number", "description": "Style clean only: the voice's level, -60 (off) to 0. The app has no slider for it; leave it at 0."],
@@ -135,7 +135,7 @@ final class AssistantTools {
         }
 
         await server.addTool(tool("revert_cleaning", "Reset sound settings",
-            "Puts a recording's sound settings back to how they start. Its style and edits stay.",
+            "Puts a recording's sound settings back to how they start. Its cuts stay.",
             ["take": take], [.idempotent]), arguments: TakeArgument.self) { [self] args, context in
             await hub.identify(connectionID, as: context.clientInfo?.name)
             return try await json(revertCleaning(args.take))
@@ -268,7 +268,7 @@ final class AssistantTools {
         var take: String?
         var style: CleanOptions.Style?
         var strength: CleanOptions.Strength?
-        var reduce_boom: CleanOptions.Amount?
+        var reduce_boom: CleanOptions.BoomCut?
         var reduce_noise: CleanOptions.Amount?
         var tame_esses: Bool?
         var esses: Double?

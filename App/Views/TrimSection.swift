@@ -305,7 +305,8 @@ struct TrimSection: View {
             context.fill(Path(area(selection.cut)), with: .color(Color.flatInk.opacity(0.16)))
         }
         // One-off sounds: a fine mark along the bottom, stronger if it will be removed.
-        for sound in take.sounds ?? [] {
+        // The ones in the Tidy Up list, so nothing is marked that isn't there.
+        for case .sound(let sound) in model.tidyLines(for: take, transcripts: transcripts) {
             var mark = area(sound.startSeconds...max(sound.startSeconds, sound.endSeconds), atLeast: 2)
             mark.origin.y = size.height - 2.5
             mark.size.height = 1.5

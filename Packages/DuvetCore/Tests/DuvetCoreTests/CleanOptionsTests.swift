@@ -32,7 +32,7 @@ import Testing
     }
 
     @Test func amountsGrowInOrder() {
-        let boom = CleanOptions.Amount.allCases.map { a -> Double in
+        let boom = [CleanOptions.BoomCut.off, .low, .medium, .high].map { a -> Double in
             var o = CleanOptions(); o.reduceBoom = a; return o.chainSettings.dynamicBoomMaxDB
         }
         let noise = CleanOptions.Amount.allCases.map { a -> Double in
@@ -91,6 +91,31 @@ import Testing
         let off = try esses(0), half = try esses(0.5), most = try esses(1)
         #expect(half < off * 0.85)
         #expect(most < half * 0.85)
+    }
+
+    @Test func boomIsAutomaticUnlessLessWasAskedFor() throws {
+        func decode(_ json: String) throws -> CleanOptions { try JSONDecoder().decode(CleanOptions.self, from: Data(json.utf8)) }
+        #expect(CleanOptions().reduceBoom == .automatic && CleanOptions().chainSettings.automaticBoom)
+        #expect(try decode(#"{"reduceBoom":"medium"}"#).reduceBoom == .automatic)
+        #expect(try decode(#"{"reduceBoom":"high"}"#).reduceBoom == .automatic)
+        #expect(try decode(#"{"reduceBoom":"off"}"#).reduceBoom == .off)
+        // Set to High from now on, it stays High.
+        var o = CleanOptions(); o.reduceBoom = .high
+        #expect(!o.chainSettings.automaticBoom)
+        #expect(try JSONDecoder().decode(CleanOptions.self, from: JSONEncoder().encode(o)) == o)
+    }
+
+    @Test func whatIsSetByHandIsNamedAndCanGoBackToAutomatic() {
+        var o = CleanOptions().with(style: .clean)
+        o.setTone(-0.4); o.backgroundDB = -40; o.removeClicks = true
+        #expect(o.setByHand.isEmpty && o.automatic == o)
+        // Clicks belong to the recording, not to the next one.
+        #expect(!o.startingPoint.removeClicks && o.startingPoint.tone == -0.4 && o.startingPoint.roomEchoDB == -40)
+        let sliders = o
+        o.reduceBoom = .low; o.esses = 0.9; o.roomEchoDB = -10; o.softenTone = false; o.loudness = .loud
+        #expect(o.setByHand == ["room echo", "boom", "\u{201C}s\u{201D} sounds", "harshness", "loudness"])
+        #expect(o.automatic == sliders)
+        #expect(CleanOptions().setByHand == ["fast cleaning"])
     }
 
     @Test func savedChoicesRoundTrip() throws {

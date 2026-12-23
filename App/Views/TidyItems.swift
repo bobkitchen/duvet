@@ -131,3 +131,105 @@ extension RecorderModel {
         setCuts((take.cuts ?? []).filter { $0 != cut }, for: take)
     }
 }
+
+/// One line in the Tidy Up list: a cut, a one-off sound to take out from
+/// under the voice, or all the mouth clicks together.
+enum TidyLine: Identifiable, Equatable {
+    case edit(TidyItem)
+    case sound(SoundEvent)
+    case clicks(Int, softened: Bool)
+
+    var id: String {
+        switch self {
+        case .edit(let item): item.id
+        case .sound(let sound): "sound-\(sound.id)"
+        case .clicks: "clicks"
+        }
+    }
+
+    var isRemoved: Bool {
+        switch self {
+        case .edit(let item): item.state == .removed
+        case .sound(let sound): sound.remove
+        case .clicks(_, let softened): softened
+        }
+    }
+
+    /// Where it is, in seconds of the take. Clicks are all through it.
+    var range: ClosedRange<Double>? {
+        switch self {
+        case .edit(let item): item.range
+        case .sound(let sound): sound.startSeconds...max(sound.startSeconds, sound.endSeconds)
+        case .clicks: nil
+        }
+    }
+
+    /// How much shorter it makes the result. Only cuts do.
+    var secondsCut: Double {
+        if case .edit(let item) = self { item.length } else { 0 }
+    }
+}
+
+extension RecorderModel {
+    /// Fewer mouth clicks than this aren't worth a line.
+    private static let clicksWorthMentioning = 3
+
+    /// The Tidy Up list: cuts and sounds in time order, then the clicks.
+    /// Before Tidy Up has looked, only what's already removed.
+    func tidyLines(for take: Take, transcripts: TranscriptStore) -> [TidyLine] {
+        let looked = transcripts.requested.contains(take.id)
+        let kept = TranscriptStore.keptRange(of: take)
+        let sounds = (take.sounds ?? []).filter {
+            $0.remove || (looked && $0.isUnwanted && $0.endSeconds > kept.lowerBound && $0.startSeconds < kept.upperBound)
+        }
+        var lines = transcripts.items(for: take).map(TidyLine.edit) + sounds.map(TidyLine.sound)
+        lines.sort { ($0.range?.lowerBound ?? 0) < ($1.range?.lowerBound ?? 0) }
+        let clicks = (cleanedInfo[take.fileName] ?? nil)?.report.clicks ?? 0
+        let softened = options(for: take).removeClicks
+        if clicks > 0, softened || (looked && clicks >= Self.clicksWorthMentioning) {
+            lines.append(.clicks(clicks, softened: softened))
+        }
+        return lines
+    }
+
+    func remove(_ lines: [TidyLine], from take: Take, transcripts: TranscriptStore) {
+        setRemoved(true, lines, in: take)
+        remove(lines.compactMap { if case .edit(let item) = $0 { item } else { nil } }, from: take, transcripts: transcripts)
+        if lines.count > 1 { undoManager?.setActionName("Tidy Up") }
+    }
+
+    func putBack(_ lines: [TidyLine], in take: Take, transcripts: TranscriptStore) {
+        setRemoved(false, lines, in: take)
+        let cuts = lines.compactMap { if case .edit(let item) = $0 { item.cut } else { nil } }
+        guard !cuts.isEmpty else { return }
+        if let focused = transcripts.focused, lines.contains(where: { $0.id == focused }) { transcripts.focused = nil }
+        let left = (take.cuts ?? []).filter { !cuts.contains($0) }
+        setCuts(left.isEmpty ? nil : left, for: take)
+        if lines.count > 1 { undoManager?.setActionName("Put Back") }
+    }
+
+    /// The sounds and clicks among `lines`; cuts are their own thing.
+    private func setRemoved(_ removed: Bool, _ lines: [TidyLine], in take: Take) {
+        for line in lines {
+            switch line {
+            case .edit: break
+            case .sound(let sound): setRemove(removed, sound: sound, in: take)
+            case .clicks:
+                var options = options(for: take)
+                options.removeClicks = removed
+                setOptions(options, for: take)
+            }
+        }
+    }
+
+    /// How a one-off sound was taken out, or how long it is.
+    func removalDetail(of sound: SoundEvent, in take: Take) -> String {
+        if sound.remove, !soundsChangedSinceCleaning(take), let outcome = soundOutcome(sound, in: take) {
+            switch outcome.method {
+            case .roomTone: return "replaced with room tone"
+            case .reduced: return "over your words, turned down as far as it goes"
+            }
+        }
+        return String(format: "%.1f s", sound.endSeconds - sound.startSeconds)
+    }
+}

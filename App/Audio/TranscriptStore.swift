@@ -40,7 +40,7 @@ final class TranscriptStore {
     /// waveform and the words, and shown up close to adjust.
     var focused: String?
     /// Takes the person has run Tidy Up on this session; it reruns itself for
-    /// them when the strength, trim or words change.
+    /// them when the trim or words change.
     private(set) var requested: Set<UUID> = []
     /// Found things whose edges were dragged, by take and suggestion id.
     private(set) var adjustments: [UUID: [String: ClosedRange<Double>]] = [:]
@@ -54,7 +54,7 @@ final class TranscriptStore {
     /// One pass over the take, inside its trim: retakes and fillers in the
     /// words; pauses, wordless sounds and breaths in the audio. Runs once the
     /// words are in (or known to be unavailable).
-    func tidyUp(_ take: Take, url: URL, strength: Tidy.Strength, force: Bool = false) async {
+    func tidyUp(_ take: Take, url: URL, force: Bool = false) async {
         let words: [WordCheck.Word]
         switch states[take.id] {
         case .ready(let ready): words = ready
@@ -62,7 +62,7 @@ final class TranscriptStore {
         case .transcribing, nil: return
         }
         let range = Self.keptRange(of: take)
-        let key = "\(strength.rawValue)-\(range.lowerBound)-\(range.upperBound)-\(Self.signature(words))"
+        let key = "\(range.lowerBound)-\(range.upperBound)-\(Self.signature(words))"
         guard force || tidied[take.id]?.key != key, !tidying.contains(take.id) else { return }
         tidying.insert(take.id)
         defer { tidying.remove(take.id) }
@@ -73,11 +73,11 @@ final class TranscriptStore {
         let found = await Task.detached(priority: .userInitiated) { () -> [EditSuggestions.Suggestion] in
             guard let samples = try? CleanRenderer.readMono(url) else { return [] }
             let found = Tidy.find(samples, sampleRate: CleanRenderer.sampleRate, within: range,
-                             roomTone: take.roomToneFrames(in: samples.count), words: words, strength: strength, corrections: corrections)
+                             roomTone: take.roomToneFrames(in: samples.count), words: words, corrections: corrections)
             return await ParakeetTranscriber.shared.checkJoins(found, in: samples, sampleRate: CleanRenderer.sampleRate)
         }.value
         // Breaths are usually best left in: only Thorough offers them.
-        tidied[take.id] = (key, strength == .thorough ? found : found.filter { $0.kind != .breath })
+        tidied[take.id] = (key, found.filter { $0.kind != .breath })
     }
 
     /// The part of a take that's kept: after its room tone, inside its trim.

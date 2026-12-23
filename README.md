@@ -2,14 +2,14 @@
 
 A free, open-source Mac app that records voice messages and cleans them in one place: background noise out, room boom gone, level set, ready to send.
 
-Status: early. The recorder (M1) works, and every recording is cleaned by itself, on device: one slider sets how much background noise and room echo to take out, another makes the voice softer or crisper, and changes are heard as they're made. Under Advanced is what those two don't cover: room echo and “s” sounds by themselves, mouth clicks, harsh voices, boominess, evenness and loudness; quality is in Settings. Fast quality (DeepFilterNet 3) is ready in seconds; Best quality (NVIDIA's RE-USE, a one-time download from Hugging Face) also removes room echo, and recordings over when it's ready. The result is a level-matched WAV and an .m4a ready to send. A Result/Original/Noise switch compares them while playing, down to only the noise that was taken out, and the waveform shows whichever is picked; and a word check transcribes the recording and the result on device and points out any words that differ.
+Status: early. The recorder (M1) works, and every recording is cleaned by itself, on device. Two sliders shape the sound: Background noise, from leaving it in to taking it all out, room echo included; and Voice, from softer to clearer. Changes are heard as they're made. Boom, harshness, evenness and loudness are worked out from the recording. Tidy Up lists ums, retakes, long pauses, coughs and other noises, and mouth clicks, to remove one at a time or all at once. A quick version (DeepFilterNet 3) plays within seconds; the full one (NVIDIA's RE-USE, a one-time download from Hugging Face), which also removes room echo, takes over when it's ready. The result is a level-matched WAV and an .m4a ready to send, at podcast loudness unless Export says otherwise. A switch compares Original and Result while playing, and the waveform shows whichever is picked; and a word check transcribes the recording and the result on device and points out any words that differ.
 
 ## What it will do
 
 - **Record** at 48 kHz with a level meter, a list of recordings, and a short room-tone capture before each recording.
 - **Clean** with one button. A filter chain fixes the boom and evens out the level, and a small on-device AI model removes background noise.
-- **Stay simple.** Two sliders do most of the work, and everything else is tucked under Advanced. There is nothing to apply: what you hear is what you export.
-- **Keep your words.** Both styles clean your voice; they never rebuild it, and a word check flags anything that changed.
+- **Stay simple.** Five controls: two sliders, Tidy Up, Original/Result and Export. The rest is automatic. There is nothing to apply: what you hear is what you export.
+- **Keep your words.** Your voice is cleaned, never rebuilt, and a word check flags anything that changed.
 - **Run offline.** Everything happens on your Mac.
 
 ## Built from open parts

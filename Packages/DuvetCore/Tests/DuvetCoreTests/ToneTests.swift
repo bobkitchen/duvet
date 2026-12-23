@@ -88,28 +88,6 @@ struct ToneTests {
         #expect(try JSONDecoder().decode(CleanOptions.self, from: JSONEncoder().encode(new)) == new)
     }
 
-    @Test func aSavedSoundMatchesWhateverTheQuality() {
-        var library = SoundLibrary()
-        var options = CleanOptions().with(style: .clean)
-        options.setTone(-1)
-        library.save(options, as: "Soft")
-        #expect(library.sound(matching: options.with(style: .natural))?.name == "Soft")
-        #expect(library.sound(matching: CleanOptions().with(style: .natural))?.name == "Standard")
-    }
-
-    @Test func changedSettingsAreNamedAfterTheNearestSound() {
-        var library = SoundLibrary()
-        var podcast = CleanOptions()
-        podcast.setTone(-1)
-        podcast.loudness = .loud
-        library.save(podcast, as: "Podcast")
-        podcast.reduceBoom = .high
-        #expect(library.closest(to: podcast).name == "Podcast")
-        var plain = CleanOptions()
-        plain.reduceBoom = .high
-        #expect(library.closest(to: plain).name == "Standard")
-    }
-
     @Test func softerDarkensEvenASoftVoiceAndCrisperBringsItForward() throws {
         let x = fixtureTake()
         func brightness(_ tone: Double) throws -> Double {

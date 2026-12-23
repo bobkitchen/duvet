@@ -270,9 +270,10 @@ public enum SoundRemoval {
 /// classifier doesn't find.
 public enum Declick {
     /// Takes the high frequencies out of each click (the voice underneath
-    /// keeps its lows). Returns how many clicks were softened.
+    /// keeps its lows). Returns how many there are; with `softens` off it
+    /// only counts them.
     @discardableResult
-    public static func process(_ x: inout [Float], from start: Int = 0, sampleRate: Double) -> Int {
+    public static func process(_ x: inout [Float], from start: Int = 0, softens: Bool = true, sampleRate: Double) -> Int {
         guard x.count - start > 64 else { return 0 }
         var high = Array(x[start...])
         var filter = FilterCascade([
@@ -299,12 +300,12 @@ public enum Declick {
                 while lo > 0, i - lo < maxSpan, abs(high[lo - 1]) > 2 * level { lo -= 1 }
                 while hi < n - 1, hi - i < maxSpan, abs(high[hi + 1]) > 2 * level { hi += 1 }
                 let a = max(0, lo - taper), b = min(n - 1, hi + taper)
-                for k in a...b {
+                if softens { for k in a...b {
                     var w: Float = 1
                     if k < lo { w = Float(k - a) / Float(taper) }
                     if k > hi { w = Float(b - k) / Float(taper) }
                     x[start + k] -= high[k] * w
-                }
+                } }
                 count += 1
                 i = b + 1
             } else {

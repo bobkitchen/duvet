@@ -34,8 +34,17 @@ struct NaturalChainTests {
     let take = fixtureTake()
     var start: Int { Int(3 * rate) }
 
+    /// Most of the fixture's loudness is its 120 and 220 Hz tones, far more
+    /// than in a real voice, so taking the boom out would leave only its peaks.
+    static var withoutBoom: NaturalChain.Settings {
+        var settings = NaturalChain.Settings()
+        settings.automaticBoom = false
+        settings.boomCutDB = 0
+        return settings
+    }
+
     @Test func landsOnLoudnessAndPeakTargets() throws {
-        let (out, report) = try NaturalChain.render(take, sampleRate: rate, startFrame: start)
+        let (out, report) = try NaturalChain.render(take, sampleRate: rate, startFrame: start, settings: Self.withoutBoom)
         let lufs = Loudness.integratedLUFS(out, sampleRate: rate)
         #expect(abs(lufs - -16) < 0.5)
         #expect(Loudness.truePeakDB(out) <= -1 + 0.05)
@@ -44,12 +53,9 @@ struct NaturalChainTests {
     }
 
     @Test func otherTargetsWork() throws {
-        var settings = NaturalChain.Settings()
+        var settings = Self.withoutBoom
         settings.targetLUFS = -14
         settings.maxLimitingDB = 6   // as CleanOptions sets it for Loud
-        // Most of the fixture's loudness is its 120 Hz tone, far more than in
-        // a real voice, so taking the boom out would leave only its peaks.
-        settings.boomCutDB = 0
         let (out, _) = try NaturalChain.render(take, sampleRate: rate, startFrame: start, settings: settings)
         #expect(abs(Loudness.integratedLUFS(out, sampleRate: rate) - -14) < 0.5)
         #expect(Loudness.truePeakDB(out) <= -1 + 0.05)
