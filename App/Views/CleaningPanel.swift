@@ -228,7 +228,7 @@ private struct ResultFooter: View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 16) {
                 // Messages come and go: they wrap, and never move the buttons.
-                status.frame(idealWidth: 220, maxWidth: .infinity, alignment: .leading)
+                status.frame(idealWidth: 160, maxWidth: .infinity, alignment: .leading)
                 buttons
             }
             VStack(alignment: .leading, spacing: 10) {
@@ -325,7 +325,11 @@ private struct ResultStatus: View {
         }
         if model.checkingWords.contains(take.id) { return ("Ready", "checking the words…", .flatGood) }
         if let check = model.wordCheck(for: take), check.differences.isEmpty { return ("Ready", "words match the original", .flatGood) }
-        return ("Ready", "changes are saved as you make them", .flatGood)
+        guard model.options(for: take).setByHand.isEmpty else { return ("Ready", "changes are saved as you make them", .flatGood) }
+        // Sharp peaks can keep a recording below podcast level.
+        return ("Ready", model.isAsLoudAsItGoes(take)
+                ? "boom and harshness fixed; volume as high as it goes"
+                : "boom, harshness and volume fixed automatically", .flatGood)
     }
 
     static func wait(_ seconds: Double?) -> String {
@@ -346,8 +350,7 @@ extension RecorderModel.Hearing {
     }
 }
 
-/// Play, and whether it plays the result, the recording as it was made or
-/// what was taken out of it.
+/// Play, and whether it plays the recording as it was made or the result.
 /// The switch works while playing, at the same place.
 private struct PlayControls: View {
     @Environment(RecorderModel.self) private var model
@@ -355,9 +358,14 @@ private struct PlayControls: View {
 
     var body: some View {
         @Bindable var model = model
-        FlatSegmentedPicker(label: "Hear", selection: $model.hears, options: RecorderModel.Hearing.allCases) { $0.title }
-            .help("Result: the sound as you've set it. Original: the sound as recorded. Noise: only what Background takes out. If you hear words in it, ease Background back. Your edits apply to all three, and the waveform shows the one you pick.")
-        playButton.buttonStyle(.flatProminent)
+        // Claude can play only what was taken out; the switch shows it then.
+        FlatSegmentedPicker(label: "Hear", selection: $model.hears,
+                            options: model.hears == .removed ? [.original, .result, .removed] : [.original, .result]) { $0.title }
+            .help("Original: the sound as recorded. Result: the sound as you've set it. Your edits apply to both, and the waveform shows the one you pick.")
+        HStack(spacing: 1) {
+            playButton.buttonStyle(FlatButtonStyle(prominent: true, joinsTrailing: true))
+            OutputMenu(look: .besidePlay)
+        }
     }
 
     private var playButton: some View {
@@ -386,7 +394,7 @@ struct ModelRow: View {
                 EmptyView()
             case .notInstalled:
                 HStack(spacing: 10) {
-                    Text("Best quality and removing room echo need a one-time \(size) download.")
+                    Text("The full cleaning, with room echo taken out, needs a one-time \(size) download.")
                         .font(.flatMeta)
                         .foregroundStyle(Color.flatInk)
                         .fixedSize(horizontal: false, vertical: true)
@@ -449,41 +457,11 @@ extension CleanOptions {
     }
 }
 
-extension CleanOptions.Style {
-    var title: String {
-        switch self {
-        case .natural: "Fast"
-        case .clean: "Best"
-        }
-    }
-}
-
-extension CleanOptions.Strength {
-    var title: String {
-        switch self {
-        case .light: "Light"
-        case .medium: "Medium"
-        case .strong: "Strong"
-        }
-    }
-}
-
-extension CleanOptions.Amount {
-    var title: String {
-        switch self {
-        case .off: "Off"
-        case .low: "Low"
-        case .medium: "Medium"
-        case .high: "High"
-        }
-    }
-}
-
 extension CleanOptions.Loudness {
     var title: String {
         switch self {
         case .broadcast: "Broadcast"
-        case .standard: "Standard"
+        case .standard: "Podcast"
         case .loud: "Loud"
         }
     }

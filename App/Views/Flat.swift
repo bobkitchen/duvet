@@ -97,35 +97,46 @@ private struct FlatMetrics {
 /// A neutral filled button; `prominent` fills it with ink for the one main action.
 struct FlatButtonStyle: ButtonStyle {
     var prominent = false
+    /// Its right side is square, against the other half of a split button.
+    var joinsTrailing = false
+
+    /// The corners of a large split button's other half.
+    static let trailingHalf = RectangleCornerRadii(bottomTrailing: 8, topTrailing: 8)
 
     func makeBody(configuration: Configuration) -> some View {
-        FlatButtonBody(configuration: configuration, prominent: prominent)
+        FlatButtonBody(configuration: configuration, prominent: prominent, joinsTrailing: joinsTrailing)
     }
 }
 
 private struct FlatButtonBody: View {
     let configuration: ButtonStyle.Configuration
     let prominent: Bool
+    let joinsTrailing: Bool
     @Environment(\.controlSize) private var controlSize
     @Environment(\.isEnabled) private var isEnabled
     @State private var isHovered = false
 
     var body: some View {
         let metrics = FlatMetrics(controlSize)
+        let trailing = joinsTrailing ? 0 : metrics.radius
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: metrics.radius, bottomLeadingRadius: metrics.radius,
+            bottomTrailingRadius: trailing, topTrailingRadius: trailing
+        )
         configuration.label
             .font(.system(size: metrics.fontSize, weight: .medium))
             .lineLimit(1)
             .foregroundStyle(prominent ? Color.flatPrimaryText : Color.flatInk)
             .padding(.horizontal, metrics.padding)
             .frame(minHeight: metrics.height)
-            .background(fill, in: .rect(cornerRadius: metrics.radius))
+            .background(fill, in: shape)
             .overlay {
                 if prominent {
-                    RoundedRectangle(cornerRadius: metrics.radius)
+                    shape
                         .fill(configuration.isPressed ? Color.black.opacity(0.15) : Color.white.opacity(isHovered ? 0.1 : 0))
                 }
             }
-            .contentShape(.rect(cornerRadius: metrics.radius))
+            .contentShape(shape)
             .opacity(isEnabled ? 1 : 0.45)
             .onHover { isHovered = $0 }
             .animation(.easeOut(duration: 0.12), value: isHovered)

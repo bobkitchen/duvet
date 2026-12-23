@@ -33,10 +33,10 @@ struct ExportSheet: View {
                     label: "Export for", selection: $model.exportSettings.preset,
                     options: ExportSettings.Preset.allCases
                 ) { $0.title }
-                Text(settings.preset.detail + (includesResult && settings.choices.loudness == .broadcast
-                    ? " It\u{2019}s quieter than it plays here, to leave room to mix." : ""))
+                Text(settings.preset.detail)
                     .font(.flatMeta).foregroundStyle(Color.flatInk2)
                     .fixedSize(horizontal: false, vertical: true)
+                if includesResult { loudness }
                 if showsWaitChoice { waitChoice }
                 optionsToggle
                 if showsOptions {
@@ -94,6 +94,30 @@ struct ExportSheet: View {
         .frame(width: 480)
         .background(Color.flatWindow)
         .tint(.flatInk)
+    }
+
+    /// Said when the recording can't get as loud as was asked for.
+    private func shortfall(at loudness: CleanOptions.Loudness) -> String {
+        guard loudness == model.appliedOptions(for: take).loudness, model.isAsLoudAsItGoes(take),
+              let reached = (model.cleanedInfo[take.fileName] ?? nil)?.report.outputLUFS else { return "" }
+        return ". This one stays at \u{2212}\(Int((-reached).rounded())), as loud as it goes without distorting"
+    }
+
+    private var loudness: some View {
+        // Nil is as it plays: Podcast, unless Claude set the recording to another.
+        let chosen = settings.choices.loudness ?? model.options(for: take).loudness
+        return VStack(alignment: .leading, spacing: 6) {
+            LabeledRow("Loudness") {
+                FlatSegmentedPicker(
+                    label: "Loudness",
+                    selection: Binding(get: { chosen }, set: { model.exportSettings.choices.loudness = $0 }),
+                    options: CleanOptions.Loudness.allCases
+                ) { $0.title }
+            }
+            Text(chosen.detail + shortfall(at: chosen))
+                .font(.flatMeta).foregroundStyle(Color.flatInk2)
+                .padding(.leading, 82)
+        }
     }
 
     // MARK: Waiting
@@ -164,7 +188,6 @@ struct ExportSheet: View {
     private var summary: String {
         var parts = [settings.format.title]
         if let encoding = settings.encoding { parts.append(encoding.title) }
-        if includesResult { parts.append(settings.choices.loudness?.summary ?? "as loud as it plays") }
         return parts.joined(separator: " · ")
     }
 
@@ -190,18 +213,6 @@ struct ExportSheet: View {
                 ) { $0.title }
             }
         }
-        if includesResult {
-            LabeledRow("Loudness") {
-                FlatSegmentedPicker(
-                    label: "Loudness", selection: $model.exportSettings.choices.loudness,
-                    options: [nil] + CleanOptions.Loudness.allCases.map(Optional.some)
-                ) { $0?.title ?? "As It Plays" }
-            }
-            Text(settings.choices.loudness?.detail ?? "The same as you hear in Duvet")
-                .font(.flatMeta).foregroundStyle(Color.flatInk2)
-                .padding(.leading, 82)
-                .padding(.top, -8)
-        }
         VStack(alignment: .leading, spacing: 8) {
             Text("Include").font(.flatCaption).foregroundStyle(Color.flatInk3)
             PartToggle(title: "Result", detail: "With your edits and sound settings", isOn: partBinding(.cleaned))
@@ -215,7 +226,7 @@ struct ExportSheet: View {
                 title: "Stems",
                 detail: model.cleanModel.isReady
                     ? "Original, voice, echo and noise as four matching 24-bit WAVs, for the editor to mix"
-                    : "Needs the Best quality download, under Sound",
+                    : "Needs the one-time download, under Sound",
                 isOn: partBinding(.stems)
             )
             .disabled(!model.cleanModel.isReady)
@@ -335,14 +346,11 @@ extension PCMEncoding {
 }
 
 extension CleanOptions.Loudness {
-    /// In a line with other choices.
-    var summary: String { "\(title) loudness" }
-
     var detail: String {
         switch self {
-        case .broadcast: "\u{2212}23 LUFS, for mixing with music"
+        case .broadcast: "\u{2212}23 LUFS. Quieter, to leave room for music"
         case .standard: "\u{2212}16 LUFS, for podcasts and voice messages"
-        case .loud: "\u{2212}14 LUFS, for phones in noisy places"
+        case .loud: "\u{2212}14 LUFS. Louder, for phones in noisy places"
         }
     }
 }

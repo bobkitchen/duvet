@@ -2,10 +2,10 @@ import AppKit
 import SwiftUI
 import DuvetCore
 
-/// Editing the take. Tidy Up looks for ums, fumbles,
-/// retakes and long pauses. What it finds is listed and marked in the
-/// waveform and the words: remove all of it, or just the ones ticked. Click
-/// one to hear it and drag its edges up close. Words can also be selected
+/// Editing the take. Tidy Up looks for ums, fumbles, retakes, long pauses,
+/// mouth clicks and one-off sounds like a cough or a door. What it finds is
+/// listed and marked in the waveform and the words: remove all of it, or
+/// just the ones ticked. Click one to hear it and drag its edges up close. Words can also be selected
 /// and removed by hand. The recording is never changed: cuts apply to the
 /// cleaned copy and exports.
 struct EditSection: View {
@@ -13,17 +13,16 @@ struct EditSection: View {
     @Environment(TranscriptStore.self) private var transcripts
     let take: Take
 
-    @AppStorage("tidyStrength") private var strength: Tidy.Strength = .normal
     /// Found changes ticked for Remove Selected, by item id.
     @State private var ticked: Set<String> = []
     /// Whether the list of what was removed is open, once nothing is left to tidy.
     @State private var showsRemoved = false
 
 
-    private var items: [TidyItem] { transcripts.items(for: take) }
-    private var found: [TidyItem] { items.filter { $0.state == .found } }
-    private var removed: [TidyItem] { items.filter { $0.state == .removed } }
-    private var tickedFound: [TidyItem] { found.filter { ticked.contains($0.id) } }
+    private var items: [TidyLine] { model.tidyLines(for: take, transcripts: transcripts) }
+    private var found: [TidyLine] { items.filter { !$0.isRemoved } }
+    private var removed: [TidyLine] { items.filter(\.isRemoved) }
+    private var tickedFound: [TidyLine] { found.filter { ticked.contains($0.id) } }
     private var requested: Bool { transcripts.requested.contains(take.id) }
     private var words: [WordCheck.Word] { transcripts.words(for: take.id) }
     private var selection: RecorderModel.WordSelection? {
@@ -37,7 +36,7 @@ struct EditSection: View {
     }
     /// Between pressing Tidy Up and the list being ready.
     private var busy: Bool {
-        requested && (transcribing || transcripts.tidying.contains(take.id) || transcripts.tidied[take.id] == nil)
+        requested && (transcribing || model.checkingSounds.contains(take.id) || transcripts.tidying.contains(take.id) || transcripts.tidied[take.id] == nil)
     }
 
     var body: some View {
@@ -56,7 +55,7 @@ struct EditSection: View {
         .padding(.top, 16)
         .task(id: tidyKey) {
             guard requested else { return }
-            await transcripts.tidyUp(take, url: model.url(for: take), strength: strength)
+            await transcripts.tidyUp(take, url: model.url(for: take))
         }
         .onDisappear { model.wordSelection = nil; transcripts.focused = nil }
         .onChange(of: take.id) {
@@ -67,14 +66,14 @@ struct EditSection: View {
         }
     }
 
-    /// Runs Tidy Up again when the take, its trim, the strength or its words change.
+    /// Runs Tidy Up again when the take, its trim or its words change.
     private var tidyKey: String {
         let words: String = switch transcripts.state(for: take.id) {
         case .ready(let words): TranscriptStore.signature(words)
         case .unavailable: "none"
         default: "waiting"
         }
-        return "\(take.id)-\(requested)-\(take.trim?.startFrame ?? 0)-\(take.trim?.endFrame ?? 0)-\(strength.rawValue)-\(words)"
+        return "\(take.id)-\(requested)-\(take.trim?.startFrame ?? 0)-\(take.trim?.endFrame ?? 0)-\(words)"
     }
 
     // MARK: Tidy Up
@@ -85,12 +84,9 @@ struct EditSection: View {
                 Text("Tidy up this recording")
                     .font(.flatHeading)
                     .foregroundStyle(Color.flatInk)
-                note("Finds ums, fumbles, retakes and long pauses, and shows you each one. Nothing is removed until you say so.")
+                note("Finds ums, retakes, long pauses, coughs, clicks and other noises, and shows you each one. Nothing is removed until you say so.")
             }
             HStack(spacing: 10) {
-                FlatSegmentedPicker(label: "How hard to look", selection: $strength, options: Tidy.Strength.allCases) { $0.title }
-                    .frame(width: 250)
-                    .help("Gentle: only the obvious. Thorough: also short pauses and breaths.")
                 Spacer(minLength: 8)
                 Button("Tidy Up") { start() }
                     .buttonStyle(.flatProminent)
@@ -122,7 +118,8 @@ struct EditSection: View {
         transcripts.request(take)
         transcripts.focused = nil
         ticked = []
-        Task { await transcripts.tidyUp(take, url: model.url(for: take), strength: strength, force: true) }
+        Task { await transcripts.tidyUp(take, url: model.url(for: take), force: true) }
+        if take.sounds == nil { Task { await model.findSounds(take) } }
     }
 
     // MARK: What was found
@@ -138,7 +135,7 @@ struct EditSection: View {
                     problemNote
                 }
                 Spacer(minLength: 8)
-                lookMenu
+                lookAgain
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 11)
@@ -150,8 +147,11 @@ struct EditSection: View {
     @ViewBuilder
     private var itemRows: some View {
         Hairline()
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             ForEach(items) { item in row(item) }
+            StillAudible(take: take)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
         }
         .padding(.vertical, 4)
         Hairline()
@@ -198,7 +198,7 @@ struct EditSection: View {
                         .help(showsRemoved ? "Hide what was removed" : "List what was removed, to hear it or put it back")
                         .accessibilityLabel(showsRemoved ? "Hide what was removed" : "Show what was removed")
                 }
-                lookMenu
+                lookAgain
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
@@ -210,8 +210,11 @@ struct EditSection: View {
     private var removedSummary: String {
         // Cuts in a part trimmed off no longer count.
         let kept = TranscriptStore.keptRange(of: take)
-        let inside = removed.filter { $0.range.upperBound > kept.lowerBound && $0.range.lowerBound < kept.upperBound }
-        return String(format: "%d removed, %.1f s shorter", inside.count, inside.reduce(0) { $0 + $1.length })
+        let inside = removed.filter { line in
+            line.range.map { $0.upperBound > kept.lowerBound && $0.lowerBound < kept.upperBound } ?? true
+        }
+        let shorter = inside.reduce(0) { $0 + $1.secondsCut }
+        return shorter > 0 ? String(format: "%d removed, %.1f s shorter", inside.count, shorter) : "\(inside.count) removed"
     }
 
     private var headline: String {
@@ -225,7 +228,7 @@ struct EditSection: View {
         if !found.isEmpty {
             parts.append("Tick the ones to remove, or remove them all. Click one to hear it and adjust its edges.")
         } else if removed.isEmpty {
-            parts.append(strength == .thorough ? "Nothing stood out." : "Nothing stood out. Thorough looks harder.")
+            parts.append("Nothing stood out.")
         }
         if !removed.isEmpty {
             if requested { parts.append(removedSummary + ".") }
@@ -233,35 +236,21 @@ struct EditSection: View {
         return parts.joined(separator: " ")
     }
 
-    /// Tidy Up again, choosing how hard to look.
-    private var lookMenu: some View {
-        Menu {
-            Section("How hard to look") {
-                ForEach(Tidy.Strength.allCases, id: \.self) { option in
-                    Button {
-                        strength = option
-                        start()
-                    } label: {
-                        if option == strength { Label(option.title, systemImage: "checkmark") } else { Text(option.title) }
-                    }
-                }
-            }
-        } label: {
-            Text(requested ? "Look Again" : "Tidy Up")
-                .font(.system(size: 12, weight: .medium))
-        }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .help("Gentle finds only the obvious; Thorough also short pauses and breaths")
+    private var lookAgain: some View {
+        Button(requested ? "Look Again" : "Tidy Up") { start() }
+            .buttonStyle(.flatQuiet)
+            .font(.system(size: 12, weight: .medium))
+            .keyboardShortcut("t", modifiers: [.command, .shift])
+            .help("Look through the recording again (⇧⌘T)")
     }
 
-    private func row(_ item: TidyItem) -> some View {
-        let isFocused = transcripts.focused == item.id
-        let isTicked = ticked.contains(item.id)
+    private func row(_ line: TidyLine) -> some View {
+        let isFocused = transcripts.focused == line.id
+        let isTicked = ticked.contains(line.id)
         return HStack(spacing: 10) {
-            if item.state == .found {
+            if !line.isRemoved {
                 Button {
-                    if isTicked { ticked.remove(item.id) } else { ticked.insert(item.id) }
+                    if isTicked { ticked.remove(line.id) } else { ticked.insert(line.id) }
                 } label: {
                     Image(systemName: isTicked ? "checkmark.square.fill" : "square")
                         .font(.system(size: 14))
@@ -279,28 +268,18 @@ struct EditSection: View {
                     .help("Removed")
                     .accessibilityLabel("Removed")
             }
-            VStack(alignment: .leading, spacing: 1) {
-                item.context(in: words)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help(item.note.map { "Why: \($0)" } ?? "")
-                Text("\(Text(item.kind.tag).foregroundStyle(item.state == .found ? Color.flatWarn : Color.flatInk3)) · \(String(format: "%.1f s", item.length))\(item.state == .found ? item.note.map { " · \($0)" } ?? "" : "")")
-                    .font(.flatMeta)
-                    .monospacedDigit()
-                    .foregroundStyle(Color.flatInk3)
-                    .lineLimit(1)
-                    .help(item.kind.explanation)
-            }
+            description(of: line)
             Spacer(minLength: 8)
-            if item.rough && item.state == .found {
+            if case .edit(let item) = line, item.rough, item.state == .found {
                 Image(systemName: "exclamationmark.triangle")
                     .font(.system(size: 11))
                     .foregroundStyle(Color.flatWarn)
                     .help("There's no quiet moment to cut at, so this may sound abrupt. Listen before removing it.")
                     .accessibilityLabel("May sound abrupt")
             }
-            if item.state == .removed {
-                Button("Put Back") { putBack(item) }
+            if case .sound(let sound) = line { playButton(sound) }
+            if line.isRemoved {
+                Button("Put Back") { putBack(line) }
                     .buttonStyle(.flatQuiet)
                     .font(.system(size: 12, weight: .medium))
             }
@@ -309,9 +288,63 @@ struct EditSection: View {
         .padding(.vertical, 6)
         .background(isFocused ? Color.flatSelection : Color.clear)
         .contentShape(.rect)
-        .onTapGesture { transcripts.focused = isFocused ? nil : item.id }
+        .onTapGesture {
+            // Only a cut has edges to drag in the waveform.
+            if case .edit = line { transcripts.focused = isFocused ? nil : line.id }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(isFocused ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private func description(of line: TidyLine) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            switch line {
+            case .edit(let item):
+                item.context(in: words)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(item.note.map { "Why: \($0)" } ?? "")
+                detail(item.kind.tag, "\(String(format: "%.1f s", item.length))\(item.state == .found ? item.note.map { " · \($0)" } ?? "" : "")", line)
+                    .help(item.kind.explanation)
+            case .sound(let sound):
+                Text("\(sound.title) at \(TrimSection.format(sound.startSeconds - take.hiddenLeadSeconds))")
+                    .font(.system(size: 13)).monospacedDigit()
+                    .foregroundStyle(line.isRemoved ? Color.flatInk2 : Color.flatInk)
+                detail("Noise", model.removalDetail(of: sound, in: take), line)
+                    .help("Taken out from under your words where it can be; the recording stays the same length")
+            case .clicks:
+                Text("Mouth clicks")
+                    .font(.system(size: 13))
+                    .foregroundStyle(line.isRemoved ? Color.flatInk2 : Color.flatInk)
+                detail("Clicks", line.isRemoved ? "softened" : "small sharp sounds, all through", line)
+                    .help("Takes the sharp edge out of each click and leaves the voice under it")
+            }
+        }
+    }
+
+    private func detail(_ tag: String, _ text: String, _ line: TidyLine) -> some View {
+        Text("\(Text(tag).foregroundStyle(line.isRemoved ? Color.flatInk3 : Color.flatWarn)) · \(text)")
+            .font(.flatMeta)
+            .monospacedDigit()
+            .foregroundStyle(Color.flatInk3)
+            .lineLimit(1)
+    }
+
+    private func playButton(_ sound: SoundEvent) -> some View {
+        let playing = model.player.playingID == sound.id
+        return Button {
+            model.playSound(sound, in: take)
+        } label: {
+            Image(systemName: playing ? "stop.fill" : "play.fill")
+                .font(.system(size: 10, weight: .semibold))
+                .frame(width: 22, height: 22)
+                .background(Color.flatWindow, in: .circle)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.flatInk)
+        .help(playing ? "Stop" : "Play this sound in the original")
+        .accessibilityLabel(playing ? "Stop \(sound.title)" : "Play \(sound.title)")
     }
 
     private var footer: some View {
@@ -343,7 +376,7 @@ struct EditSection: View {
         if !removed.isEmpty {
             Button("Put Back All") {
                 transcripts.focused = nil
-                model.setCuts(nil, for: take)
+                model.putBack(removed, in: take, transcripts: transcripts)
             }
             .buttonStyle(.flatQuiet)
             .font(.system(size: 12, weight: .medium))
@@ -366,13 +399,13 @@ struct EditSection: View {
 
     // MARK: Removing
 
-    private func remove(_ list: [TidyItem]) {
+    private func remove(_ list: [TidyLine]) {
         model.remove(list, from: take, transcripts: transcripts)
         ticked.subtract(list.map(\.id))
     }
 
-    private func putBack(_ item: TidyItem) {
-        model.putBack(item, in: take, transcripts: transcripts)
+    private func putBack(_ line: TidyLine) {
+        model.putBack([line], in: take, transcripts: transcripts)
     }
 
     // MARK: Words
@@ -453,16 +486,6 @@ struct EditSection: View {
             .font(.flatMeta)
             .foregroundStyle(Color.flatInk2)
             .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-extension Tidy.Strength {
-    var title: String {
-        switch self {
-        case .gentle: "Gentle"
-        case .normal: "Normal"
-        case .thorough: "Thorough"
-        }
     }
 }
 

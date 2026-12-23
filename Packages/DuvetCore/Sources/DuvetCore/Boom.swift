@@ -87,6 +87,15 @@ enum Boom {
         return Hump(frequency: exp(middle), excessDB: all[peak])
     }
 
+    /// How far past a typical voice the automatic cut goes, and the most it
+    /// and the cut on the boomiest moments may take. A slight hump is only
+    /// levelled; a clear one goes a little further, because a close mic in a
+    /// small room rings on where the average level doesn't show it.
+    static func automatic(for hump: Hump) -> (further: Double, most: Double, dynamic: Double) {
+        let clear = min(max((hump.excessDB - 1) / 2, 0), 1)
+        return (3 * clear, 10, 4 + 3 * clear)
+    }
+
     /// The cut that brings the hump level with a typical voice, `further` dB
     /// past that, and never deeper than `most` dB. Nil when nothing stands out.
     static func cut(for spectrum: [Double], sampleRate: Double, atMost most: Double, further: Double) -> (hump: Hump, filter: Biquad)? {

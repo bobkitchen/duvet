@@ -30,13 +30,13 @@ public enum SoundChange: Sendable, Hashable, CaseIterable {
     /// As the setting is called in the Sound panel.
     public var title: String {
         switch self {
-        case .background: "Background"
+        case .background: "Background noise"
         case .echo: "Room echo"
         case .clicks: "Mouth clicks"
-        case .tone: "Tone"
+        case .tone: "Voice"
         case .esses: "“S” sounds"
         case .harshness: "Harsh voices"
-        case .boom: "Boominess"
+        case .boom: "Boom"
         case .evenness: "Evenness"
         case .loudness: "Loudness"
         case .quality: "Quality"
@@ -49,18 +49,13 @@ public enum SoundChange: Sendable, Hashable, CaseIterable {
         switch self {
         case .background:
             if options.backgroundDB > -0.5 { return "left as it was recorded" }
-            if let before = report.roomToneBeforeDB, let after = report.roomToneAfterDB, before.isFinite {
-                let quieter = before - after
-                return quieter < 60 ? "now \(Self.db(quieter)) quieter" : "now practically silent"
-            }
-            return options.backgroundDB <= CleanOptions.Mix.offDB ? "all taken out" : "turned down by up to \(Self.db(-options.backgroundDB))"
+            return "now " + options.backgroundText.lowercased()
         case .echo:
             if options.roomEchoDB > -0.5 { return "left as it was recorded" }
             return options.roomEchoDB <= CleanOptions.Mix.offDB ? "all taken out" : "turned down by \(Self.db(-options.roomEchoDB))"
         case .clicks: return options.removeClicks ? "now softened" : "left as they were recorded"
         case .tone:
-            let amount = Int((abs(options.tone) * 100).rounded())
-            return amount == 0 ? "back to natural" : "\(amount)% \(options.tone < 0 ? "softer" : "crisper")"
+            return "now " + options.voiceText.lowercased()
         case .esses:
             return options.esses <= 0 ? "left as they were recorded" : "softening set to \(Int((options.esses * 100).rounded()))%"
         case .harshness:

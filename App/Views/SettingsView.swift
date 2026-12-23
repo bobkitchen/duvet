@@ -50,15 +50,6 @@ private struct GeneralSettings: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Hairline()
-            SettingsSection("Sound quality") {
-                @Bindable var model = model
-                FlatSegmentedPicker(label: "Sound quality", selection: $model.quality, options: CleanOptions.Style.allCases) { $0.title }
-                Text("Best also takes out room echo. The first time, it needs a minute or two for each minute recorded, and you hear the Fast version until it's ready. This is for new recordings; the ones you have stay as they are.")
-                    .font(.flatMeta).foregroundStyle(Color.flatInk2)
-                    .fixedSize(horizontal: false, vertical: true)
-                if model.quality == .clean, !model.cleanModel.isReady { ModelRow(model: model.cleanModel) }
-            }
-            Hairline()
             SettingsSection("Updates") {
                 if updater.isAvailable {
                     @Bindable var updater = updater
@@ -386,6 +377,9 @@ private struct SettingsSection<Content: View>: View {
 
 /// In the toolbar while an assistant is connected: who, and what it's doing.
 struct AssistantChip: View {
+    /// Just the dot, for narrow windows.
+    var compact = false
+    @State private var isHovered = false
     @Environment(AssistantHub.self) private var hub
     @Environment(\.openSettings) private var openSettings
     @AppStorage("settingsTab") private var tab: SettingsView.Pane = .general
@@ -397,18 +391,21 @@ struct AssistantChip: View {
         } label: {
             HStack(spacing: 6) {
                 Circle().fill(Color.flatGood).frame(width: 7, height: 7)
-                Text(hub.activity ?? hub.connectedNames.first ?? "Assistant")
-                    .lineLimit(1)
-                    .frame(maxWidth: 220)
+                if !compact {
+                    Text(hub.activity ?? hub.connectedNames.first ?? "Assistant")
+                        .lineLimit(1)
+                        .frame(maxWidth: 110)
+                }
             }
             .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(Color.flatInk)
-            .padding(.horizontal, 10)
-            .frame(height: 24)
-            .background(Color.flatFill, in: .rect(cornerRadius: 6))
-            .contentShape(.rect(cornerRadius: 6))
+            .foregroundStyle(isHovered ? Color.flatInk : Color.flatInk2)
+            .padding(.horizontal, 6)
+            .frame(height: 26)
+            .background(isHovered ? Color.flatFill : .clear, in: .rect(cornerRadius: 7))
+            .contentShape(.rect(cornerRadius: 7))
         }
         .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
         .help("\(hub.connectedNames.joined(separator: ", ")) connected. Click for Assistants settings.")
         .accessibilityLabel("Assistant connected: \(hub.connectedNames.joined(separator: ", "))")
     }

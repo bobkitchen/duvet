@@ -11,19 +11,18 @@ enum CleanRenderer {
     enum RenderError: LocalizedError {
         case unreadable
         case empty
-        case modelMissing(CleanOptions.Style)
+        case modelMissing
 
         var errorDescription: String? {
             switch self {
             case .unreadable: "The recording's file couldn't be opened."
             case .empty: "There's nothing to clean: once the quiet start and the trimmed-off parts are left out, nothing is left."
-            case .modelMissing(let style): Self.modelMissingMessage(style)
+            case .modelMissing: Self.modelMissingMessage
             }
         }
 
-        static func modelMissingMessage(_ style: CleanOptions.Style) -> String {
-            "\(style.title) quality needs a one-time download. Get it under Sound, or choose Fast in Settings, which needs no download."
-        }
+        static let modelMissingMessage =
+            "Taking out room echo needs a one-time download. Get it under Sound. Until then, recordings get the quicker cleaning."
     }
 
     static let sampleRate = AudioRecorder.fileSampleRate
@@ -128,7 +127,7 @@ enum CleanRenderer {
         settings.mastering = mastering
         let kept = take.region(totalFrames: prepared.totalFrames)
         guard kept.voiceFrames > 0 else { throw RenderError.empty }
-        if options.style == .clean, !CleanModel.isInstalled, !prepared.isSplit { throw RenderError.modelMissing(.clean) }
+        if options.style == .clean, !CleanModel.isInstalled, !prepared.isSplit { throw RenderError.modelMissing }
         var (cleaned, report) = try NaturalChain.render(
             prepared.chain, settings: settings, keep: prepared.keep(kept),
             denoiser: VoiceSplitter.shared.denoiser(options: options),

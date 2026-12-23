@@ -115,7 +115,7 @@ enum Exporter {
         let settings = options.chainSettings
         let step = LoudnessStep(
             targetLUFS: settings.targetLUFS, ceilingDB: settings.truePeakCeilingDB,
-            maxGainDB: settings.maxGainDB - (info?.report.gainDB ?? 0), maxLimitingDB: settings.maxLimitingDB
+            maxGainDB: settings.maxGainDB - (info?.report.gainDB ?? 0), maxLimitingDB: settings.maxLimitingDB, maxSpikeDB: settings.maxSpikeDB
         ).process(&samples, sampleRate: CleanRenderer.sampleRate)
         if var changed = info {
             changed.options = options

@@ -44,9 +44,23 @@ struct BoomTests {
     @Test(arguments: [0.0, -3]) func aVoiceThatDoesNotBoomIsLeftExactlyAsItWas(extra: Double) throws {
         let x = Self.voice(extra: extra)
         #expect(Boom.cut(for: try Self.spectrum(x), sampleRate: rate, atMost: 10, further: 3) == nil)
-        var on = NaturalChain.Settings(), off = on
-        on.boomCutDB = 10; on.boomFurtherDB = 3; off.boomCutDB = 0
+        let on = NaturalChain.Settings()
+        var off = on
+        off.automaticBoom = false; off.boomCutDB = 0
         #expect(try NaturalChain.render(x, sampleRate: rate, settings: on).samples == NaturalChain.render(x, sampleRate: rate, settings: off).samples)
+    }
+
+    @Test func automaticCutsMoreTheMoreItBooms() throws {
+        func cut(_ extra: Double) throws -> Double {
+            try NaturalChain.render(Self.voice(extra: extra), sampleRate: rate).report.boomCutDB ?? 0
+        }
+        let cuts = try [0, 2, 3, 4, 6, 12].map(cut)
+        #expect(cuts[0] == 0 && cuts == cuts.sorted() && cuts[5] <= 10.05, "\(cuts)")
+        // A clear boom gets what High gave it.
+        var high = NaturalChain.Settings()
+        high.automaticBoom = false; high.boomCutDB = 10; high.boomFurtherDB = 3; high.dynamicBoomMaxDB = 7
+        let x = Self.voice(extra: 6)
+        #expect(try NaturalChain.render(x, sampleRate: rate).samples == NaturalChain.render(x, sampleRate: rate, settings: high).samples)
     }
 
     @Test func silenceHasNoBoom() {
