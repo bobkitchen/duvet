@@ -13,10 +13,13 @@ public enum NaturalChain {
     public struct Settings: Sendable, Equatable, Codable {
         public var highPassHz: Double = 80
         public var deplosive = true
-        /// Static cut at `boomHz`, in dB (positive numbers cut).
-        public var boomCutDB: Double = 3
-        public var boomHz: Double = 200
-        /// Most the dynamic low-mid band may cut, in dB. 0 turns it off.
+        /// Most the cut where the voice booms may take, in dB; how much
+        /// depends on the recording (see `Boom`). 0 turns it off.
+        public var boomCutDB: Double = 6
+        /// Taken off past the level of a typical voice; negative leaves some.
+        public var boomFurtherDB: Double = 0
+        /// Most a second cut in the same place may take off the boomiest
+        /// moments, in dB. 0 turns it off.
         public var dynamicBoomMaxDB: Double = 4
         public var compressionRatio: Double = 2.5
         /// Most the de-esser may cut, in dB. 0 turns it off.
@@ -61,7 +64,7 @@ public enum NaturalChain {
             highPassHz = try c.decodeIfPresent(Double.self, forKey: .highPassHz) ?? d.highPassHz
             deplosive = try c.decodeIfPresent(Bool.self, forKey: .deplosive) ?? d.deplosive
             boomCutDB = try c.decodeIfPresent(Double.self, forKey: .boomCutDB) ?? d.boomCutDB
-            boomHz = try c.decodeIfPresent(Double.self, forKey: .boomHz) ?? d.boomHz
+            boomFurtherDB = try c.decodeIfPresent(Double.self, forKey: .boomFurtherDB) ?? d.boomFurtherDB
             dynamicBoomMaxDB = try c.decodeIfPresent(Double.self, forKey: .dynamicBoomMaxDB) ?? d.dynamicBoomMaxDB
             compressionRatio = try c.decodeIfPresent(Double.self, forKey: .compressionRatio) ?? d.compressionRatio
             deEssMaxDB = try c.decodeIfPresent(Double.self, forKey: .deEssMaxDB) ?? d.deEssMaxDB
@@ -287,18 +290,17 @@ public enum NaturalChain {
             stage.process(&x, sampleRate: sampleRate)
         }
 
-        if settings.boomCutDB > 0 {
-            var cut = Biquad.peaking(frequency: settings.boomHz, q: 1, gainDB: -settings.boomCutDB, sampleRate: sampleRate)
-            cut.process(&x)
-        }
-
-        if settings.dynamicBoomMaxDB > 0 {
-            let lowMids = Biquad.bandPass(frequency: 212, q: 1.4, sampleRate: sampleRate)
-            var stage = DynamicBand(
-                band: lowMids, thresholdDB: relativeThreshold(lowMids, offsetDB: 3),
-                ratio: 3, maxReductionDB: settings.dynamicBoomMaxDB, attack: 0.005, release: 0.08
-            )
-            stage.process(&x, sampleRate: sampleRate)
+        if settings.boomCutDB > 0, let spectrum = Boom.spectrum(x, at: speech),
+           var boom = Boom.cut(for: spectrum, sampleRate: sampleRate, atMost: settings.boomCutDB, further: settings.boomFurtherDB) {
+            boom.filter.process(&x)
+            if settings.dynamicBoomMaxDB > 0 {
+                let lows = Biquad.bandPass(frequency: boom.hump.frequency, q: 1.4, sampleRate: sampleRate)
+                var stage = DynamicBand(
+                    band: lows, thresholdDB: relativeThreshold(lows, offsetDB: 3),
+                    ratio: 3, maxReductionDB: settings.dynamicBoomMaxDB, attack: 0.005, release: 0.08
+                )
+                stage.process(&x, sampleRate: sampleRate)
+            }
         }
 
         if settings.mastering, settings.compressionRatio > 1 {

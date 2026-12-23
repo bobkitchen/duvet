@@ -35,7 +35,7 @@ Settle the three open questions on real recordings.
 Offline render, in order:
 1. High-pass at 80 Hz, steep
 2. De-plosive: dynamic cut below ~150 Hz
-3. De-boom: 2–6 dB cut at ~150–250 Hz plus a dynamic low-mid band
+3. De-boom: finds where the voice stands out between 90 and 280 Hz and cuts there (up to 10 dB), plus a dynamic band in the same place
 4. Gentle compression, 2:1–3:1
 5. Split-band de-ess, 5–9 kHz
 6. Optional presence lift near 2.5 kHz

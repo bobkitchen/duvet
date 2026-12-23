@@ -226,9 +226,9 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         s.deEssOffsetDB = esses <= 0.75 ? 5 : 5 - (esses - 0.75) * 12
         switch reduceBoom {
         case .off: s.boomCutDB = 0; s.dynamicBoomMaxDB = 0
-        case .low: s.boomCutDB = 1.5; s.dynamicBoomMaxDB = 2
-        case .medium: s.boomCutDB = 3; s.dynamicBoomMaxDB = 4
-        case .high: s.boomCutDB = 5; s.dynamicBoomMaxDB = 7
+        case .low: s.boomCutDB = 3; s.boomFurtherDB = -2; s.dynamicBoomMaxDB = 2
+        case .medium: s.boomCutDB = 6; s.boomFurtherDB = 0; s.dynamicBoomMaxDB = 4
+        case .high: s.boomCutDB = 10; s.boomFurtherDB = 3; s.dynamicBoomMaxDB = 7
         }
         // At the bottom the slider takes out all the noise remover can.
         let noise = mix.noise

@@ -206,8 +206,8 @@ struct SoundSection: View {
         Hairline()
         Setting(
             "Boominess",
-            detail: "Turns down a hollow, muddy sound from a small room or a close mic",
-            help: "Cuts the low-mid frequencies (about 150–250 Hz) that make a voice sound boomy."
+            detail: "Turns down a heavy, booming low end from a small room or a close mic",
+            help: "Finds where the low end (90–280 Hz) stands out from a typical voice and cuts there. A voice that doesn't boom is left as it is."
         ) {
             FlatSegmentedPicker(label: "Boominess", selection: $options.reduceBoom, options: CleanOptions.Amount.allCases) { $0.title }
         }
