@@ -47,6 +47,9 @@ struct NaturalChainTests {
         var settings = NaturalChain.Settings()
         settings.targetLUFS = -14
         settings.maxLimitingDB = 6   // as CleanOptions sets it for Loud
+        // Most of the fixture's loudness is its 120 Hz tone, far more than in
+        // a real voice, so taking the boom out would leave only its peaks.
+        settings.boomCutDB = 0
         let (out, _) = try NaturalChain.render(take, sampleRate: rate, startFrame: start, settings: settings)
         #expect(abs(Loudness.integratedLUFS(out, sampleRate: rate) - -14) < 0.5)
         #expect(Loudness.truePeakDB(out) <= -1 + 0.05)
@@ -64,7 +67,8 @@ struct NaturalChainTests {
         // Narrow filters, so the 120 Hz voice doesn't leak into the 40 Hz reading.
         func relative(_ x: [Float], _ f: Double) -> Double { bandDB(x, at: f, q: 20) - bandDB(x, at: 1_200, q: 20) }
         #expect(relative(out, 40) - relative(speech, 40) < -20)
-        #expect(relative(out, 220) - relative(speech, 220) < -2)
+        // Its 120 Hz tone stands out most, so that's where the cut goes.
+        #expect(relative(out, 120) - relative(speech, 120) < -4)
     }
 
     @Test func aVeryPeakyTakeIsNotSquashed() throws {
