@@ -170,6 +170,7 @@ Ground rules that hold for all of them:
 What a person sees is Background noise, Voice, Tidy Up, Original/Result and Export (with loudness in it). Everything else is automatic:
 - Boom: cut by as much as the recording booms. A clear hump (3 dB or more over a usual voice) gets what High gave it; a slight one is only levelled.
 - Room echo goes with Background noise. Harsh voices and evenness adapt to the recording as before.
+- Loudness: brief spikes are taken off by up to 12 dB first, so a few of them don't keep a recording under podcast level. A voice that's peaky throughout still stays quieter rather than squashed.
 - One-off sounds and mouth clicks are in the Tidy Up list. Nothing is removed until asked.
 - Always the better quality; the quick one plays until it's ready.
 - Saved sounds, Advanced, listening to Noise and the Tidy Up strength are gone. New recordings start with the two sliders as last set.

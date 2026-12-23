@@ -52,6 +52,21 @@ struct NaturalChainTests {
         #expect(abs(report.outputLUFS - lufs) < 0.001)
     }
 
+    @Test func aFewSpikesDoNotKeepItQuiet() throws {
+        var x = take
+        for second in [3.6, 4.3, 5.0] {
+            let at = Int(second * rate)
+            for k in 0..<48 { x[at + k] += Float(0.9 * sin(.pi * Double(k) / 48)) }
+        }
+        var before = Self.withoutBoom, after = before
+        before.maxSpikeDB = 0
+        after.maxSpikeDB = 12
+        let quiet = try NaturalChain.render(x, sampleRate: rate, startFrame: start, settings: before)
+        let (out, report) = try NaturalChain.render(x, sampleRate: rate, startFrame: start, settings: after)
+        #expect(!quiet.report.reachedTarget && report.outputLUFS > quiet.report.outputLUFS + 3, "\(quiet.report.outputLUFS) \(report.outputLUFS)")
+        #expect(Loudness.truePeakDB(out) <= -1 + 0.05)
+    }
+
     @Test func otherTargetsWork() throws {
         var settings = Self.withoutBoom
         settings.targetLUFS = -14
@@ -80,7 +95,8 @@ struct NaturalChainTests {
     @Test func aVeryPeakyTakeIsNotSquashed() throws {
         let (out, report) = try NaturalChain.render(fixtureTake(peaky: true), sampleRate: rate, startFrame: start)
         #expect(!report.reachedTarget)
-        #expect(report.limitedDB <= 3 + 0.01)
+        // The usual 3 dB, and barely more: its peaks aren't brief spikes.
+        #expect(report.limitedDB < 4.5, "\(report)")
         #expect(report.outputLUFS < -16)
         #expect(Loudness.truePeakDB(out) <= -1 + 0.05)
     }

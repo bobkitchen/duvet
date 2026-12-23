@@ -12,8 +12,8 @@ import Foundation
 public enum NaturalChain {
     /// Goes up when the same settings start to sound different, so copies
     /// made before are made again. 2: the boom cut follows the voice.
-    /// 3: how far it goes does too.
-    public static let version = 3
+    /// 3: how far it goes does too. 4: short spikes no longer hold it down.
+    public static let version = 4
 
     public struct Settings: Sendable, Equatable, Codable {
         public var highPassHz: Double = 80
@@ -54,6 +54,9 @@ public enum NaturalChain {
         /// Past about 3 dB a speaking voice starts to sound crunchy, so a
         /// quiet take lands a little under the target instead.
         public var maxLimitingDB: Double = 3
+        /// Most taken off a short spike before that, in dB, so a few of them
+        /// don't keep the whole take quiet.
+        public var maxSpikeDB: Double = 12
         /// Compression, de-essing and the loudness step. Off gives an
         /// "unmastered" clean for an editor: noise, boom and plosives are
         /// still removed, but dynamics and level are left to them. The take
@@ -88,6 +91,7 @@ public enum NaturalChain {
             maxGainDB = try c.decodeIfPresent(Double.self, forKey: .maxGainDB) ?? d.maxGainDB
             noiseReductionDB = try c.decodeIfPresent(Double.self, forKey: .noiseReductionDB) ?? d.noiseReductionDB
             maxLimitingDB = try c.decodeIfPresent(Double.self, forKey: .maxLimitingDB) ?? d.maxLimitingDB
+            maxSpikeDB = try c.decodeIfPresent(Double.self, forKey: .maxSpikeDB) ?? d.maxSpikeDB
             mastering = try c.decodeIfPresent(Bool.self, forKey: .mastering) ?? d.mastering
             declick = try c.decodeIfPresent(Bool.self, forKey: .declick) ?? d.declick
         }
@@ -369,7 +373,7 @@ public enum NaturalChain {
         } else {
             let step = LoudnessStep(
                 targetLUFS: settings.targetLUFS, ceilingDB: settings.truePeakCeilingDB,
-                maxGainDB: settings.maxGainDB - totalGainDB, maxLimitingDB: settings.maxLimitingDB
+                maxGainDB: settings.maxGainDB - totalGainDB, maxLimitingDB: settings.maxLimitingDB, maxSpikeDB: settings.maxSpikeDB
             )
             let result = step.process(&x, sampleRate: sampleRate)
             (stepDB, limitedDB, reachedTarget) = (result.gainDB, result.limitedDB, result.reachedTarget)
