@@ -129,25 +129,25 @@ enum CleanRenderer {
         let kept = take.region(totalFrames: prepared.totalFrames)
         guard kept.voiceFrames > 0 else { throw RenderError.empty }
         if options.style == .clean, !CleanModel.isInstalled, !prepared.isSplit { throw RenderError.modelMissing }
-        var (cleaned, report) = try NaturalChain.render(
-            prepared.chain, settings: settings, keep: prepared.keep(kept),
+        // Cut before the loudness is set, so a loud moment taken out doesn't
+        // keep the rest quiet.
+        return try NaturalChain.render(
+            prepared.chain, settings: settings, keep: prepared.keep(kept), cuts: cutRanges(of: take, region: kept),
             denoiser: VoiceSplitter.shared.denoiser(options: options, owner: take.id),
             editor: soundEditor(take: take, region: prepared.region, style: options.style, outcomes: soundOutcomes)
         )
-        if take.cuts != nil {
-            cleaned = applyCuts(cleaned, take: take, region: kept)
-            report.outputLUFS = Loudness.integratedLUFS(cleaned, sampleRate: sampleRate)
-            report.outputTruePeakDB = Loudness.truePeakDB(cleaned)
-        }
-        return (cleaned, report)
     }
 
     /// Takes the take's cuts out of `voice`, audio that starts at
     /// `region.start` in the file.
     static func applyCuts(_ voice: [Float], take: Take, region: TakeRegion) -> [Float] {
-        guard let cuts = take.cuts, !cuts.isEmpty else { return voice }
-        let ranges = cuts.map { (Int($0.startFrame) - region.start)..<(Int($0.endFrame) - region.start) }
-        return Cuts.apply(voice, removing: ranges, sampleRate: sampleRate)
+        let ranges = cutRanges(of: take, region: region)
+        return ranges.isEmpty ? voice : Cuts.apply(voice, removing: ranges, sampleRate: sampleRate)
+    }
+
+    /// The take's cuts in frames from `region.start`.
+    private static func cutRanges(of take: Take, region: TakeRegion) -> [Range<Int>] {
+        (take.cuts ?? []).map { (Int($0.startFrame) - region.start)..<(Int($0.endFrame) - region.start) }
     }
 
     /// Takes out the take's sounds set to Remove, if any (see `SoundRemoval`).

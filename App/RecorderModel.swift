@@ -503,7 +503,7 @@ final class RecorderModel {
             let inProgress = pending?.url.lastPathComponent
             let known = Set(takes.map(\.id))
             let wasEmpty = takes.isEmpty
-            takes = try store.list().filter { $0.fileName != inProgress }
+            takes = try store.list(recording: pending?.url).filter { $0.fileName != inProgress }
             // Select a newly recorded take, or the newest one at launch.
             if let new = takes.first(where: { !known.contains($0.id) }), !wasEmpty || selectedTakeID == nil {
                 selectedTakeID = new.id

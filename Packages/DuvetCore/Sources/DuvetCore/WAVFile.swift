@@ -121,7 +121,8 @@ public enum WAVFile {
 
         switch encoding {
         case .float32:
-            for s in samples { out.appendLE32(s.bitPattern) }
+            // In one go: every Mac is little-endian, as WAV is.
+            samples.withUnsafeBytes { out.append(contentsOf: $0) }
         case .int24:
             var bytes = [UInt8](repeating: 0, count: dataSize)
             for (i, v) in PCMQuantizer.int24(samples).enumerated() {
