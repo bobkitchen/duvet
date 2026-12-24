@@ -67,6 +67,55 @@ struct NaturalChainTests {
         #expect(Loudness.truePeakDB(out) <= -1 + 0.05)
     }
 
+    /// A door slam that was cut out must not hold the rest back.
+    @Test func aLoudMomentCutOutDoesNotKeepTheRestQuiet() throws {
+        var x = take
+        let loud = Int(4.0 * rate)..<Int(4.5 * rate)
+        for i in loud { x[i] += Float(0.95 * sin(2 * .pi * 300 * Double(i) / rate)) }
+        for i in x.indices where !loud.contains(i) { x[i] *= 0.2 }
+        let cut = (loud.lowerBound - start - 480)..<(loud.upperBound - start + 480)
+        let (out, report) = try NaturalChain.render(NaturalChain.prepare(x, sampleRate: rate, startFrame: start, settings: Self.withoutBoom),
+                                                    settings: Self.withoutBoom, cuts: [cut])
+        #expect(out.count == x.count - start - cut.count)
+        // As loud as if the slam had never been there.
+        var clean = take
+        for i in clean.indices where !loud.contains(i) { clean[i] *= 0.2 }
+        clean.removeSubrange((cut.lowerBound + start)..<(cut.upperBound + start))
+        let (_, without) = try NaturalChain.render(clean, sampleRate: rate, startFrame: start, settings: Self.withoutBoom)
+        #expect(abs(report.outputLUFS - without.outputLUFS) < 0.6 && report.outputLUFS > -17, "\(report.outputLUFS) \(without.outputLUFS)")
+        #expect(abs(Loudness.integratedLUFS(out, sampleRate: rate) - report.outputLUFS) < 0.01)
+    }
+
+    @Test func aCutAtTheVeryStartStillFadesIn() throws {
+        let from = start + Int(0.3 * rate)
+        let (out, _) = try NaturalChain.render(NaturalChain.prepare(take, sampleRate: rate, startFrame: start), cuts: [0..<(from - start)])
+        #expect(out.first == 0 && abs(out[10]) < 0.05)
+    }
+
+    /// A bang getting louder pushes the voice down by about as much, never far more.
+    @Test func aBangFarAboveTheVoiceDoesNotSwallowIt() {
+        func voiceLevel(bangDB: Double) -> Double {
+            let voice = (0..<Int(6 * rate)).map { Float(0.002 * sin(2 * .pi * 200 * Double($0) / rate) * (sin(2 * .pi * 3 * Double($0) / rate) > 0 ? 1 : 0.0001)) }
+            var x = voice
+            for k in 0..<Int(0.02 * rate) { x[Int(3.05 * rate) + k] = Float(0.002 * pow(10, bangDB / 20) * sin(2 * .pi * 500 * Double(k) / rate)) }
+            _ = LoudnessStep(targetLUFS: -16, ceilingDB: -1, maxGainDB: 60, maxLimitingDB: 3, maxSpikeDB: 12).process(&x, sampleRate: rate)
+            return Loudness.integratedLUFS(Array(x[0..<Int(2.5 * rate)]), sampleRate: rate)
+        }
+        let at = [38.0, 42, 46].map(voiceLevel)
+        #expect(at[0] - at[1] < 6 && at[1] - at[2] < 6, "\(at)")
+    }
+
+    @Test func oneBrokenSampleDoesNotSpoilTheRest() throws {
+        for bad in [Float.nan, .infinity] {
+            var x = take
+            x[x.count / 2] = bad
+            let (out, report) = try NaturalChain.render(x, sampleRate: rate, startFrame: start)
+            #expect(out.allSatisfy(\.isFinite) && report.outputLUFS.isFinite)
+            var y = x
+            _ = LoudnessStep(targetLUFS: -16, ceilingDB: -1, maxGainDB: 30, maxLimitingDB: 3, maxSpikeDB: 12).process(&y, sampleRate: rate)
+        }
+    }
+
     @Test func otherTargetsWork() throws {
         var settings = Self.withoutBoom
         settings.targetLUFS = -14

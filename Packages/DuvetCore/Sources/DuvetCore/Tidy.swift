@@ -190,7 +190,11 @@ public enum Tidy {
         let plain = EditSuggestions.cutRange(removing: selection, of: words)
         let suggestion = EditSuggestions.Suggestion(kind: .words, start: plain.lowerBound, end: plain.upperBound, removed: "", kept: "")
         guard let track = LevelTrack(samples, sampleRate: sampleRate, within: within, roomTone: roomTone) else { return suggestion }
-        var placed = betweenWords(suggestion, samples: samples, in: track, within: within, words: words) ?? smooth(suggestion, in: track)
+        // With no word kept after it there's nothing to join to, and the last
+        // word cut would be taken for the next one kept.
+        let joins = selection.upperBound + 1 < words.count
+        var placed = (joins ? betweenWords(suggestion, samples: samples, in: track, within: within, words: words) : nil)
+            ?? smooth(suggestion, in: track)
         placed.start = max(placed.start, within.lowerBound)
         placed.end = min(placed.end, within.upperBound)
         return placed.start < placed.end ? placed : suggestion

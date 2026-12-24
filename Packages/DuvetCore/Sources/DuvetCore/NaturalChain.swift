@@ -13,7 +13,7 @@ public enum NaturalChain {
     /// Goes up when the same settings start to sound different, so copies
     /// made before are made again. 2: the boom cut follows the voice.
     /// 3: how far it goes does too. 4: short spikes no longer hold it down.
-    public static let version = 4
+    public static let version = 5
 
     public struct Settings: Sendable, Equatable, Codable {
         public var highPassHz: Double = 80
@@ -244,6 +244,8 @@ public enum NaturalChain {
     }
 
     public static func prepare(_ input: [Float], sampleRate: Double, startFrame: Int = 0, settings: Settings = Settings()) -> Prepared {
+        // One sample that isn't a number would spread to everything after it.
+        let input = input.allSatisfy(\.isFinite) ? input : input.map { $0.isFinite ? $0 : 0 }
         let start = min(max(0, startFrame), input.count)
         let rest = Array(input[start...])
         let inputLUFS = Loudness.integratedLUFS(rest, sampleRate: sampleRate)
@@ -261,18 +263,22 @@ public enum NaturalChain {
     /// Cleans prepared input: everything after the high-pass. `keep`, in
     /// frames after the start, is the part to finish and return (a take's
     /// trim): the denoiser and editor still get the whole take, so a trim
-    /// doesn't make them run again.
+    /// doesn't make them run again. `cuts`, in frames of that kept part, are
+    /// taken out before the loudness is measured, so a loud moment that was
+    /// cut doesn't keep the rest quiet.
     public static func render(
         _ prepared: Prepared,
         settings: Settings = Settings(),
         keep: Range<Int>? = nil,
+        cuts: [Range<Int>] = [],
         denoiser: Denoiser? = nil,
         editor: Editor? = nil
     ) throws -> (samples: [Float], report: Report) {
         precondition(prepared.matches(settings), "prepared with other high-pass or gain settings")
         let sampleRate = prepared.sampleRate, start = prepared.start, inputLUFS = prepared.inputLUFS
         guard var x = prepared.samples else {
-            let rest = keep.map { Array(prepared.rest[$0.clamped(to: 0..<prepared.rest.count)]) } ?? prepared.rest
+            let kept = keep.map { Array(prepared.rest[$0.clamped(to: 0..<prepared.rest.count)]) } ?? prepared.rest
+            let rest = Cuts.apply(kept, removing: cuts, sampleRate: sampleRate)
             let report = Report(inputLUFS: inputLUFS, outputLUFS: inputLUFS, outputTruePeakDB: Loudness.truePeakDB(rest), gainDB: 0, limitedDB: 0, reachedTarget: false)
             return (rest, report)
         }
@@ -358,6 +364,8 @@ public enum NaturalChain {
             var lift = Biquad.peaking(frequency: 2_500, q: 0.8, gainDB: settings.presenceDB, sampleRate: sampleRate)
             lift.process(&x)
         }
+
+        if !cuts.isEmpty { x = Cuts.apply(x, removing: cuts, sampleRate: sampleRate) }
 
         // Loudness, then the limiter.
         var reachedTarget = true

@@ -41,9 +41,13 @@ public struct LoudnessStep: Sendable {
         let peaks = stride(from: 0, to: x.count, by: length).map { start in
             x[start..<min(start + length, x.count)].reduce(Float(0)) { max($0, abs($1)) }
         }
-        guard let top = peaks.max(), top > 0 else { return 0 }
-        // Pauses don't count: 40 dB under the highest peak is one.
-        let voiced = peaks.filter { $0 > top * 0.01 }.sorted()
+        guard let top = peaks.max(), top > 0, top.isFinite else { return 0 }
+        // Pauses don't count: 40 dB under the highest peak is one, or, when
+        // one bang towers over the voice, 30 dB under all but the loudest
+        // twentieth.
+        let most = peaks.sorted()[(peaks.count - 1) * 19 / 20]
+        let voiced = peaks.filter { $0 > min(top * 0.01, most * 0.03) }.sorted()
+        guard !voiced.isEmpty else { return 0 }
         return decibels(Double(top / voiced[(voiced.count - 1) * 9 / 10]))
     }
 
