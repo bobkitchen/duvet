@@ -6,8 +6,15 @@ import MCP
 enum AssistantServer {
     static let instructions = """
     Duvet is a Mac app that records and cleans voice recordings (voiceovers, voice \
-    messages, narration). You are connected to the running app: whatever you do appears in \
-    its window as you do it, and the person may be using it at the same time.
+    messages, narration). Whatever you do appears in its window as you do it, and the person \
+    may be using it at the same time.
+
+    When to use it:
+    - Only when the person asks for something specifically about Duvet or a recording in it. Don't \
+    use it for anything else, to check whether it's there, or because a request mentions sound, \
+    voice or audio in general.
+    - Never open the app, with these tools or any other way. If a tool says Duvet isn't open, tell \
+    the person and wait for them to open it.
 
     Ideas:
     - The tools' names and arguments call a recording a "take". The app and the person don't: \
@@ -45,7 +52,7 @@ enum AssistantServer {
                 description: "Record, clean, trim and export voice recordings in Duvet"),
             instructions: instructions,
             capabilities: [
-                .tools(listChanged: false),
+                .tools(listChanged: true),
                 .resources(subscribe: true, listChanged: true),
             ],
             // Runs on initialize and on every stateless request: names the
