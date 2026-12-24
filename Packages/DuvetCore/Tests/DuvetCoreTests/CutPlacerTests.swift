@@ -111,4 +111,14 @@ struct CutPlacerTests {
         let seconds = Double(check.audio(for: 3.2...3.8, from: samples, sampleRate: 10_000).count) / 10_000
         #expect(abs(seconds - (check.to - check.from - 0.6)) < 0.001)
     }
+
+    /// Words deleted at the very end all go, the last one too.
+    @Test(arguments: [1...2, 0...2, 2...2])
+    func deletingToTheEndTakesTheLastWord(selection: ClosedRange<Int>) throws {
+        let (x, words) = Self.take([(nil, Self.quiet(2)), ("one", Self.word(1)), (nil, Self.quiet(0.15)), ("two", Self.word(2)),
+                                    (nil, Self.quiet(0.15)), ("three", Self.word(3)), (nil, Self.quiet(0.6))])
+        let cut = Tidy.cut(removing: selection, of: words, from: x, sampleRate: Self.rate, within: 2...(Double(x.count) / Self.rate), roomTone: 0..<32_000)
+        #expect(cut.end >= words[2].end - 0.02, "\(cut.end) of \(words[2].end)")
+        #expect(abs(cut.start - words[selection.lowerBound].start) < 0.15)
+    }
 }

@@ -165,6 +165,61 @@ struct SoundTests {
         for c in clicks { #expect(abs(v[c] - plain[c]) < 0.2) }
     }
 
+    /// The level above 3 kHz around `at`, in dB.
+    func hiss(_ x: [Float], around at: Int) -> Double {
+        var power = 0.0
+        for f in stride(from: 3_000.0, to: 14_000, by: 250) {
+            var re = 0.0, im = 0.0
+            for n in (at - 240)..<(at + 480) {
+                let p = 2 * .pi * f * Double(n) / rate
+                re += Double(x[n]) * cos(p)
+                im += Double(x[n]) * sin(p)
+            }
+            power += re * re + im * im
+        }
+        return 10 * log10(power)
+    }
+
+    @Test(arguments: [3_500.0, 5_000, 7_000, 9_000], [0.0003, 0.0005, 0.001])
+    func aMouthClickGetsQuieter(frequency: Double, seconds: Double) {
+        let at = Int(2.8 * rate)
+        var x = noise(Int(4 * rate), level: 0.0003)
+        for k in 0..<Int(seconds * rate) { x[at + k] += Float(0.05 * sin(2 * .pi * frequency * Double(k) / rate)) }
+        let before = x
+        #expect(Declick.process(&x, sampleRate: rate) >= 1)
+        let change = hiss(x, around: at) - hiss(before, around: at)
+        #expect(change < -8, "\(change)")
+        // Only around the click.
+        #expect(x[..<(at - 480)] == before[..<(at - 480)] && x[(at + 480)...] == before[(at + 480)...])
+    }
+
+    /// A sharp start to an "s" may be taken for a click: the "s" must keep its sound.
+    @Test func sibilantsKeepTheirSound() {
+        var x = noise(Int(4 * rate), level: 0.0003)
+        let s = Int(1.0 * rate)..<Int(1.15 * rate)
+        let hissing = noise(s.count, level: 0.1)
+        for (k, i) in s.enumerated() { x[i] += hissing[k] }
+        let before = x
+        Declick.process(&x, sampleRate: rate)
+        #expect(abs(20 * log10(rms(x, s) / rms(before, s))) < 0.3)
+    }
+
+    /// Room tone put in for a sound isn't undone by one over words nearby.
+    @Test func aFillNextToASoundOverWordsStays() {
+        let v = voice()
+        var take = add(v, noise(Int(4 * rate), level: 0.002))
+        // One in the gap, and one just after that runs into the next word.
+        let near = Int(2.30 * rate)..<Int(2.42 * rate), over = Int(2.44 * rate)..<Int(2.7 * rate)
+        for i in Array(near) + Array(over) { take[i] += 0.2 * Float(sin(Double(i) * 0.4)) }
+        let targets = [near, over].map { SoundRemoval.Target(id: UUID(), range: $0) }
+        let (out, outcomes) = SoundRemoval.apply(take, original: take, targets: targets, voiceStart: Int(0.2 * rate),
+                                                 voiceMask: split(original: take, voice: v), sampleRate: rate)
+        #expect(outcomes.map(\.method) == [.roomTone, .reduced])
+        #expect(outcomes.map(\.id) == targets.map(\.id))
+        let end = Int(2.385 * rate)..<near.upperBound
+        #expect(20 * log10(rms(out, end) / rms(take, Int(1.7 * rate)..<Int(2.2 * rate))) < 6)
+    }
+
     @Test func theChainRunsTheEditorAndDeclick() throws {
         final class Box: @unchecked Sendable { var start = -1 }
         let box = Box()

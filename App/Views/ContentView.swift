@@ -115,10 +115,7 @@ struct ContentView: View {
         .environment(waveforms)
         .environment(transcripts)
         .onAppear {
-            model.refresh()
-            spaceMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [model] event in
-                Self.handleSpace(event, model: model) ? nil : event
-            }
+            begin()
         }
         .onDisappear {
             if let spaceMonitor { NSEvent.removeMonitor(spaceMonitor) }
@@ -130,6 +127,19 @@ struct ContentView: View {
     }
 }
 
+extension ContentView {
+    private func begin() {
+        transcripts.locate = { [model] id in
+            guard let take = model.takes.first(where: { $0.id == id }) else { return nil }
+            return model.store.url(for: take)
+        }
+        model.refresh()
+        spaceMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [model] event in
+            Self.handleSpace(event, model: model) ? nil : event
+        }
+    }
+}
+
 /// Formats seconds as m:ss.
 enum RecordPrompt {
     static func format(_ seconds: Double) -> String {
@@ -137,7 +147,6 @@ enum RecordPrompt {
     }
 }
 
-/// A calm, dismissible notice at the top of the window.
 extension ContentView {
     /// Space plays or pauses the selected take, unless the main window isn't
     /// in front or a text field is being typed in.
@@ -147,10 +156,18 @@ extension ContentView {
               event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock).isEmpty,
               let window = event.window, window.isKeyWindow, window.attachedSheet == nil,
               window.identifier?.rawValue.hasPrefix("main") == true || window.title == "Duvet",
-              !(window.firstResponder is NSText)
+              !(window.firstResponder is NSText), !isOnControl(window)
         else { return false }
-        model.togglePlayPause()
-        return true
+        return model.togglePlayPause()
+    }
+
+    /// Whether the keyboard is on a button or another control, which Space
+    /// then presses. The recordings list isn't one: there it plays.
+    @MainActor
+    private static func isOnControl(_ window: NSWindow) -> Bool {
+        guard let view = window.firstResponder as? NSView, view !== window.contentView else { return false }
+        if view is NSTableView { return false }
+        return view is NSControl || NSApp.isFullKeyboardAccessEnabled
     }
 }
 

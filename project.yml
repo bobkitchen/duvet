@@ -13,6 +13,9 @@ options:
     macOS: "26.0"               # macOS 26 Tahoe is the minimum. Do not lower.
   createIntermediateGroups: true
   developmentLanguage: en
+  # The exact versions of every package, indirect ones too. After changing a
+  # package below, build, then copy Package.resolved back to Config/.
+  postGenCommand: mkdir -p Duvet.xcodeproj/project.xcworkspace/xcshareddata/swiftpm && cp Config/Package.resolved Duvet.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
 
 settings:
   base:
@@ -30,13 +33,13 @@ packages:
     path: Packages/DuvetCore
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
-    from: "2.9.0"
+    exactVersion: "2.11.0"
   MCP:
     url: https://github.com/modelcontextprotocol/swift-sdk
-    from: "1.0.0"
+    exactVersion: "1.0.0"
   FluidAudio:
     url: https://github.com/FluidInference/FluidAudio
-    from: "0.18.0"
+    exactVersion: "0.18.8"
 
 targetTemplates:
   # Everything the two app targets share. Duvet adds Sparkle for direct

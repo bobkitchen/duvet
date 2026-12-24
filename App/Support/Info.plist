@@ -31,7 +31,7 @@
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 Bob Kitchen. MIT License. Free and open source.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Duvet records your voice messages from the microphone you choose. Recordings stay on this Mac.</string>
+	<string>Duvet records your voice messages from the microphone you choose. Recordings stay on this Mac unless you share them or connect Claude.</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUEnableInstallerLauncherService</key>

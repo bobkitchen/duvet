@@ -12,6 +12,15 @@ struct LevelSample: Sendable {
     let seconds: Double
     /// Frames written to the current take so far, at the file rate.
     let framesWritten: Int64
+    /// True once the take can't be written any more, e.g. on a full disk.
+    let writeFailed: Bool
+}
+
+/// What a finished take holds. `error` is set when writing stopped early;
+/// the frames before it are safe in the file.
+struct WrittenTake: Sendable {
+    var frames: Int64
+    var error: (any Error)?
 }
 
 enum RecorderError: LocalizedError {
@@ -111,20 +120,30 @@ final class AudioRecorder {
     /// Starts the input again after its configuration changed under a take
     /// (a Continuity or Bluetooth mic often does this just after it starts),
     /// and carries on writing the same file.
+    /// If the input can't start, the take is closed where it stopped and
+    /// `finishWriting` still says how much was recorded.
     func restart(deviceID: AudioDeviceID?) throws -> AsyncStream<LevelSample> {
         let carried = processor?.detach()
+        let speech = processor?.speechListener
         do {
             let stream = try start(deviceID: deviceID)
-            if let carried, let processor {
-                carried.switchInput(to: processor.inputSampleRate)
-                processor.attach(carried)
+            if let processor {
+                // The teleprompter goes on following the voice.
+                processor.setSpeechListener(speech)
+                if let carried {
+                    carried.switchInput(to: processor.inputSampleRate)
+                    processor.attach(carried)
+                }
             }
             return stream
         } catch {
-            if let carried { _ = try? carried.finish() }
+            closedEarly = carried?.finish()
             throw error
         }
     }
+
+    /// A take `restart` had to close, until `finishWriting` collects it.
+    private var closedEarly: WrittenTake?
 
     /// Hands every microphone buffer to `listener` (on the audio thread)
     /// until set back to nil: the teleprompter's live transcription.
@@ -135,6 +154,7 @@ final class AudioRecorder {
     /// Starts writing a new take to `url`. The engine must be running.
     func beginWriting(to url: URL) throws {
         guard let processor, isRunning else { throw RecorderError.notRunning }
+        closedEarly = nil
         let writer = try TakeWriter(
             url: url,
             inputSampleRate: processor.inputSampleRate,
@@ -143,11 +163,12 @@ final class AudioRecorder {
         processor.attach(writer)
     }
 
-    /// Stops writing and closes the file. Returns frames written at 48 kHz.
+    /// Stops writing and closes the file. Says how much was written at 48 kHz.
     @discardableResult
-    func finishWriting() throws -> Int64 {
-        guard let writer = processor?.detach() else { return 0 }
-        return try writer.finish()
+    func finishWriting() -> WrittenTake {
+        defer { closedEarly = nil }
+        if let writer = processor?.detach() { return writer.finish() }
+        return closedEarly ?? WrittenTake(frames: 0)
     }
 
     /// Stops the engine. Any take still being written is closed first so the
@@ -158,7 +179,7 @@ final class AudioRecorder {
             configurationObserver = nil
         }
         if let writer = processor?.detach() {
-            _ = try? writer.finish()
+            _ = writer.finish()
         }
         if let engine {
             engine.inputNode.removeTap(onBus: 0)
@@ -212,6 +233,11 @@ final class TapProcessor: @unchecked Sendable {
         speech = listener
     }
 
+    var speechListener: (@Sendable (AVAudioPCMBuffer) -> Void)? {
+        lock.lock(); defer { lock.unlock() }
+        return speech
+    }
+
     init(inputSampleRate: Double, levels: AsyncStream<LevelSample>.Continuation) {
         self.inputSampleRate = inputSampleRate
         self.levels = levels
@@ -260,6 +286,7 @@ final class TapProcessor: @unchecked Sendable {
             writtenFrames = writer.framesWritten
         }
         let frames = writtenFrames
+        let failed = writer?.writeError != nil
         let speech = self.speech
         lock.unlock()
         speech?(buffer)
@@ -268,7 +295,8 @@ final class TapProcessor: @unchecked Sendable {
             peak: peak,
             rms: rms,
             seconds: Double(count) / buffer.format.sampleRate,
-            framesWritten: frames
+            framesWritten: frames,
+            writeFailed: failed
         ))
     }
 }
@@ -376,14 +404,16 @@ final class TakeWriter {
         }
     }
 
-    /// Flushes the resampler and closes the file. Returns frames written.
-    func finish() throws -> Int64 {
+    /// Flushes the resampler and closes the file.
+    func finish() -> WrittenTake {
         if writeError == nil, let converter {
             do { try convert(with: converter, endOfStream: true) } catch { writeError = error }
         }
         file.close()
-        if let writeError { throw writeError }
-        return framesWritten
+        var frames = framesWritten
+        // The last of what was handed over may not have reached a full disk.
+        if writeError != nil { frames = min(frames, (try? AVAudioFile(forReading: url).length) ?? 0) }
+        return WrittenTake(frames: frames, error: writeError)
     }
 
     // MARK: Private

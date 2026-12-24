@@ -417,7 +417,8 @@ extension EditSuggestions {
 
     /// Turns `quotes` into suggestions, keeping only those that hold up: the
     /// mistake is found in `words`, the correction starts within three words
-    /// after it, and the cut holds more than "no" or "sorry". When the
+    /// after it (its first two words, not just one: "of" alone is said
+    /// everywhere), and the cut holds more than "no" or "sorry". When the
     /// correction starts over from words said just before the mistake ("I'm
     /// based in Manchester. No, I'm not. I'm based in Nairobi"), the cut
     /// starts from there.
@@ -439,12 +440,34 @@ extension EditSuggestions {
         var found: [Suggestion] = []
         for quote in quotes {
             let mistake = split(quote.mistake), correction = split(quote.correction)
-            guard !mistake.isEmpty, mistake.count <= 20, let first = correction.first, mistake != correction else { continue }
+            guard !mistake.isEmpty, mistake.count <= 20, !correction.isEmpty, mistake != correction else { continue }
+            // The correction comes right after.
+            let reach = quote.exact ? 1 : 4
+            /// How many of the correction's words are said from `i` on.
+            func agreed(at i: Int) -> Int {
+                var said = 0
+                for token in tokens[i...] where said < correction.count {
+                    if said + 1 < correction.count, token == correction[said] + correction[said + 1] {
+                        said += 2   // a number run onto the word: "I'm48"
+                    } else if same(correction[said], token) {
+                        said += 1
+                    } else {
+                        break
+                    }
+                }
+                return said
+            }
+            // Where the most of it was said; the first such place.
+            var best: (start: Int, restart: Int, agreed: Int)?
             for start in tokens.indices where matches(mistake, at: start) {
                 let end = start + mistake.count
-                // The correction comes right after.
-                let reach = quote.exact ? 1 : 4
-                guard let restart = (end..<min(tokens.count, end + reach)).first(where: { same(tokens[$0], first) }) else { continue }
+                for restart in end..<max(end, min(tokens.count, end + reach)) {
+                    let count = agreed(at: restart)
+                    guard count >= min(2, correction.count), count > best?.agreed ?? 0 else { continue }
+                    best = (start, restart, count)
+                }
+            }
+            if let (start, restart, _) = best {
                 var from = start
                 // Starting over: the correction's opening words were said
                 // just before the mistake.
@@ -458,14 +481,13 @@ extension EditSuggestions {
                 let cut = from..<restart
                 guard cut.count <= 20, tokens[cut].contains(where: { !announcing.contains($0) && !$0.isEmpty }),
                       !found.contains(where: { $0.start < before(restart) && before(from) < $0.end })
-                else { break }
+                else { continue }
                 found.append(Suggestion(
                     kind: .correction, start: before(from), end: before(restart),
                     removed: cut.map { words[$0].text }.joined(separator: " "),
                     kept: (restart..<min(words.count, restart + 4)).map { words[$0].text }.joined(separator: " "),
                     note: quote.reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : quote.reason
                 ))
-                break
             }
         }
         return found.sorted { $0.start < $1.start }

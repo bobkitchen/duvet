@@ -74,7 +74,13 @@ final class ChatGPTAccount {
         problem = nil
         phase = .signingIn
         do {
+            // A failed sign-in may mean ChatGPT no longer knows this copy of
+            // Duvet, which only the browser shows. The next try registers again.
+            let known = UserDefaults.standard.string(forKey: Self.clientIDKey)
+            if session == nil, triedClient == known, known != nil { UserDefaults.standard.removeObject(forKey: Self.clientIDKey) }
+            triedClient = known
             let session = try await authorize()
+            triedClient = nil
             self.session = session
             phase = .signedIn(email: session.email)
             if !saved { problem = "Your Mac didn't save this sign-in, so you'll need to sign in again next time you open Duvet." }
@@ -90,6 +96,9 @@ final class ChatGPTAccount {
         listener = nil
     }
 
+    /// The registration the last sign-in used, if it didn't finish.
+    @ObservationIgnored private var triedClient: String?
+
     func cancelSignIn() {
         listener?.cancel()
     }
@@ -100,9 +109,16 @@ final class ChatGPTAccount {
         if let session, let refresh = session.refreshToken {
             Task.detached { await Self.revoke(refresh, clientID: session.clientID) }
         }
+        endRefreshing()
         session = nil
         problem = nil
         phase = .signedOut
+    }
+
+    /// A refresh still under way must not sign back in when it finishes.
+    private func endRefreshing() {
+        refreshing?.cancel()
+        refreshing = nil
     }
 
     /// A short-lived token to call the model with, refreshed when needed.
@@ -113,7 +129,7 @@ final class ChatGPTAccount {
         if let refreshing { let s = try await refreshing.value; return (s.accessToken, s.clientID) }
         let task = Task { try await refresh(current) }
         refreshing = task
-        defer { refreshing = nil }
+        defer { if refreshing == task { refreshing = nil } }
         let fresh = try await task.value
         return (fresh.accessToken, fresh.clientID)
     }
@@ -129,6 +145,7 @@ final class ChatGPTAccount {
 
     /// The server confirmed the session is gone: sign out, and say why.
     func sessionEnded(_ reason: String) {
+        endRefreshing()
         session = nil
         phase = .signedOut
         problem = reason
@@ -177,7 +194,7 @@ final class ChatGPTAccount {
         let listener = try CallbackListener(port: Self.port)
         self.listener = listener
         NSWorkspace.shared.open(components.url!)
-        let callback = try await listener.waitForCallback(timeout: .seconds(300))
+        let callback = try await listener.waitForCallback(state: state, timeout: .seconds(300))
 
         guard callback["state"] == state else { throw ChatGPTError.failed("The sign-in reply didn't match. Try again.") }
         if let error = callback["error"] {
@@ -191,7 +208,6 @@ final class ChatGPTAccount {
         guard let clientID = savedClient ?? issued else {
             throw ChatGPTError.failed("ChatGPT didn't finish registering Duvet. Try again.")
         }
-        UserDefaults.standard.set(clientID, forKey: Self.clientIDKey)
 
         let tokens = try await Self.token([
             "grant_type": "authorization_code",
@@ -203,6 +219,8 @@ final class ChatGPTAccount {
         ])
         guard let idToken = tokens.id_token else { throw ChatGPTError.failed("ChatGPT didn't say who you are. Try again.") }
         let claims = try await IDToken.verify(idToken, issuer: Self.issuer, audience: clientID, nonce: nonce)
+        // Kept only once it's known to work.
+        UserDefaults.standard.set(clientID, forKey: Self.clientIDKey)
         return Session(
             clientID: clientID, accessToken: tokens.access_token, refreshToken: tokens.refresh_token,
             expiresAt: Date().addingTimeInterval(TimeInterval(tokens.expires_in ?? 3600)),
@@ -228,13 +246,27 @@ final class ChatGPTAccount {
             next.expiresAt = Date().addingTimeInterval(TimeInterval(tokens.expires_in ?? 3600))
             if let scope = tokens.scope { next.scope = scope }
             if let id = tokens.id_token { next.idToken = id }
+            // Signed out, or in as someone else, while this was on its way.
+            guard !Task.isCancelled, session?.refreshToken == refreshToken else {
+                if let unwanted = next.refreshToken {
+                    Task.detached { await Self.revoke(unwanted, clientID: current.clientID) }
+                }
+                throw ChatGPTError.signedOut
+            }
             session = next
             return next
+        } catch ChatGPTError.oauth(let code) where Self.deadClientCodes.contains(code) {
+            UserDefaults.standard.removeObject(forKey: Self.clientIDKey)
+            sessionEnded("Your ChatGPT sign-in has ended. Sign in again.")
+            throw ChatGPTError.signedOut
         } catch ChatGPTError.oauth(let code) where Self.deadRefreshCodes.contains(code) {
             sessionEnded("Your ChatGPT sign-in has ended. Sign in again.")
             throw ChatGPTError.signedOut
         }
     }
+
+    /// ChatGPT no longer knows this copy of Duvet: it has to register again.
+    private static let deadClientCodes: Set<String> = ["invalid_client", "unauthorized_client"]
 
     private static let deadRefreshCodes: Set<String> = [
         "invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired",
@@ -338,11 +370,13 @@ private final class CallbackListener: @unchecked Sendable {
         }
     }
 
-    func waitForCallback(timeout: Duration) async throws -> [String: String] {
+    /// Waits for the reply that carries `state`. Any other request to the
+    /// address (a web page, another app) is turned away and doesn't count.
+    func waitForCallback(state: String, timeout: Duration) async throws -> [String: String] {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 lock.withLock { self.continuation = continuation }
-                listener.newConnectionHandler = { [weak self] connection in self?.handle(connection) }
+                listener.newConnectionHandler = { [weak self] connection in self?.handle(connection, state: state) }
                 listener.stateUpdateHandler = { [weak self] state in
                     if case .failed = state {
                         self?.finish(.failure(ChatGPTError.failed("Couldn't wait for the sign-in to come back. Try again.")))
@@ -361,7 +395,7 @@ private final class CallbackListener: @unchecked Sendable {
 
     func cancel() { finish(.failure(CancellationError())) }
 
-    private func handle(_ connection: NWConnection) {
+    private func handle(_ connection: NWConnection, state: String) {
         connection.start(queue: .global(qos: .userInitiated))
         connection.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { [weak self] data, _, _, _ in
             guard let self else { return }
@@ -373,6 +407,10 @@ private final class CallbackListener: @unchecked Sendable {
             }
             var query: [String: String] = [:]
             for item in components.queryItems ?? [] { query[item.name] = item.value ?? "" }
+            guard query["state"] == state else {
+                self.respond(connection, status: "400 Bad Request", body: "")
+                return
+            }
             let ok = query["code"] != nil && query["error"] == nil
             self.respond(connection, status: "200 OK", body: Self.page(ok: ok))
             self.finish(.success(query))

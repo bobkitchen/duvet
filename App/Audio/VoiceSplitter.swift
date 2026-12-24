@@ -10,8 +10,32 @@ import DuvetCore
 final class VoiceSplitter: Sendable {
     static let shared = VoiceSplitter()
 
-    /// Each minute of audio keeps about 80 MB, so only the latest few.
+    /// At most this many takes, and this many samples (about 20 minutes) in
+    /// all: a long take is kept alone. The one in use always stays.
     static let keep = 2
+    static let keepSamples = 20 * 60 * 48_000
+
+    /// How many of the oldest to drop, given the sample counts, oldest first.
+    static func excess(_ counts: [Int]) -> Int {
+        var total = 0, kept = 0
+        for count in counts.reversed() {
+            total += count
+            if kept > 0, kept >= keep || total > keepSamples { break }
+            kept += 1
+        }
+        return counts.count - kept
+    }
+
+    /// Lets go of what's kept in memory when the Mac runs short of it.
+    private let pressure: any DispatchSourceMemoryPressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global(qos: .utility))
+
+    init() {
+        pressure.setEventHandler { [weak self] in
+            self?.analyses.withLock { $0.entries.removeAll() }
+            self?.denoised.withLock { $0.entries.removeAll() }
+        }
+        pressure.activate()
+    }
 
     enum SplitError: LocalizedError {
         case modelMissing
@@ -44,7 +68,7 @@ final class VoiceSplitter: Sendable {
         mutating func add(_ value: Value, for key: Key) {
             entries.removeAll { $0.key == key }
             entries.append(Entry(key: key, value: value))
-            if entries.count > VoiceSplitter.keep { entries.removeFirst(entries.count - VoiceSplitter.keep) }
+            entries.removeFirst(VoiceSplitter.excess(entries.map(\.key.count)))
         }
     }
 
@@ -67,21 +91,28 @@ final class VoiceSplitter: Sendable {
 
     /// True if `samples` (as the denoiser gets them) are already split, or
     /// can be in a moment.
-    func isReady(for samples: [Float]) -> Bool {
+    func isReady(for samples: [Float], owner: UUID? = nil) -> Bool {
         let key = Self.key(samples)
-        return analyses.withLock { $0.value(for: key) != nil } || SplitStore.has(key.name, count: key.count)
+        return analyses.withLock { $0.value(for: key) != nil } || SplitStore.has(key.name(owner), count: key.count)
     }
 
+    /// Deletes what's saved on disk for a deleted take.
+    static func forget(_ owner: UUID) { SplitStore.remove { $0 == owner } }
+
+    /// Deletes what's saved for takes that are gone.
+    static func forgetAll(except kept: Set<UUID>) { SplitStore.remove { $0.map { !kept.contains($0) } ?? false } }
+
     /// The split of `samples`, from the cache or by running both models.
-    func analysis(for samples: [Float]) throws -> VoiceSplit.Analysis {
-        let key = Self.key(samples)
+    /// `owner` is the take they're from, so the saved result goes with it.
+    func analysis(for samples: [Float], owner: UUID? = nil) throws -> VoiceSplit.Analysis {
+        let key = Self.key(samples), name = key.name(owner)
         if let known = analyses.withLock({ $0.value(for: key) }) { return known }
         let start = Date()
         // A saved result doesn't wait for the model, which may be busy with
         // another take for a minute or more.
-        let voiceOnly = try SplitStore.read(key.name, count: key.count) ?? engine.withLock { engine in
+        let voiceOnly = try SplitStore.read(name, count: key.count) ?? engine.withLock { engine in
             // Another caller may have split it while this one waited.
-            if let saved = SplitStore.read(key.name, count: key.count) { return saved }
+            if let saved = SplitStore.read(name, count: key.count) { return saved }
             guard CleanModel.isInstalled else { throw SplitError.modelMissing }
             let reuse = try engine.reuse ?? ReuseEngine(weightsURL: CleanModel.weightsURL)
             engine.reuse = reuse
@@ -89,7 +120,7 @@ final class VoiceSplitter: Sendable {
                 try reuse.run(magnitude: magnitude, phase: phase, frames: frames, bins: bins)
             }
             let voiceOnly = try ReUse.enhance(samples, sampleRate: CleanRenderer.sampleRate, model: model)
-            SplitStore.write(voiceOnly, name: key.name)
+            SplitStore.write(voiceOnly, name: name)
             return voiceOnly
         }
         let noiseRemoved = try noiseRemoved(from: samples)
@@ -118,10 +149,10 @@ final class VoiceSplitter: Sendable {
     }
 
     /// A denoiser for `NaturalChain.render` with the levels in `options`.
-    func denoiser(options: CleanOptions) -> NaturalChain.Denoiser {
+    func denoiser(options: CleanOptions, owner: UUID? = nil) -> NaturalChain.Denoiser {
         if options.style == .clean {
             let gains = options.mix.renderGains
-            return { [self] samples, _ in VoiceSplit.mix(try analysis(for: samples), gains: gains) }
+            return { [self] samples, _ in VoiceSplit.mix(try analysis(for: samples, owner: owner), gains: gains) }
         }
         // DeepFilterNet's own limit blends the original back in, so blending
         // its full result gives the same sound without running it again.
@@ -154,7 +185,10 @@ final class VoiceSplitter: Sendable {
 
 fileprivate extension VoiceSplitter.Key {
     /// The file name of its saved result: a new model gives a new name.
-    var name: String { "\(CleanModel.spec.revision.prefix(8))-\(count)-\(String(hash, radix: 16))" }
+    /// Starts with the take it's from, so it can be deleted with it.
+    func name(_ owner: UUID?) -> String {
+        "\(owner?.uuidString ?? "none")_\(CleanModel.spec.revision.prefix(8))-\(count)-\(String(hash, radix: 16))"
+    }
 }
 
 /// The slow model's results on disk, in the app's Caches folder: macOS may
@@ -168,6 +202,10 @@ private enum SplitStore {
     static func url(_ name: String) -> URL { folder.appendingPathComponent(name + ".f32") }
 
     static func has(_ name: String, count: Int) -> Bool {
+        // Results saved before their names said which take they're from.
+        if let mark = name.firstIndex(of: "_"), !FileManager.default.fileExists(atPath: url(name).path) {
+            try? FileManager.default.moveItem(at: url(String(name[name.index(after: mark)...])), to: url(name))
+        }
         let size = (try? FileManager.default.attributesOfItem(atPath: url(name).path))?[.size] as? Int
         return size == count * MemoryLayout<Float>.size
     }
@@ -186,6 +224,14 @@ private enum SplitStore {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? samples.withUnsafeBytes { Data($0) }.write(to: url(name), options: .atomic)
         prune()
+    }
+
+    /// Deletes the results whose take matches; nil for one that names none.
+    static func remove(where matches: (UUID?) -> Bool) {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] {
+            let owner = name.split(separator: "_").first.flatMap { UUID(uuidString: String($0)) }
+            if matches(owner) { try? FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
+        }
     }
 
     /// Drops results not used for a month, then the oldest past the limit.

@@ -446,10 +446,10 @@ struct TrimSection: View {
         case .removed:
             if !model.isCleaned(take) { "getting it ready…" }
             else if let heard {
-                heard.isSilent ? "nothing is taken out. Turn Background up to remove some."
-                    : heard.enlarged > 1.5 ? "only what Background takes out, drawn larger to show it."
-                    : "only what Background takes out."
-            } else { "working out what Background takes out…" }
+                heard.isSilent ? "nothing is taken out. Turn Background noise up to remove some."
+                    : heard.enlarged > 1.5 ? "only what Background noise takes out, drawn larger to show it."
+                    : "only what Background noise takes out."
+            } else { "working out what Background noise takes out…" }
         }
         return Text("\(Text(model.hears.title).fontWeight(.semibold).foregroundStyle(Color.flatInk)): \(detail)")
     }
@@ -932,69 +932,19 @@ struct WordLane: View {
         let tokens = tokens(words)
         let placed = Self.layout(tokens.map(\.word), width: width, font: font, rowHeight: rowHeight)
         let height = (placed.map(\.rect.maxY).max() ?? rowHeight)
-        let time = model.playhead(for: take)
         let cuts = (take.cuts ?? []).map(\.seconds)
         let suggested = transcripts.pendingSuggestions(for: take).map(\.range)
         let focused = editing ? transcripts.items(for: take).first { $0.id == transcripts.focused }?.range : nil
-        func outline(_ rect: CGRect, _ context: GraphicsContext) {
-            context.stroke(Path(roundedRect: rect.insetBy(dx: -3, dy: 3), cornerRadius: 5),
-                           with: .color(Color.flatWarn), lineWidth: 1.5)
-        }
         let selected = model.wordSelection.flatMap { $0.takeID == take.id ? $0.words : nil }
         /// The word a token stands for (a pause: the word after it, or before at the end).
         func wordIndex(_ token: Int) -> Int {
             if let index = tokens[token].wordIndex { return index }
             return tokens[token...].compactMap(\.wordIndex).first ?? tokens[..<token].compactMap(\.wordIndex).last ?? 0
         }
-        return Canvas { context, _ in
-            for (index, item) in placed.enumerated() {
-                let token = tokens[index]
-                let middle = (item.word.start + item.word.end) / 2
-                let isCut = token.pause == nil ? cuts.contains { Self.covers($0, item.word) } : cuts.contains { $0.contains(middle) }
-                if let found = token.pause {
-                    let off = false
-                    let color = isCut || off ? Color.flatInk3 : Color.flatWarn
-                    context.fill(Path(roundedRect: item.rect.insetBy(dx: -3, dy: editing ? 4 : 1.5), cornerRadius: 5),
-                                 with: .color(color.opacity(isCut || off ? 0.08 : 0.14)))
-                    let text = Text(item.word.text)
-                        .font(.system(size: size - 2, weight: .medium))
-                        .italic(found.kind == .fumble)
-                        .strikethrough(isCut)
-                        .foregroundStyle(color)
-                    context.draw(text, at: CGPoint(x: item.rect.minX, y: item.rect.midY), anchor: .leading)
-                    if let focused, focused.overlaps(found.start...found.end) { outline(item.rect, context) }
-                    continue
-                }
-                let isSuggested = !isCut && suggested.contains { Self.covers($0, item.word) }
-                let cut = !kept.contains(middle) || isCut
-                var color = Color.flatInk2
-                if let time { color = item.word.start <= time ? .flatInk : .flatInk3 }
-                let current = time.map { item.word.start <= $0 && $0 < item.word.end } ?? false
-                if current {
-                    context.fill(Path(roundedRect: item.rect.insetBy(dx: -3, dy: editing ? 2 : 0), cornerRadius: 4),
-                                 with: .color(Color.flatInk.opacity(0.1)))
-                }
-                if isSuggested {
-                    color = .flatWarn
-                    if editing {
-                        context.fill(Path(roundedRect: item.rect.insetBy(dx: -2, dy: 3), cornerRadius: 4),
-                                     with: .color(Color.flatWarn.opacity(0.14)))
-                    }
-                }
-                if let focused, token.pause == nil, Self.covers(focused, item.word) {
-                    outline(item.rect, context)
-                }
-                if let selected, let w = token.wordIndex, selected.contains(w) {
-                    context.fill(Path(roundedRect: item.rect.insetBy(dx: -3, dy: editing ? 2 : 0), cornerRadius: 4),
-                                 with: .color(Color.flatInk.opacity(0.16)))
-                }
-                let text = Text(item.word.text)
-                    .font(.system(size: size))
-                    .strikethrough(isCut)
-                    .foregroundStyle(cut ? color.opacity(0.45) : color)
-                context.draw(text, at: CGPoint(x: item.rect.minX, y: item.rect.midY), anchor: .leading)
-            }
-        }
+        return LaneWords(take: take, drawing: LaneDrawing(
+            tokens: tokens, placed: placed, cuts: cuts, suggested: suggested, focused: focused,
+            selected: selected, kept: kept, editing: editing, size: size
+        ))
         .frame(maxWidth: .infinity)
         .frame(height: height)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -1048,7 +998,7 @@ struct WordLane: View {
 
     /// Whether `range` takes out `word`: most of it, not just its middle,
     /// since the transcriber can stretch a word over a pause or an "uhhh".
-    static func covers(_ range: ClosedRange<Double>, _ word: WordCheck.Word) -> Bool {
+    nonisolated static func covers(_ range: ClosedRange<Double>, _ word: WordCheck.Word) -> Bool {
         let length = max(word.end - word.start, 0.001)
         return (min(range.upperBound, word.end) - max(range.lowerBound, word.start)) / length >= 0.6
     }
@@ -1081,6 +1031,106 @@ struct WordLane: View {
             x += w + space
         }
         return placed
+    }
+}
+
+/// Everything the words are drawn from but the playhead: worked out only
+/// when the words, the edits or the width change, not while it plays.
+private struct LaneDrawing {
+    let version = UUID()
+    let tokens: [WordLane.Token]
+    let placed: [WordLane.Placed]
+    let cuts: [ClosedRange<Double>]
+    let suggested: [ClosedRange<Double>]
+    let focused: ClosedRange<Double>?
+    let selected: ClosedRange<Int>?
+    let kept: ClosedRange<Double>
+    let editing: Bool
+    let size: CGFloat
+}
+
+/// Follows the playhead, and has the words drawn again only when it gets to
+/// another one.
+private struct LaneWords: View {
+    @Environment(RecorderModel.self) private var model
+    let take: Take
+    let drawing: LaneDrawing
+
+    var body: some View {
+        LaneCanvas(drawing: drawing, time: model.playhead(for: take)).equatable()
+    }
+}
+
+private struct LaneCanvas: View, Equatable {
+    let drawing: LaneDrawing
+    let time: Double?
+
+    /// What of `time` shows: how many words have begun, and how many ended.
+    private nonisolated var place: [Int] {
+        guard let time else { return [] }
+        return [drawing.placed.count { $0.word.start <= time }, drawing.placed.count { $0.word.end <= time }]
+    }
+
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.drawing.version == b.drawing.version && (a.time == b.time || a.place == b.place)
+    }
+
+    var body: some View {
+        let (tokens, placed, cuts) = (drawing.tokens, drawing.placed, drawing.cuts)
+        let (suggested, focused, selected) = (drawing.suggested, drawing.focused, drawing.selected)
+        let (kept, editing, size) = (drawing.kept, drawing.editing, drawing.size)
+        func outline(_ rect: CGRect, _ context: GraphicsContext) {
+            context.stroke(Path(roundedRect: rect.insetBy(dx: -3, dy: 3), cornerRadius: 5),
+                           with: .color(Color.flatWarn), lineWidth: 1.5)
+        }
+        return Canvas { context, _ in
+            for (index, item) in placed.enumerated() {
+                let token = tokens[index]
+                let middle = (item.word.start + item.word.end) / 2
+                let isCut = token.pause == nil ? cuts.contains { WordLane.covers($0, item.word) } : cuts.contains { $0.contains(middle) }
+                if let found = token.pause {
+                    let color = isCut ? Color.flatInk3 : Color.flatWarn
+                    context.fill(Path(roundedRect: item.rect.insetBy(dx: -3, dy: editing ? 4 : 1.5), cornerRadius: 5),
+                                 with: .color(color.opacity(isCut ? 0.08 : 0.14)))
+                    let text = Text(item.word.text)
+                        .font(.system(size: size - 2, weight: .medium))
+                        .italic(found.kind == .fumble)
+                        .strikethrough(isCut)
+                        .foregroundStyle(color)
+                    context.draw(text, at: CGPoint(x: item.rect.minX, y: item.rect.midY), anchor: .leading)
+                    if let focused, focused.overlaps(found.start...found.end) { outline(item.rect, context) }
+                    continue
+                }
+                let isSuggested = !isCut && suggested.contains { WordLane.covers($0, item.word) }
+                let cut = !kept.contains(middle) || isCut
+                var color = Color.flatInk2
+                if let time { color = item.word.start <= time ? .flatInk : .flatInk3 }
+                let current = time.map { item.word.start <= $0 && $0 < item.word.end } ?? false
+                if current {
+                    context.fill(Path(roundedRect: item.rect.insetBy(dx: -3, dy: editing ? 2 : 0), cornerRadius: 4),
+                                 with: .color(Color.flatInk.opacity(0.1)))
+                }
+                if isSuggested {
+                    color = .flatWarn
+                    if editing {
+                        context.fill(Path(roundedRect: item.rect.insetBy(dx: -2, dy: 3), cornerRadius: 4),
+                                     with: .color(Color.flatWarn.opacity(0.14)))
+                    }
+                }
+                if let focused, token.pause == nil, WordLane.covers(focused, item.word) {
+                    outline(item.rect, context)
+                }
+                if let selected, let w = token.wordIndex, selected.contains(w) {
+                    context.fill(Path(roundedRect: item.rect.insetBy(dx: -3, dy: editing ? 2 : 0), cornerRadius: 4),
+                                 with: .color(Color.flatInk.opacity(0.16)))
+                }
+                let text = Text(item.word.text)
+                    .font(.system(size: size))
+                    .strikethrough(isCut)
+                    .foregroundStyle(cut ? color.opacity(0.45) : color)
+                context.draw(text, at: CGPoint(x: item.rect.minX, y: item.rect.midY), anchor: .leading)
+            }
+        }
     }
 }
 

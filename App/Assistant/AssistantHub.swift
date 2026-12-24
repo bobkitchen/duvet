@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import MCP
 import Network
@@ -30,7 +31,10 @@ final class AssistantHub {
 
     static let enabledKey = "assistantsEnabled"
 
-    var isEnabled: Bool = UserDefaults.standard.object(forKey: AssistantHub.enabledKey) as? Bool ?? true {
+    /// Off until it's asked for, here or with Connect to Claude: other apps
+    /// could use it to record. Stays on where Claude was already connected.
+    var isEnabled: Bool = UserDefaults.standard.object(forKey: AssistantHub.enabledKey) as? Bool
+        ?? (UserDefaults.standard.object(forKey: AssistantHub.claudeKey) != nil) {
         didSet {
             UserDefaults.standard.set(isEnabled, forKey: Self.enabledKey)
             if isEnabled { start() } else { stop() }
@@ -173,6 +177,7 @@ final class AssistantHub {
     /// which it does as soon as the person installs it.
     func setUpClaude() {
         setupTask?.cancel()
+        isEnabled = true
         claudeSetup = .opening
         setupTask = Task {
             do {
@@ -191,6 +196,35 @@ final class AssistantHub {
     func cancelClaudeSetup() {
         setupTask?.cancel()
         claudeSetup = .idle
+    }
+
+    /// Set once the person lets assistants record without asking each time.
+    @ObservationIgnored private var mayRecord = false
+
+    /// Asks the person before an assistant uses the microphone: a program
+    /// without its own permission mustn't get it through Duvet.
+    func confirmRecording(by connection: UUID?) async -> Bool {
+        if mayRecord { return true }
+        let name = clients.first { $0.id == connection }?.name ?? "Another app"
+        let alert = NSAlert()
+        alert.messageText = "“\(name)” wants to record with your microphone"
+        alert.informativeText = "Duvet will start a new recording. The app can then listen to it."
+        // The first button answers to Return. It's the safe one: this can come
+        // to the front while the person is typing somewhere else.
+        alert.addButton(withTitle: "Don’t Record")
+        alert.addButton(withTitle: "Record")
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.title = "Don’t ask again until Duvet quits"
+        NSApp.activate()
+        let answer: NSApplication.ModalResponse
+        if let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain && $0.attachedSheet == nil }) {
+            answer = await alert.beginSheetModal(for: window)
+        } else {
+            answer = alert.runModal()
+        }
+        guard answer == .alertSecondButtonReturn else { return false }
+        if alert.suppressionButton?.state == .on { mayRecord = true }
+        return true
     }
 
     private func claudeConnected() {

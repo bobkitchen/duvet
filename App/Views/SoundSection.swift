@@ -45,7 +45,7 @@ struct SoundSection: View {
 
     private var noiseDetail: String {
         model.isWaitingForBest(take) && model.cleanModel.isReady
-            ? "Hiss, hum, traffic and room echo. You'll hear the echo go once the better quality is ready."
+            ? "Hiss, hum, traffic and room echo. You'll hear the echo go once the finishing touches are done."
             : "Hiss, hum, traffic and room echo"
     }
 

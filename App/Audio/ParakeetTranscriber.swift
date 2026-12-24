@@ -16,9 +16,14 @@ actor ParakeetTranscriber {
         AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory(for: .v3), version: .v3)
     }
 
+    /// Gets the model ready. `progress` reports the first-time download,
+    /// from 0 to 1.
+    func load(progress: @escaping @Sendable (Double) -> Void) async throws {
+        _ = try await ready(progress: progress)
+    }
+
     /// The words of the file at `url`, with times in seconds from its start.
-    /// `progress` reports the first-time download, from 0 to 1.
-    func transcribe(_ url: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> [WordCheck.Word] {
+    func transcribe(_ url: URL, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> [WordCheck.Word] {
         let asr = try await ready(progress: progress)
         var state = TdtDecoderState.make(decoderLayers: await asr.decoderLayerCount)
         let result = try await asr.transcribe(url, decoderState: &state)
@@ -57,8 +62,23 @@ actor ParakeetTranscriber {
         return result
     }
 
+    /// The version of the model that's downloaded: one that has been tried,
+    /// not whatever is newest that day.
+    private static let repository = "FluidInference/parakeet-tdt-0.6b-v3-coreml"
+    private static let revision = "7dd20fe6b1797d35f5e3307e8b1732d9a178edfe"
+
+    /// Copies downloaded before the version was fixed have no marker, and
+    /// asking for a version would download them again: they're kept.
+    private static func fixVersion() {
+        let folder = AsrModels.defaultCacheDirectory(for: .v3)
+        let marked = FileManager.default.fileExists(atPath: folder.appending(path: ".fluidaudio-revision").path)
+        guard marked || !isDownloaded else { return }
+        ModelRegistry.revisionOverrides[repository] = revision
+    }
+
     private func ready(progress: @escaping @Sendable (Double) -> Void) async throws -> AsrManager {
         if let manager { return manager }
+        Self.fixVersion()
         let models = try await AsrModels.downloadAndLoad(version: .v3) { update in
             progress(update.fractionCompleted)
         }

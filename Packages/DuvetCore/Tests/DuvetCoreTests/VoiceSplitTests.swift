@@ -57,11 +57,42 @@ struct VoiceSplitTests {
         #expect(peakDB(difference(unity, r.original)) - peakDB(r.original) < -90)
     }
 
+    /// Worked out in stretches and kept in 16 bits, against the plain way:
+    /// the whole spectrum of each, and full-size masks.
+    @Test func splittingInStretchesSoundsTheSame() {
+        // Long enough for several stretches.
+        var original: [Float] = [], noiseRemoved = original, voiceOnly = original
+        let r = recording()
+        while original.count < Int(16 * rate) { original += r.original; noiseRemoved += r.noiseRemoved; voiceOnly += r.voiceOnly }
+        let x = VoiceSplit.spectrum(original), d = VoiceSplit.spectrum(noiseRemoved), v = VoiceSplit.spectrum(voiceOnly)
+        func size(_ s: DeepFilterNet.Spectrogram, _ i: Int) -> Float { (s.re[i] * s.re[i] + s.im[i] * s.im[i]).squareRoot() }
+        var voice = [Float](repeating: 1, count: x.re.count), echo = [Float](repeating: 0, count: x.re.count)
+        for i in voice.indices where size(x, i) > 1e-12 {
+            voice[i] = min(1, size(v, i) / size(x, i))
+            echo[i] = max(0, min(1, size(d, i) / size(x, i)) - voice[i])
+        }
+        voice = VoiceSplit.smooth(voice, frames: x.frames)
+        echo = VoiceSplit.smooth(echo, frames: x.frames)
+        var mixed = x
+        for i in voice.indices {
+            let g = voice[i] + 0.1 * echo[i] + 0.05 * max(0, 1 - voice[i] - echo[i])
+            mixed.re[i] *= g
+            mixed.im[i] *= g
+        }
+        let plain = VoiceSplit.synthesis(mixed, count: original.count)
+        let split = VoiceSplit.analyze(original: original, noiseRemoved: noiseRemoved, voiceOnly: voiceOnly)
+        let out = VoiceSplit.mix(split, gains: VoiceSplit.Gains(voice: 1, echo: 0.1, noise: 0.05))
+        let errorDB = peakDB(difference(out, plain)) - peakDB(plain)
+        #expect(errorDB < -80, "\(errorDB)")
+        #expect(split.byteCount < original.count * 4 * 4)
+    }
+
     @Test func masksStayWithinZeroAndOne() {
         let r = recording()
         let masks = VoiceSplit.analyze(original: r.original, noiseRemoved: r.noiseRemoved, voiceOnly: r.voiceOnly).masks
-        for i in masks.voice.indices {
-            let v = masks.voice[i], e = masks.echo[i], n = masks.noise(i)
+        let voice = masks.voice, echo = masks.echo
+        for i in voice.indices {
+            let v = voice[i], e = echo[i], n = masks.noise(i)
             #expect((0...1).contains(v) && (0...1).contains(e) && (0...1).contains(n))
             #expect(abs(v + e + n - 1) < 1e-5)
         }
@@ -114,10 +145,9 @@ struct VoiceSplitTests {
 
     @Test func remixingAMinuteIsQuick() {
         let x = noise(Int(60 * rate), level: 0.1)
-        let spectrum = VoiceSplit.spectrum(x)
-        let n = spectrum.re.count
+        let n = VoiceSplit.frames(for: x.count) * DeepFilterNet.freqBins
         let split = VoiceSplit.Analysis(
-            count: x.count, spectrum: spectrum,
+            samples: x,
             masks: VoiceSplit.Masks(voice: [Float](repeating: 0.5, count: n), echo: [Float](repeating: 0.2, count: n))
         )
         let start = Date()

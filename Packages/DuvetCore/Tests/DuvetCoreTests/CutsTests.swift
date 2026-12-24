@@ -75,6 +75,16 @@ struct CutsTests {
         #expect(found.last?.note == "age 46 → 48")
     }
 
+    /// "of" is said everywhere: the correction has to be there too.
+    @Test func aShortQuoteFindsTheRightPlace() {
+        let w = words("She is one of the best of them all and the director of, of operations in Nairobi")
+        let found = EditSuggestions.corrections(from: [Q(mistake: "of,", correction: "of operations", reason: "")], in: w)
+        #expect(found.map(\.removed) == ["of,"])
+        #expect(found.first?.kept.hasPrefix("of operations") == true)
+        // Said nowhere: nothing, not the nearest "of".
+        #expect(EditSuggestions.corrections(from: [Q(mistake: "of", correction: "of finance", reason: "")], in: w).isEmpty)
+    }
+
     @Test func madeUpOrEmptyQuotesAreDropped() {
         let w = words("Did we finish on time? No. But we finished, and the families got their shelter before the rains. I'm forty-six, I mean I'm48. And more")
         let found = EditSuggestions.corrections(from: [

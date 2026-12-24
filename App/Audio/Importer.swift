@@ -58,8 +58,7 @@ enum Importer {
                 guard status == kCMBlockBufferNoErr else { throw ImportError.unreadable }
                 let frames = interleaved.count / channels
                 for c in 0..<channels {
-                    split[c].reserveCapacity(split[c].count + frames)
-                    for f in 0..<frames { split[c].append(interleaved[f * channels + c]) }
+                    for f in 0..<frames { let x = interleaved[f * channels + c]; split[c].append(x.isFinite ? x : 0) }
                 }
             }
             if reader.status == .failed { throw reader.error ?? ImportError.unreadable }

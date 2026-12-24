@@ -107,6 +107,12 @@ public struct ScriptWord: Sendable, Equatable {
         text == heard || ScriptWord.sameNumber(text, heard)
     }
 
+    /// Two words match if their keys are the same: the word, with a number
+    /// spelled out. Work it out once per word when comparing many.
+    static func key(_ word: String) -> String {
+        word.first?.isNumber == true ? spelled(word) : word
+    }
+
     /// "40" and "forty", "1st" and "first" are often transcribed either way.
     static func sameNumber(_ a: String, _ b: String) -> Bool {
         guard a.first?.isNumber == true || b.first?.isNumber == true else { return false }
@@ -294,20 +300,33 @@ public enum ScriptCheck {
         let words = lines.flatMap { $0.words }
         let said = heard.map(WordCheck.normalise).filter { !$0.isEmpty }.flatMap(ScriptWord.expanded)
         let n = words.count, m = said.count
-        var lengths = [[Int32]](repeating: [Int32](repeating: 0, count: m + 1), count: n + 1)
-        if n > 0 && m > 0 {
+        // Each different word gets a number, so lining up only compares numbers.
+        var ids: [String: Int32] = [:]
+        func id(_ word: String) -> Int32 {
+            let key = ScriptWord.key(word)
+            if let id = ids[key] { return id }
+            ids[key] = Int32(ids.count)
+            return Int32(ids.count - 1)
+        }
+        let wordIDs = words.map { id($0.text) }, saidIDs = said.map(id)
+        // Row by row: how many words line up from (i, j) on.
+        let width = m + 1
+        var lengths = [Int32](repeating: 0, count: (n + 1) * width)
+        lengths.withUnsafeMutableBufferPointer { lengths in
             for i in stride(from: n - 1, through: 0, by: -1) {
+                let row = i * width, next = row + width, word = wordIDs[i]
                 for j in stride(from: m - 1, through: 0, by: -1) {
-                    lengths[i][j] = words[i].matches(said[j]) ? lengths[i + 1][j + 1] + 1 : max(lengths[i + 1][j], lengths[i][j + 1])
+                    lengths[row + j] = word == saidIDs[j] ? lengths[next + j + 1] + 1 : max(lengths[next + j], lengths[row + j + 1])
                 }
             }
         }
         var matched = [Bool](repeating: false, count: n)
         var i = 0, j = 0
         while i < n && j < m {
-            if words[i].matches(said[j]) && lengths[i][j] == lengths[i + 1][j + 1] + 1 {
+            let here = i * width + j, down = here + width
+            if wordIDs[i] == saidIDs[j] && lengths[here] == lengths[down + 1] + 1 {
                 matched[i] = true; i += 1; j += 1
-            } else if lengths[i + 1][j] >= lengths[i][j + 1] {
+            } else if lengths[down] >= lengths[here + 1] {
                 i += 1
             } else {
                 j += 1
