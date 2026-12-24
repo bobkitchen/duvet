@@ -79,7 +79,8 @@ enum CleanRenderer {
         // Listen again: a removed sound the classifier still hears is flagged.
         if !removed.isEmpty {
             let start = take.region(totalFrames: prepared.totalFrames).start
-            info.stillAudible = (try? SoundDetector.stillAudible(removed, cleaned: cleaned, start: start, sampleRate: sampleRate)) ?? []
+            let map = Cuts.Map(origin: Double(start) / sampleRate, cuts: (take.cuts ?? []).map(\.seconds))
+            info.stillAudible = (try? SoundDetector.stillAudible(removed, cleaned: cleaned, map: map, sampleRate: sampleRate)) ?? []
         }
         try info.encoded().write(to: folder.appendingPathComponent(baseName + ".json"), options: .atomic)
         return info
@@ -158,7 +159,7 @@ enum CleanRenderer {
             let lower = max(Int(event.startFrame), region.start), upper = min(Int(event.endFrame), region.end)
             guard upper > lower else { return nil }
             let shift = region.roomToneFrames - region.start
-            return SoundRemoval.Target(id: event.id, range: (lower + shift)..<(upper + shift))
+            return SoundRemoval.Target(id: event.id, range: (lower + shift)..<(upper + shift), isBreath: event.kind == "breath")
         }
         guard !targets.isEmpty else { return nil }
         // The Clean style has the voice split at hand (cached); the others

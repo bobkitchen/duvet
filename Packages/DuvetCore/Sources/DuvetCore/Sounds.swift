@@ -133,7 +133,14 @@ public enum SoundFinder {
             for g in groups where hits.filter({ $0.0.start >= g.start && $0.0.start < g.end }).count >= 2 {
                 let rough = max(bounds.lowerBound, Int(g.start * sampleRate))..<min(bounds.upperBound, Int(g.end * sampleRate))
                 guard rough.count > 0 else { continue }
-                let placed = place(samples, rough: rough, sampleRate: sampleRate, bounds: bounds, impulsive: kind.impulsive)
+                let placed: Range<Int>
+                if kind.key == "breath" {
+                    // Not found: no mark, rather than one on a word.
+                    guard let breath = BreathPlacer.place(samples, rough: rough, sampleRate: sampleRate, bounds: bounds) else { continue }
+                    placed = breath
+                } else {
+                    placed = place(samples, rough: rough, sampleRate: sampleRate, bounds: bounds, impulsive: kind.impulsive)
+                }
                 found.append(SoundEvent(
                     kind: kind.key, startFrame: Int64(placed.lowerBound), endFrame: Int64(placed.upperBound),
                     sampleRate: sampleRate, confidence: g.confidence, remove: false

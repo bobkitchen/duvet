@@ -13,7 +13,8 @@ public enum NaturalChain {
     /// Goes up when the same settings start to sound different, so copies
     /// made before are made again. 2: the boom cut follows the voice.
     /// 3: how far it goes does too. 4: short spikes no longer hold it down.
-    public static let version = 5
+    /// 5: click removal, and cuts before loudness. 6: breaths go completely.
+    public static let version = 6
 
     public struct Settings: Sendable, Equatable, Codable {
         public var highPassHz: Double = 80

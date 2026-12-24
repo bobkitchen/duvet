@@ -308,7 +308,7 @@ enum SelfTest {
                                             20 * log10(soundBefore / max(1e-9, soundAfter)),
                                             20 * log10(rms(voiceOnly) / max(1e-9, soundAfter))))
                     }
-                    let still = try SoundDetector.stillAudible(withSounds.soundsToRemove, cleaned: cleaned, start: region.start, sampleRate: rate)
+                    let still = try SoundDetector.stillAudible(withSounds.soundsToRemove, cleaned: cleaned, map: Cuts.Map(origin: Double(region.start) / rate, cuts: []), sampleRate: rate)
                     let names = withSounds.soundsToRemove.filter { still.contains($0.id) }.map(\.title)
                     lines.append("  STILL AUDIBLE: " + (names.isEmpty ? "none" : names.joined(separator: ", ")))
                     return lines

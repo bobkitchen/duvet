@@ -136,6 +136,28 @@ struct SoundTests {
         #expect(out[Int(3.0 * rate)] == take[Int(3.0 * rate)])
     }
 
+    /// A breath nearly as loud as a quiet voice still goes completely, and
+    /// the word after it stays.
+    @Test func aBreathGoesAndTheWordAfterItStays() {
+        let take = BreathPlacerTests.recording(breath: true)
+        let target = SoundRemoval.Target(id: UUID(), range: Int(1.6 * rate)..<Int(2.0 * rate), isBreath: true)
+        let (out, outcomes) = SoundRemoval.apply(take, original: take, targets: [target], voiceStart: 0,
+                                                 voiceMask: split(original: take, voice: take), sampleRate: rate)
+        #expect(outcomes.first?.method == .roomTone)
+        let breath = Int(1.65 * rate)..<Int(1.95 * rate), word = Int(2.15 * rate)..<Int(2.6 * rate)
+        #expect(20 * log10(rms(take, breath) / rms(out, breath)) > 20)
+        #expect(out[word] == take[word])
+    }
+
+    /// A mark from before breaths were placed exactly: the word isn't replaced.
+    @Test func aBreathMarkOnAWordNeverSilencesIt() {
+        let take = BreathPlacerTests.recording(breath: true)
+        let word = Int(2.15 * rate)..<Int(2.6 * rate)
+        let (out, _) = SoundRemoval.apply(take, original: take, targets: [SoundRemoval.Target(id: UUID(), range: word, isBreath: true)],
+                                          voiceStart: 0, voiceMask: split(original: take, voice: take), sampleRate: rate)
+        #expect(out == take)
+    }
+
     @Test func withoutTheSplitTheShareComesFromNoiseRemoval() {
         let v = voice()
         let b = burst(at: 2.0)
