@@ -387,9 +387,9 @@ final class RecorderModel {
             if let script {
                 Task { await checkScript(take, lines: script) }
             }
-            if let error = written.error {
+            if written.error != nil {
                 notice = Notice(title: "Recording stopped early",
-                                detail: "\(error.localizedDescription) What you recorded up to then is saved.")
+                                detail: "Duvet couldn\u{2019}t write any more to the disk, which may be full. What you recorded up to then is saved.")
             }
         } catch {
             fail(error)

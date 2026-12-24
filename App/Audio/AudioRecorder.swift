@@ -410,7 +410,10 @@ final class TakeWriter {
             do { try convert(with: converter, endOfStream: true) } catch { writeError = error }
         }
         file.close()
-        return WrittenTake(frames: framesWritten, error: writeError)
+        var frames = framesWritten
+        // The last of what was handed over may not have reached a full disk.
+        if writeError != nil { frames = min(frames, (try? AVAudioFile(forReading: url).length) ?? 0) }
+        return WrittenTake(frames: frames, error: writeError)
     }
 
     // MARK: Private
