@@ -1779,7 +1779,7 @@ final class RecorderModel {
         // Pressed again before it started: never mind.
         if waitingToPlay == take.id {
             cancelRendering()
-            return
+            if !isPlaying(take) { return }
         }
         if isPlaying(take) {
             player.stop()
