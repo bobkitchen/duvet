@@ -90,8 +90,8 @@ struct EditSection: View {
                 Spacer(minLength: 8)
                 Button("Tidy Up") { start() }
                     .buttonStyle(.flatProminent)
-                    .keyboardShortcut("t", modifiers: [.command, .shift])
-                    .help("Look for things to tidy (⇧⌘T)")
+                    .keyboardShortcut("u", modifiers: [.command, .shift])
+                    .help("Look for things to tidy (⇧⌘U)")
             }
         }
         .padding(14)
@@ -188,6 +188,8 @@ struct EditSection: View {
                             .foregroundStyle(Color.flatInk)
                     }
                     if requested { note(subline) }
+                    // Said here too, where it's all that shows.
+                    if !showsRemoved { StillAudible(take: take) }
                     problemNote
                 }
                 Spacer(minLength: 8)
@@ -226,7 +228,7 @@ struct EditSection: View {
     private var subline: String {
         var parts: [String] = []
         if !found.isEmpty {
-            parts.append("Tick the ones to remove, or remove them all. Click one to hear it and adjust its edges.")
+            parts.append("Tick the ones to remove, or remove them all. Click a cut to hear it and adjust its edges.")
         } else if removed.isEmpty {
             parts.append("Nothing stood out.")
         }
@@ -240,8 +242,8 @@ struct EditSection: View {
         Button(requested ? "Look Again" : "Tidy Up") { start() }
             .buttonStyle(.flatQuiet)
             .font(.system(size: 12, weight: .medium))
-            .keyboardShortcut("t", modifiers: [.command, .shift])
-            .help("Look through the recording again (⇧⌘T)")
+            .keyboardShortcut("u", modifiers: [.command, .shift])
+            .help("Look through the recording again (⇧⌘U)")
     }
 
     private func row(_ line: TidyLine) -> some View {

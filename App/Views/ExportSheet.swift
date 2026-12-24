@@ -24,7 +24,12 @@ struct ExportSheet: View {
             Text("Export \u{201C}\(take.name)\u{201D}").font(.flatTitle).foregroundStyle(Color.flatInk)
                 .lineLimit(1)
                 .padding(20)
-                .task { model.updateResult(for: take) }
+                .task {
+                    // Each export starts as the recording plays: a choice for
+                    // the last one must not change this one unnoticed.
+                    model.exportSettings.choices.loudness = nil
+                    model.updateResult(for: take)
+                }
 
             Hairline()
 
@@ -110,7 +115,7 @@ struct ExportSheet: View {
             LabeledRow("Loudness") {
                 FlatSegmentedPicker(
                     label: "Loudness",
-                    selection: Binding(get: { chosen }, set: { model.exportSettings.choices.loudness = $0 }),
+                    selection: Binding(get: { chosen }, set: { model.exportSettings.choices.loudness = $0 == model.options(for: take).loudness ? nil : $0 }),
                     options: CleanOptions.Loudness.allCases
                 ) { $0.title }
             }
@@ -125,8 +130,8 @@ struct ExportSheet: View {
     private var waitChoice: some View {
         TimelineView(.periodic(from: .now, by: 5)) { context in
             PartToggle(
-                title: "Wait for the better quality",
-                detail: "It\u{2019}s still being worked out\(timeLeft(context.date)). Turn this off to export the quick version now.",
+                title: "Wait for the finishing touches",
+                detail: "They take out the room echo, and are still being worked out\(timeLeft(context.date)). Turn this off to export without them now.",
                 isOn: $waitsForBest
             )
         }
@@ -144,7 +149,7 @@ struct ExportSheet: View {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text(waitsForBest && showsWaitChoice
-                     ? "Waiting for the better quality\(timeLeft(context.date))…"
+                     ? "Waiting for the finishing touches\(timeLeft(context.date))…"
                      : model.cleaning.contains(take.id) ? "Getting it ready…" : "Exporting…")
                     .font(.flatMeta).foregroundStyle(Color.flatInk2)
                     .fixedSize(horizontal: false, vertical: true)

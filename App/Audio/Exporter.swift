@@ -60,7 +60,17 @@ enum Exporter {
         var taken = Set((try? FileManager.default.contentsOfDirectory(atPath: job.folder.path)) ?? [])
         func target(_ part: ExportPart, ext: String) -> URL {
             let name = ExportNaming.fileName(takeName: job.takeName, part: part, fileExtension: ext)
-            let unique = ExportNaming.unique(name, existing: taken)
+            var unique = ExportNaming.unique(name, existing: taken)
+            func json(_ name: String) -> String { (name as NSString).deletingPathExtension + ".json" }
+            if job.settings.choices.settingsFile {
+                // The settings file takes the same name, so that must be free too.
+                var passed = taken
+                while taken.contains(where: { $0.caseInsensitiveCompare(json(unique)) == .orderedSame }) {
+                    passed.insert(unique)
+                    unique = ExportNaming.unique(name, existing: passed)
+                }
+                taken.insert(json(unique))
+            }
             taken.insert(unique)
             return job.folder.appendingPathComponent(unique)
         }

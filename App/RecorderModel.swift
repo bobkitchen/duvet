@@ -257,6 +257,12 @@ final class RecorderModel {
         player.stop()
 
         do {
+            guard hasSpaceToRecord else {
+                notice = Notice(title: "Not enough space to record",
+                                detail: "This Mac's disk is almost full. Free up some space, then press Record.")
+                updateEngineForIdle()
+                return
+            }
             let now = Date()
             let prepared = try store.prepareNewTake(at: now)
             if !recorder.isRunning { try startEngine() }
@@ -278,6 +284,8 @@ final class RecorderModel {
         }
 
         restartsThisTake = 0
+        takeInputUID = currentInputID.flatMap { id in devices.first { $0.id == id }?.uid }
+        lastSpaceCheck = .now
         let target = RoomTone.targetSeconds
         phase = .roomTone(secondsLeft: Int(target))
         countdownTask = Task { [weak self] in
@@ -307,6 +315,39 @@ final class RecorderModel {
         }
     }
 
+    /// The microphone the take started with.
+    @ObservationIgnored private var takeInputUID: String?
+    @ObservationIgnored private var lastSpaceCheck = Date.distantPast
+
+    /// Enough for a few minutes, so a take is saved properly before the disk
+    /// is quite full. An hour takes about 700 MB.
+    private static let spaceNeeded: Int64 = 100_000_000
+
+    /// False only when the disk is known to be almost full.
+    private var hasSpaceToRecord: Bool {
+        let values = try? store.folder.resolvingSymlinksInPath().deletingLastPathComponent().resourceValues(
+            forKeys: [.volumeAvailableCapacityKey, .volumeAvailableCapacityForImportantUsageKey])
+        let free = [values?.volumeAvailableCapacity.map(Int64.init), values?.volumeAvailableCapacityForImportantUsage].compactMap(\.self)
+        guard let most = free.max() else { return true }
+        return most > Self.spaceNeeded
+    }
+
+    /// Stops the take at once if it can't be written any more, or is about
+    /// to fill the disk, instead of listening on and keeping nothing.
+    private func checkStillWriting(_ sample: LevelSample) {
+        guard isTakeInProgress else { return }
+        if sample.writeFailed {
+            stopTake()
+        } else if Date.now.timeIntervalSince(lastSpaceCheck) > 5 {
+            lastSpaceCheck = .now
+            guard !hasSpaceToRecord else { return }
+            let keeps = phase == .recording
+            stopTake()
+            notice = Notice(title: "Recording stopped because the disk is almost full",
+                            detail: keeps ? "What you recorded up to then is saved. Free up some space to go on." : "Free up some space, then press Record.")
+        }
+    }
+
     private func stopTake() {
         countdownTask?.cancel()
         countdownTask = nil
@@ -321,7 +362,7 @@ final class RecorderModel {
 
         if case .roomTone = phase {
             // Stopped before speaking: nothing worth keeping.
-            _ = try? recorder.finishWriting()
+            recorder.finishWriting()
             try? FileManager.default.removeItem(at: pending.url)
             phase = .idle
             updateEngineForIdle()
@@ -329,8 +370,11 @@ final class RecorderModel {
         }
 
         phase = .idle
+        let written = recorder.finishWriting()
+        let frames = written.frames
         do {
-            let frames = try recorder.finishWriting()
+            // Whatever was recorded before a problem is kept like any other.
+            if frames == 0, let error = written.error { throw error }
             let rate = AudioRecorder.fileSampleRate
             let take = try store.add(
                 name: pending.name,
@@ -343,6 +387,10 @@ final class RecorderModel {
             if let script {
                 Task { await checkScript(take, lines: script) }
             }
+            if let error = written.error {
+                notice = Notice(title: "Recording stopped early",
+                                detail: "\(error.localizedDescription) What you recorded up to then is saved.")
+            }
         } catch {
             fail(error)
         }
@@ -352,11 +400,12 @@ final class RecorderModel {
 
     private func inputChangedUnderneath() {
         // A phone or Bluetooth mic often reconfigures just after it starts.
-        // If the microphone is still there, carry on with the same take.
+        // If the microphone is still there, carry on with the same take. Never
+        // with another one: the rest would sound different, without a word.
         if isTakeInProgress, restartsThisTake < 5 {
             restartsThisTake += 1
             refreshDevices()
-            let uid = usesSystemDefaultInput ? nil : selectedDeviceUID
+            let uid = takeInputUID
             let deviceID = uid.flatMap { uid in devices.first { $0.uid == uid }?.id }
             if uid == nil || deviceID != nil {
                 do {
@@ -418,6 +467,7 @@ final class RecorderModel {
             liveLevels.append(min(1, max(0, (db + 60) / 60)))
             if liveLevels.count > 4000 { liveLevels.removeFirst(liveLevels.count - 4000) }
         }
+        checkStillWriting(sample)
     }
 
     /// The take being recorded, as levels for the live waveform.
@@ -444,6 +494,9 @@ final class RecorderModel {
 
     // MARK: Takes
 
+    /// Once a launch, what's left of recordings deleted in Finder goes too.
+    @ObservationIgnored private var clearedLeftovers = false
+
     func reloadTakes() {
         do {
             // Leave out the file of a take still being recorded.
@@ -456,6 +509,15 @@ final class RecorderModel {
                 selectedTakeID = new.id
             } else if selectedTakeID.map({ id in !takes.contains { $0.id == id } }) ?? true {
                 selectedTakeID = takes.first?.id
+            }
+            if !clearedLeftovers {
+                clearedLeftovers = true
+                let ids = Set(takes.map(\.id))
+                Task.detached(priority: .background) {
+                    await TranscriptStore.forgetAll(except: ids)
+                    VoiceSplitter.forgetAll(except: ids)
+                    Self.clearTemporaryFiles()
+                }
             }
             let fileNames = Set(takes.map(\.fileName))
             if pendingOptions.keys.contains(where: { !fileNames.contains($0) }) {
@@ -1129,7 +1191,7 @@ final class RecorderModel {
         }.value
         preparedTakes.removeAll { $0.id == take.id }
         preparedTakes.append((take.id, prepared))
-        if preparedTakes.count > VoiceSplitter.keep { preparedTakes.removeFirst() }
+        preparedTakes.removeFirst(VoiceSplitter.excess(preparedTakes.map(\.prepared.totalFrames)))
         return prepared
     }
 
@@ -1239,10 +1301,14 @@ final class RecorderModel {
         do {
             let start = Double(take.contentStartFrame) / CleanRenderer.sampleRate
             let words = try await WordChecker.transcribe(store.url(for: take)).filter { $0.end > start }
-            let result = ScriptCheck.compare(lines: lines, heard: words.map(\.text))
-            let current = takes.first { $0.id == take.id } ?? take
+            let result = await Task.detached(priority: .userInitiated) {
+                ScriptCheck.compare(lines: lines, heard: words.map(\.text))
+            }.value
+            // Moved to the Trash meanwhile: nothing to save, and its Undo stays up.
+            guard let current = takes.first(where: { $0.id == take.id }) else { return }
             try store.setScriptCheck(current, to: result)
         } catch {
+            guard takes.contains(where: { $0.id == take.id }) else { return }
             fail(error)
         }
         reloadTakes()
@@ -1261,7 +1327,7 @@ final class RecorderModel {
             var found = try await Task.detached(priority: .utility) {
                 try SoundDetector.find(in: url, take: take)
             }.value
-            let current = takes.first { $0.id == take.id } ?? take
+            guard let current = takes.first(where: { $0.id == take.id }) else { return }
             for index in found.indices {
                 if let earlier = current.sounds?.first(where: { $0.kind == found[index].kind && abs($0.startSeconds - found[index].startSeconds) < 0.5 }) {
                     found[index].id = earlier.id
@@ -1270,6 +1336,7 @@ final class RecorderModel {
             }
             setSounds(found, for: current)
         } catch {
+            guard takes.contains(where: { $0.id == take.id }) else { return }
             fail(error)
         }
     }
@@ -1345,7 +1412,7 @@ final class RecorderModel {
             let start = Double(region.start) / rate, end = Double(region.end) / rate
             // With the same words taken out as in the cleaned copy, so only
             // what cleaning did counts as a difference.
-            let edited = try renderEdited(asCleaned(take), extra: nil, to: Self.temporaryURL("duvet-word-check")) { _ in (start, end) }
+            let edited = try await renderEdited(asCleaned(take), extra: nil, to: Self.temporaryURL("duvet-word-check")) { _ in (start, end) }
             defer { try? FileManager.default.removeItem(at: edited.url) }
             let result = try await WordChecker.check(
                 original: edited.url, startSeconds: 0, lengthSeconds: .infinity, cleaned: cleaned
@@ -1478,6 +1545,7 @@ final class RecorderModel {
         didSet {
             guard hears != oldValue else { return }
             removedTask?.cancel()
+            cancelRendering()
             guard let take = selectedTake, isPlaying(take) else { return }
             choseOriginal = false
             followTake(take, from: playingMap(of: take))
@@ -1488,25 +1556,31 @@ final class RecorderModel {
     /// `oldMap` is how the version still playing maps to the take.
     private func followTake(_ take: Take, from oldMap: Cuts.Map?) {
         guard let oldMap, isPlaying(take), !(player.playingID == take.id && choseOriginal) else { return }
-        do {
-            let id: UUID, url: URL, map: Cuts.Map
-            switch currentVersion(of: take) {
-            case .cleaned: (id, url, map) = (take.cleanedPlaybackID, cleanedURL(for: take), cleanedMap(for: take))
-            case .edited:
-                let edited = try editedCopy(of: take)
-                (id, url, map) = (take.editedPlaybackID, edited.url, edited.map)
-                editedPreviewMap = map
-            case .original: (id, url, map) = (take.id, store.url(for: take), Cuts.Map(origin: 0, cuts: []))
-            case .removed:
-                playRemoved(take, from: oldMap)
-                return
+        cancelRendering()
+        switch currentVersion(of: take) {
+        case .cleaned:
+            movePlayback(of: take, from: oldMap, to: take.cleanedPlaybackID, url: cleanedURL(for: take), map: cleanedMap(for: take))
+        case .edited:
+            withEditedCopy(of: take) { [self] edited in
+                guard isPlaying(take) else { return }
+                movePlayback(of: take, from: oldMap, to: take.editedPlaybackID, url: edited.url, map: edited.map)
             }
+        case .original:
+            movePlayback(of: take, from: oldMap, to: take.id, url: store.url(for: take), map: Cuts.Map(origin: 0, cuts: []))
+        case .removed:
+            playRemoved(take, from: oldMap)
+        }
+    }
+
+    private func movePlayback(of take: Take, from oldMap: Cuts.Map, to id: UUID, url: URL, map: Cuts.Map) {
+        do {
             // Trimmed off where it was playing: nothing left to go on from.
             guard keptRange(of: take).contains(oldMap.take(fromEdited: player.position)) else {
                 if player.playingID != take.id { player.stop() }
                 return
             }
             try player.swap(to: id, url: url) { map.edited(fromTake: oldMap.take(fromEdited: $0)) }
+            if id == take.editedPlaybackID { editedPreviewMap = map }
         } catch {
             fail(error)
         }
@@ -1568,6 +1642,17 @@ final class RecorderModel {
         }.value
     }
 
+    /// Sound written only to be played, left by a crash or a forced quit.
+    private nonisolated static func clearTemporaryFiles() {
+        let folder = FileManager.default.temporaryDirectory
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        for file in files where file.lastPathComponent.hasPrefix("duvet-") && file.pathExtension == "wav" {
+            // Another copy of the app may be playing a newer one.
+            let changed = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            if Date.now.timeIntervalSince(changed) > 24 * 3600 { try? FileManager.default.removeItem(at: file) }
+        }
+    }
+
     private static func temporaryURL(_ name: String) -> URL {
         FileManager.default.temporaryDirectory.appending(path: "\(name)-\(UUID().uuidString).wav")
     }
@@ -1576,8 +1661,9 @@ final class RecorderModel {
     /// the take's cuts taken out, and `removing` too if it isn't cut yet.
     /// Plays again from the start, or stops if already playing.
     func previewEdited(_ take: Take, around range: ClosedRange<Double>, removing extra: ClosedRange<Double>? = nil) {
+        let lead = take.hiddenLeadSeconds
         playEdited(take, id: take.editedPreviewID, extra: extra) { total in
-            (max(take.hiddenLeadSeconds, range.lowerBound - 1.5), min(total, range.upperBound + 1.5))
+            (max(lead, range.lowerBound - 1.5), min(total, range.upperBound + 1.5))
         }
     }
 
@@ -1597,29 +1683,73 @@ final class RecorderModel {
     /// Plays the whole edited take from `seconds` of the recording, or from
     /// its start.
     private func playEdited(_ take: Take, from seconds: Double?) {
-        do {
-            let edited = try editedCopy(of: take)
-            editedPreviewMap = edited.map
-            try player.play(id: take.editedPlaybackID, url: edited.url, from: seconds.map(edited.map.edited(fromTake:)) ?? 0)
-        } catch {
-            fail(error)
+        let before = player.changes
+        withEditedCopy(of: take) { [self] edited in
+            guard player.changes == before else { return }
+            do {
+                try player.play(id: take.editedPlaybackID, url: edited.url, from: seconds.map(edited.map.edited(fromTake:)) ?? 0)
+                editedPreviewMap = edited.map
+            } catch {
+                fail(error)
+            }
         }
     }
+
+    private typealias EditedCopy = (url: URL, map: Cuts.Map)
 
     /// The edited take last rendered for playing, kept until it changes so
     /// moving along the waveform is instant.
     @ObservationIgnored private var editedCopy: (take: UUID, trim: TakeTrim?, cuts: [TakeCut]?, url: URL, map: Cuts.Map)?
 
-    private func editedCopy(of take: Take) throws -> (url: URL, map: Cuts.Map) {
+    /// Making an edited copy to play: seconds, for a long recording.
+    @ObservationIgnored private var renderTask: Task<Void, Never>?
+    /// The take waiting for its edited copy, to play it.
+    @ObservationIgnored private var waitingToPlay: UUID?
+
+    private func cancelRendering() {
+        renderTask?.cancel()
+        renderTask = nil
+        waitingToPlay = nil
+    }
+
+    /// Calls `use` with the take as edited: at once if it's ready, otherwise
+    /// when it is, unless something else is played or changed before then.
+    private func withEditedCopy(of take: Take, _ use: @escaping (EditedCopy) -> Void) {
+        cancelRendering()
         if let copy = editedCopy, copy.take == take.id, copy.trim == take.trim, copy.cuts == take.cuts,
-           FileManager.default.fileExists(atPath: copy.url.path) { return (copy.url, copy.map) }
-        // A new file each time: the last one may still be playing.
-        if let old = editedCopy { try? FileManager.default.removeItem(at: old.url) }
-        let copy = try renderEdited(take, extra: nil, to: Self.temporaryURL("duvet-edited")) { total in
-            (self.keptStart(of: take, trim: take.trim), min(total, take.trim?.endSeconds ?? total))
+           FileManager.default.fileExists(atPath: copy.url.path) {
+            use((copy.url, copy.map))
+            return
         }
-        editedCopy = (take.id, take.trim, take.cuts, copy.url, copy.map)
-        return copy
+        waitingToPlay = take.id
+        let url = Self.temporaryURL("duvet-edited")
+        let start = keptStart(of: take, trim: take.trim)
+        renderTask = Task {
+            do {
+                let copy = try await renderEdited(take, extra: nil, to: url) { total in
+                    (start, min(total, take.trim?.endSeconds ?? total))
+                }
+                guard !Task.isCancelled else {
+                    try? FileManager.default.removeItem(at: url)
+                    return
+                }
+                waitingToPlay = nil
+                // A new file each time: the last one may still be playing.
+                dropEditedCopy()
+                editedCopy = (take.id, take.trim, take.cuts, copy.url, copy.map)
+                use(copy)
+            } catch {
+                try? FileManager.default.removeItem(at: url)
+                guard !Task.isCancelled else { return }
+                waitingToPlay = nil
+                fail(error)
+            }
+        }
+    }
+
+    private func dropEditedCopy() {
+        if let editedCopy { try? FileManager.default.removeItem(at: editedCopy.url) }
+        editedCopy = nil
     }
 
     // MARK: Playing a take
@@ -1646,6 +1776,11 @@ final class RecorderModel {
 
     /// Plays the take as it stands, or stops it.
     func toggleCurrentPlayback(_ take: Take) {
+        // Pressed again before it started: never mind.
+        if waitingToPlay == take.id {
+            cancelRendering()
+            return
+        }
         if isPlaying(take) {
             player.stop()
             return
@@ -1667,25 +1802,42 @@ final class RecorderModel {
     }
 
     private func playEdited(_ take: Take, id: UUID, extra: ClosedRange<Double>?,
-                            span: (_ total: Double) -> (Double, Double)) {
+                            span: @escaping @Sendable (_ total: Double) -> (Double, Double)) {
         if player.playingID == id {
             player.stop()
             return
         }
-        do {
-            let edited = try renderEdited(take, extra: extra, to: FileManager.default.temporaryDirectory.appending(path: "duvet-edited-preview.wav"), span: span)
-            editedPreviewMap = edited.map
-            try player.toggle(id: id, url: edited.url)
-        } catch {
-            fail(error)
+        cancelRendering()
+        let before = player.changes
+        let url = Self.temporaryURL("duvet-edited-preview")
+        renderTask = Task {
+            // Playing keeps the file open, so it can go once that has begun.
+            defer { try? FileManager.default.removeItem(at: url) }
+            do {
+                let edited = try await renderEdited(take, extra: extra, to: url, span: span)
+                guard !Task.isCancelled, player.changes == before else { return }
+                try player.toggle(id: id, url: edited.url)
+                editedPreviewMap = edited.map
+            } catch {
+                guard !Task.isCancelled else { return }
+                fail(error)
+            }
         }
     }
 
     /// Writes part of the recording with the take's cuts, and `extra`, taken out.
     private func renderEdited(_ take: Take, extra: ClosedRange<Double>?, to url: URL,
-                              span: (_ total: Double) -> (Double, Double)) throws -> (url: URL, map: Cuts.Map) {
+                              span: @escaping @Sendable (_ total: Double) -> (Double, Double)) async throws -> (url: URL, map: Cuts.Map) {
+        let source = store.url(for: take)
+        return try await Task.detached(priority: .userInitiated) {
+            try Self.renderEdited(take, source: source, extra: extra, to: url, span: span)
+        }.value
+    }
+
+    private nonisolated static func renderEdited(_ take: Take, source: URL, extra: ClosedRange<Double>?, to url: URL,
+                                                 span: (_ total: Double) -> (Double, Double)) throws -> (url: URL, map: Cuts.Map) {
         let rate = CleanRenderer.sampleRate
-        let samples = try CleanRenderer.readMono(store.url(for: take))
+        let samples = try CleanRenderer.readMono(source)
         let total = Double(samples.count) / rate
         let (from, to) = span(total)
         let lower = min(Int(from * rate), samples.count), upper = min(max(lower, Int(to * rate)), samples.count)
@@ -1716,13 +1868,16 @@ final class RecorderModel {
 
     /// Space bar: pauses or resumes the selected take, or starts it as it
     /// stands now.
-    func togglePlayPause() {
-        guard let take = selectedTake, !isTakeInProgress else { return }
+    /// Returns whether there was anything to play or pause.
+    @discardableResult
+    func togglePlayPause() -> Bool {
+        guard let take = selectedTake, !isTakeInProgress else { return false }
         if isPlaying(take) {
             if player.isPaused { player.resume() } else { player.pause() }
-            return
+            return true
         }
         toggleCurrentPlayback(take)
+        return true
     }
 
     /// Set while the recording plays because it was asked for, so clicking
@@ -1803,7 +1958,14 @@ final class RecorderModel {
             forgetUndo(for: take)
         } catch {
             fail(error)
+            reloadTakes()
+            return
         }
+        // Nothing of what was said stays behind outside the Trash.
+        preparedTakes.removeAll { $0.id == take.id }
+        if editedCopy?.take == take.id { dropEditedCopy() }
+        TranscriptStore.forget(take.id)
+        VoiceSplitter.forget(take.id)
         reloadTakes()
         notice = Notice(
             title: "Moved \u{201C}\(take.name)\u{201D} to the Trash",
@@ -1842,6 +2004,8 @@ final class RecorderModel {
     func finishForQuit() {
         if isTakeInProgress { stopTake() }
         player.stop()
+        cancelRendering()
+        dropEditedCopy()
         recorder.stop()
         levelTask?.cancel()
     }

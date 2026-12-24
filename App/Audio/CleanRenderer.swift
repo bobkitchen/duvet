@@ -31,17 +31,18 @@ enum CleanRenderer {
     /// its trim, so neither a trim nor a slider makes them run again.
     struct Prepared: Sendable {
         let source: URL
+        let takeID: UUID
         /// The whole take after its room tone.
         let region: TakeRegion
         let totalFrames: Int
         let chain: NaturalChain.Prepared
 
         /// True if the take is split, or can be in a moment.
-        var isSplit: Bool { chain.samples.map { VoiceSplitter.shared.isReady(for: $0) } ?? true }
+        var isSplit: Bool { chain.samples.map { VoiceSplitter.shared.isReady(for: $0, owner: takeID) } ?? true }
 
         /// Splits it for Best quality: a minute or more the first time.
         func split() throws {
-            if let samples = chain.samples { _ = try VoiceSplitter.shared.analysis(for: samples) }
+            if let samples = chain.samples { _ = try VoiceSplitter.shared.analysis(for: samples, owner: takeID) }
         }
     }
 
@@ -52,7 +53,7 @@ enum CleanRenderer {
         let region = whole.region(totalFrames: samples.count)
         guard region.voiceFrames > 0 else { throw RenderError.empty }
         let chain = NaturalChain.prepare(region.chainInput(samples), sampleRate: sampleRate, startFrame: region.roomToneFrames)
-        return Prepared(source: source, region: region, totalFrames: samples.count, chain: chain)
+        return Prepared(source: source, takeID: take.id, region: region, totalFrames: samples.count, chain: chain)
     }
 
     /// Cleans the take and writes `<baseName>.wav` in `folder`, with the
@@ -130,7 +131,7 @@ enum CleanRenderer {
         if options.style == .clean, !CleanModel.isInstalled, !prepared.isSplit { throw RenderError.modelMissing }
         var (cleaned, report) = try NaturalChain.render(
             prepared.chain, settings: settings, keep: prepared.keep(kept),
-            denoiser: VoiceSplitter.shared.denoiser(options: options),
+            denoiser: VoiceSplitter.shared.denoiser(options: options, owner: take.id),
             editor: soundEditor(take: take, region: prepared.region, style: options.style, outcomes: soundOutcomes)
         )
         if take.cuts != nil {
@@ -164,7 +165,7 @@ enum CleanRenderer {
         // judge the voice by what noise removal kept.
         let useSplit = style == .clean
         return { denoised, original, voiceStart in
-            let masks = useSplit ? try VoiceSplitter.shared.analysis(for: original).masks : nil
+            let masks = useSplit ? try VoiceSplitter.shared.analysis(for: original, owner: take.id).masks : nil
             let result = SoundRemoval.apply(
                 denoised, original: original, targets: targets, voiceStart: voiceStart, voiceMask: masks, sampleRate: sampleRate
             )
@@ -180,7 +181,7 @@ enum CleanRenderer {
         guard kept.voiceFrames > 0, let input = prepared.chain.samples else { throw RenderError.empty }
         let settings = options.chainSettings
         let left = settings.noiseReductionDB > 0
-            ? try VoiceSplitter.shared.denoiser(options: options)(input, settings.noiseReductionDB) : input
+            ? try VoiceSplitter.shared.denoiser(options: options, owner: take.id)(input, settings.noiseReductionDB) : input
         let gain = Float(pow(10, (options.loudness.lufs - prepared.chain.inputLUFS - prepared.chain.gainDB) / 20))
         let range = prepared.keep(kept)
         let start = prepared.region.roomToneFrames
@@ -201,7 +202,7 @@ enum CleanRenderer {
         // Best-quality renders); applied to the untouched take, its parts
         // add back up to it exactly.
         let input = prepared.region.chainInput(samples)
-        let masks = try VoiceSplitter.shared.analysis(for: chainInput).masks
+        let masks = try VoiceSplitter.shared.analysis(for: chainInput, owner: take.id).masks
         let parts = VoiceSplit.parts(of: input, masks: masks)
         let range = prepared.keep(kept), skip = prepared.region.roomToneFrames
         func voiceOnly(_ x: [Float]) -> [Float] {

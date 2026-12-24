@@ -119,27 +119,50 @@ final class TranscriptStore {
         runNext()
     }
 
-    /// Forgets a take's words, e.g. when it's deleted.
-    func forget(_ id: UUID) {
-        states[id] = nil
-        for engine in Engine.allCases { try? FileManager.default.removeItem(at: Self.file(for: id, engine: engine)) }
+    /// Where a take's file is now, or nil once it's gone. It may be renamed
+    /// or deleted while it waits its turn.
+    @ObservationIgnored var locate: ((UUID) -> URL?)?
+
+    /// Deletes a take's saved words, when the take is deleted. Undo has them
+    /// worked out again.
+    static func forget(_ id: UUID) {
+        for engine in Engine.allCases { try? FileManager.default.removeItem(at: file(for: id, engine: engine)) }
+    }
+
+    /// Deletes saved words whose take is gone, e.g. deleted in Finder.
+    static func forgetAll(except kept: Set<UUID>) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        for name in names {
+            guard let id = name.split(separator: ".").first.flatMap({ UUID(uuidString: String($0)) }), !kept.contains(id) else { continue }
+            forget(id)
+        }
     }
 
     private func runNext() {
         guard !running, !queue.isEmpty else { return }
         running = true
         let next = queue.removeFirst()
+        func current() -> URL? { locate.map { $0(next.id) } ?? next.url }
         Task {
-            if !parakeetFailed, let words = await parakeet(next.url) {
-                states[next.id] = .ready(words)
-                Self.write(words, for: next.id, engine: .parakeet)
-            } else if case .ready = states[next.id] {
-                // Keep Apple's words already shown.
-            } else if let words = try? await WordChecker.transcribe(next.url) {
-                states[next.id] = .ready(words)
-                Self.write(words, for: next.id, engine: .apple)
-            } else {
-                states[next.id] = .unavailable
+            var url = current()
+            var found: (words: [WordCheck.Word], engine: Engine)?
+            if let place = url, !parakeetFailed, let words = await parakeet(place) { found = (words, .parakeet) }
+            url = current()
+            if found == nil, let place = url {
+                if case .ready = states[next.id] {
+                    // Keep Apple's words already shown.
+                } else if let words = try? await WordChecker.transcribe(place) {
+                    found = (words, .apple)
+                } else {
+                    states[next.id] = .unavailable
+                }
+            }
+            if current() == nil {
+                // Deleted meanwhile: its words aren't kept either.
+                states[next.id] = nil
+            } else if let found {
+                states[next.id] = .ready(WordCheck.splittingNumbers(found.words))
+                Self.write(found.words, for: next.id, engine: found.engine)
             }
             running = false
             runNext()
@@ -150,15 +173,18 @@ final class TranscriptStore {
         if !ParakeetTranscriber.isDownloaded { preparing = 0 }
         defer { preparing = nil }
         do {
-            return try await ParakeetTranscriber.shared.transcribe(url) { fraction in
-                Task { @MainActor [weak self] in
+            try await ParakeetTranscriber.shared.load { [weak self] fraction in
+                Task { @MainActor in
                     if self?.preparing != nil { self?.preparing = fraction }
                 }
             }
         } catch {
+            // Can't be had now, e.g. offline. Not tried again until relaunch.
             parakeetFailed = true
             return nil
         }
+        // One file it can't read (empty, or too short) says nothing about the rest.
+        return try? await ParakeetTranscriber.shared.transcribe(url)
     }
 
     /// Which transcriber made a take's saved words.

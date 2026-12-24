@@ -208,7 +208,7 @@ final class AssistantTools {
             ["action": ["type": "string", "enum": ["start", "stop"]]], required: ["action"]),
             arguments: RecordArguments.self) { [self] args, context in
             await hub.identify(connectionID, as: context.clientInfo?.name)
-            return try await json(record(args.action))
+            return try await json(record(args.action, by: connectionID))
         }
 
         await server.addTool(tool("rename_take", "Rename a recording", "Renames a recording and its files.",
@@ -763,7 +763,7 @@ final class AssistantTools {
         }
         let numbers = args.sounds ?? Array(1...sounds.count)
         for number in numbers {
-            guard sounds.indices.contains(number - 1) else {
+            guard (1...sounds.count).contains(number) else {
                 throw ToolError.message("There's no sound \(number); “\(take.name)” has \(sounds.count).")
             }
         }
@@ -821,9 +821,11 @@ final class AssistantTools {
         return Done(done: "Stopped.", take: nil)
     }
 
-    func record(_ action: String) async throws -> Done {
+    func record(_ action: String, by connection: UUID? = nil) async throws -> Done {
         switch action {
         case "start":
+            guard !model.isTakeInProgress else { throw ToolError.message("A recording is already being made.") }
+            guard await hub.confirmRecording(by: connection) else { throw ToolError.message("The person chose not to record.") }
             guard !model.isTakeInProgress else { throw ToolError.message("A recording is already being made.") }
             await model.recordButtonPressed()
             if let message = model.errorMessage, !model.isTakeInProgress { throw ToolError.message(message) }
@@ -851,6 +853,8 @@ final class AssistantTools {
         let take = try resolve(args.take)
         let saved = model.exportSettings
         defer { model.exportSettings = saved }
+        // As it plays, whatever the last export was set to.
+        model.exportSettings.choices.loudness = nil
         if let preset = args.preset { model.exportSettings.preset = preset }
         if let format = args.format {
             if args.preset == nil { model.exportSettings.preset = format == .m4a ? .send : .editor }

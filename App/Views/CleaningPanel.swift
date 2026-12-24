@@ -182,40 +182,6 @@ struct SectionHeader<Accessory: View>: View {
     }
 }
 
-/// A labelled choice: the name, a plain line about what it changes, then
-/// the control on its own line so every option stays visible.
-struct Setting<Control: View>: View {
-    let title: String
-    let detail: String
-    let help: String
-    @ViewBuilder let control: Control
-
-    init(_ title: String, detail: String, help: String, @ViewBuilder control: () -> Control) {
-        self.title = title
-        self.detail = detail
-        self.help = help
-        self.control = control()
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .font(.flatLabel)
-                    .foregroundStyle(Color.flatInk)
-                Text(detail)
-                    .font(.flatMeta)
-                    .foregroundStyle(Color.flatInk2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            control
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 10)
-        .help(help)
-    }
-}
-
 /// Under the page: how the take stands, hearing it with or
 /// without the changes, and exporting it. The cleaned copy keeps itself up
 /// to date, so there's nothing to apply.
@@ -308,20 +274,20 @@ private struct ResultStatus: View {
 
     private func parts(now: Date) -> (String, String?, Color) {
         if let problem = model.resultProblem[take.id] {
-            return (model.isCleaned(take) ? "Playing the quick version" : "Couldn't clean this recording", problem, .flatWarn)
+            return (model.isCleaned(take) ? "Couldn\u{2019}t finish the cleaning" : "Couldn't clean this recording", problem, .flatWarn)
         }
         guard model.isCleaned(take) else { return ("Getting it ready…", nil, .flatInk3.opacity(0.6)) }
         if let change = model.changeUnderWay(for: take) { return ("Updating", "\(change.title)…", .flatInk3.opacity(0.6)) }
         if model.cleaning.contains(take.id) {
-            return ("Updating", model.cleanedByOlderVersion(take) ? "using this version's better sound…" : "the sound…", .flatInk3.opacity(0.6))
+            return ("Updating", model.cleanedByOlderVersion(take) ? "with this version\u{2019}s improved cleaning…" : "the sound…", .flatInk3.opacity(0.6))
         }
         if let change = model.lastChange[take.id], let outcome = model.outcome(of: change, for: take),
            !model.checkingWords.contains(take.id), model.wordCheck(for: take) == nil {
-            let wait = model.improving[take.id] == nil ? "" : ". Better quality \(Self.wait(model.improveSecondsLeft(take, now: now)))"
+            let wait = model.improving[take.id] == nil ? "" : ". Finishing touches \(Self.wait(model.improveSecondsLeft(take, now: now)))"
             return (change.title, isMissed ? "\(outcome). You're hearing Original" : outcome + wait, .flatGood)
         }
         if model.improving[take.id] != nil {
-            return ("Ready to play", "better quality \(Self.wait(model.improveSecondsLeft(take, now: now)))", .flatGood)
+            return ("Ready to play", "finishing touches \(Self.wait(model.improveSecondsLeft(take, now: now)))", .flatGood)
         }
         if model.checkingWords.contains(take.id) { return ("Ready", "checking the words…", .flatGood) }
         if let check = model.wordCheck(for: take), check.differences.isEmpty { return ("Ready", "words match the original", .flatGood) }

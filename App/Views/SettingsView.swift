@@ -151,7 +151,7 @@ struct AssistantSettings: View {
                 Toggle(isOn: $hub.isEnabled) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Let apps control Duvet").font(.flatLabel).foregroundStyle(Color.flatInk)
-                        SettingsNote("For Claude, and any other app that speaks MCP. ChatGPT only reads words, so this doesn't affect it.")
+                        SettingsNote("For Claude, and any other app that speaks MCP. They can open and listen to your recordings. ChatGPT only reads words, so this doesn't affect it.")
                     }
                 }
                 .toggleStyle(.flatSwitch)
@@ -204,10 +204,14 @@ private struct ClaudeSection: View {
 
     var body: some View {
         SettingsSection("Claude") {
-            SettingsNote("Works Duvet for you. Ask Claude to clean, trim or export a recording, and it uses the same controls you do.")
+            SettingsNote("Works Duvet for you. Ask Claude to clean, trim or export a recording, and it uses the same controls you do. To do that, Claude can get a recording\u{2019}s sound, its words, and pictures of Duvet\u{2019}s window. It asks you before it records.")
             if !hub.isEnabled {
-                ConnectionRow(.off, "Off, because apps can't control Duvet.") {
-                    Button("Turn On") { hub.isEnabled = true }.buttonStyle(.flat)
+                if hub.claudeLastConnected == nil {
+                    ConnectionRow(.off, "Not connected") { connect("Connect to Claude") }
+                } else {
+                    ConnectionRow(.off, "Off, because apps can't control Duvet.") {
+                        Button("Turn On") { hub.isEnabled = true }.buttonStyle(.flat)
+                    }
                 }
             } else if let error = hub.listenerError {
                 ConnectionRow(.warning, error) {}

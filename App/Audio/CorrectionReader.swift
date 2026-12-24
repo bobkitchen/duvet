@@ -67,9 +67,6 @@ enum CorrectionReader {
                 await ChatGPTAccount.shared.report(nil)
                 let kept = EditSuggestions.corrections(from: quotes, in: words)
                 log.notice("ChatGPT read \(words.count, privacy: .public) words: \(quotes.count, privacy: .public) suggested, \(kept.count, privacy: .public) kept")
-                for q in quotes {
-                    log.notice("ChatGPT quote: mistake «\(q.mistake, privacy: .public)» correction «\(q.correction, privacy: .public)»")
-                }
                 return kept
             } catch {
                 log.error("ChatGPT failed: \(String(describing: error), privacy: .public)")
@@ -99,7 +96,7 @@ enum CorrectionReader {
                 let session = LanguageModelSession(instructions: instructions)
                 guard let response = try? await session.respond(
                     to: "Transcript:\n\(text)", generating: Findings.self,
-                    options: GenerationOptions(sampling: .greedy)
+                    options: GenerationOptions(samplingMode: .greedy)
                 ) else { return [] }
                 return response.content.corrections.map {
                     EditSuggestions.Quote(mistake: $0.mistake, correction: $0.correction, reason: $0.reason)

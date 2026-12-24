@@ -42,13 +42,19 @@ struct RecorderPill: View {
     /// a slot that's always there so nothing shifts.
     private var timer: some View {
         HStack(spacing: 5) {
-            Circle()
-                .fill(Color.flatRecord)
-                .frame(width: 6, height: 6)
-                .opacity(isRecording ? 1 : 0)
-                .phaseAnimator([1.0, 0.25]) { dot, phase in
-                    dot.opacity(isRecording ? phase : 0)
-                } animation: { _ in .easeInOut(duration: 0.6) }
+            Group {
+                // Only while recording: it would keep the app busy unseen.
+                if isRecording {
+                    Circle()
+                        .fill(Color.flatRecord)
+                        .phaseAnimator([1.0, 0.25]) { dot, phase in
+                            dot.opacity(phase)
+                        } animation: { _ in .easeInOut(duration: 0.6) }
+                } else {
+                    Color.clear
+                }
+            }
+            .frame(width: 6, height: 6)
             Group {
                 if case .roomTone(let left) = model.phase {
                     Text("\(left)")

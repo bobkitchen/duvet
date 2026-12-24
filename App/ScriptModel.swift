@@ -107,19 +107,28 @@ final class ScriptModel {
     func startListening(recorder: AudioRecorder) async {
         resetFollower()
         status = .preparing
+        listening += 1
+        let mine = listening
         do {
             let transcriber = try await LiveTranscriber.start { [weak self] finished, tentative in
                 self?.heard(finished: finished, tentative: tentative)
             }
+            // The recording may have ended while this was getting ready.
+            guard mine == listening else { return await transcriber.cancel() }
             self.transcriber = transcriber
             recorder.setSpeechListener { transcriber.feed($0) }
             status = .listening
         } catch {
+            guard mine == listening else { return }
             status = .failed(error.localizedDescription)
         }
     }
 
+    /// Counts starts and stops, so a start that finishes late knows it's over.
+    @ObservationIgnored private var listening = 0
+
     func stopListening(recorder: AudioRecorder) async {
+        listening += 1
         recorder.setSpeechListener(nil)
         guard let transcriber else { if case .preparing = status { status = .idle }; return }
         self.transcriber = nil

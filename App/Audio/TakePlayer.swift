@@ -19,6 +19,10 @@ final class TakePlayer: NSObject, AVAudioPlayerDelegate {
         didSet { player?.currentDevice = outputDeviceUID }
     }
 
+    /// Goes up whenever something is played, moved or stopped, so a sound
+    /// that took a moment to get ready can tell it's no longer wanted.
+    @ObservationIgnored private(set) var changes = 0
+
     /// Plays `url` from `start` seconds, or stops it if `id` is playing.
     func toggle(id: UUID, url: URL, startingAt start: Double = 0) throws {
         if playingID == id {
@@ -41,6 +45,7 @@ final class TakePlayer: NSObject, AVAudioPlayerDelegate {
     /// Plays `url` from `start` seconds. If `id` is already playing, it only
     /// moves there.
     func play(id: UUID, url: URL, from start: Double) throws {
+        changes += 1
         if playingID != id || player == nil {
             stop()
             try toggle(id: id, url: url)
@@ -133,6 +138,7 @@ final class TakePlayer: NSObject, AVAudioPlayerDelegate {
     @ObservationIgnored private var stopTask: Task<Void, Never>?
 
     func stop() {
+        changes += 1
         stopTask?.cancel()
         stopTask = nil
         ticker?.cancel()

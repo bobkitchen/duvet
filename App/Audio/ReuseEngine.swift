@@ -451,6 +451,9 @@ final class ReuseEngine: @unchecked Sendable {
         (s.o, s.oData) = try tensor([nl, H], .float16)
         (s.amp, s.ampData) = try tensor([T, F], .float32, shared: true)
         (s.pha, s.phaData) = try tensor([T, F], .float32, shared: true)
+        // Hundreds of MB each: keep the longest, which all but short sounds
+        // use, and the latest.
+        while shapes.count >= 2, let shortest = shapes.keys.min() { shapes[shortest] = nil }
         shapes[T * 100_000 + F] = s
         return s
     }

@@ -200,7 +200,7 @@ private struct TakeRow: View {
     private var notes: [String] {
         var parts: [String] = []
         if model.improving[take.id] != nil {
-            parts.append("Improving")
+            parts.append("Finishing touches…")
         } else if !model.isCleaned(take) {
             parts.append(isCleaning ? "Getting ready…" : "Original only")
         }

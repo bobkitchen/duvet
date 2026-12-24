@@ -10,7 +10,7 @@ Status: early. The recorder (M1) works, and every recording is cleaned by itself
 - **Clean** with one button. A filter chain fixes the boom and evens out the level, and a small on-device AI model removes background noise.
 - **Stay simple.** Five controls: two sliders, Tidy Up, Original/Result and Export. The rest is automatic. There is nothing to apply: what you hear is what you export.
 - **Keep your words.** Your voice is cleaned, never rebuilt, and a word check flags anything that changed.
-- **Run offline.** Everything happens on your Mac.
+- **Stay on your Mac.** Recording, cleaning and Tidy Up all run on your Mac. The cleaning and speech models are downloaded once. Nothing you record leaves it unless you choose to connect Claude, which can listen to recordings, or ChatGPT, which gets a recording's words but never its sound.
 
 ## Built from open parts
 

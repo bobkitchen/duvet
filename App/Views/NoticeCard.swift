@@ -40,7 +40,7 @@ struct NoticeStack: View {
                     title: notice.title,
                     detail: notice.detail,
                     actionTitle: notice.actionTitle,
-                    action: notice.action.map { act in { model.notice = nil; act() } },
+                    action: notice.action.map { act in { @MainActor @Sendable in model.notice = nil; act() } },
                     closeHelp: "Close",
                     onClose: { model.notice = nil },
                     hidesAfter: notice.kind == .info ? 12 : nil
@@ -53,6 +53,12 @@ struct NoticeStack: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 60)
         .animation(.easeOut(duration: 0.2), value: model.notice)
+        // Read out for people who can't see it appear, though never into a
+        // recording.
+        .onChange(of: model.notice, initial: true) { _, notice in
+            guard let notice, !model.isTakeInProgress else { return }
+            AccessibilityNotification.Announcement([notice.title, notice.detail].compactMap(\.self).joined(separator: ". ")).post()
+        }
     }
 }
 
