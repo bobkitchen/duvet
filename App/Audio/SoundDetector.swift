@@ -54,19 +54,22 @@ enum SoundDetector {
     }
 
     /// The removed sounds the classifier still hears in a cleaned copy.
-    /// `cleaned` starts at frame `start` of the take's file.
-    static func stillAudible(_ removed: [SoundEvent], cleaned: [Float], start: Int, sampleRate: Double) throws -> [UUID] {
+    /// `map` says where moments of the take are in that copy, as edits
+    /// before a sound move it.
+    static func stillAudible(_ removed: [SoundEvent], cleaned: [Float], map: Cuts.Map, sampleRate: Double) throws -> [UUID] {
         guard !removed.isEmpty else { return [] }
         let found = try windows(cleaned, sampleRate: sampleRate)
-        let offset = Double(start) / sampleRate
         return removed.filter { event in
+            let start = map.edited(fromTake: event.startSeconds), end = map.edited(fromTake: event.endSeconds)
+            // Cut out altogether.
+            guard end > start else { return false }
             guard let kind = SoundCatalog.kind(key: event.kind) else { return false }
             let classes = Set(kind.classes)
             return found.contains { window in
-                let from = window.start + offset, to = from + window.duration
+                let from = window.start, to = from + window.duration
                 // The window has to hold most of the sound to count.
-                let overlap = min(to, event.endSeconds) - max(from, event.startSeconds)
-                guard overlap >= min(0.5 * (event.endSeconds - event.startSeconds), 0.3) else { return false }
+                let overlap = min(to, end) - max(from, start)
+                guard overlap >= min(0.5 * (end - start), 0.3) else { return false }
                 return window.confidences.contains { classes.contains($0.key) && $0.value >= kind.threshold }
             }
         }.map(\.id)

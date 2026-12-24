@@ -30,10 +30,12 @@ public enum SoundRemoval {
     public struct Target: Sendable, Equatable {
         public var id: UUID
         public var range: Range<Int>
+        public var isBreath: Bool
 
-        public init(id: UUID, range: Range<Int>) {
+        public init(id: UUID, range: Range<Int>, isBreath: Bool = false) {
             self.id = id
             self.range = range
+            self.isBreath = isBreath
         }
     }
 
@@ -105,6 +107,18 @@ public enum SoundRemoval {
         for target in ordered {
             let range = max(voiceStart, target.range.lowerBound - pad)..<min(denoised.count, target.range.upperBound + pad)
             guard range.count > 0 else { continue }
+            // A breath can be as loud as a quiet voice, so its loudness says
+            // nothing. What counts is that it's all air: then it goes, up to
+            // the edges of the words beside it. If it isn't, the mark is on a
+            // word, which is left as it is.
+            if target.isBreath {
+                if let air = BreathPlacer.air(in: original, target.range, sampleRate: sampleRate)?.clamped(to: range), !air.isEmpty {
+                    fills.append((target.id, air))
+                } else {
+                    outcomes.append(Outcome(id: target.id, method: .reduced, reductionDB: 0))
+                }
+                continue
+            }
             let span = frameSpan(range)
             // Room tone only where there's no voice at all, so no part of a
             // word is ever replaced.
@@ -180,7 +194,9 @@ public enum SoundRemoval {
                     }
                     changedFrames.insert(t)
                 }
-                let reduction = afterPower > 0 ? 10 * log10(beforePower / afterPower) : reductionDB
+                // Nothing stood out from the voice: nothing was turned down.
+                let reduction = beforePower <= 0 ? 0
+                    : afterPower > 0 ? 10 * log10(beforePower / afterPower) : reductionDB
                 outcomes.append(Outcome(id: target.id, method: .reduced, reductionDB: reduction))
             }
         }

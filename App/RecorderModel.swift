@@ -518,6 +518,7 @@ final class RecorderModel {
                     VoiceSplitter.forgetAll(except: ids)
                     Self.clearTemporaryFiles()
                 }
+                Task { await correctBreaths() }
             }
             let fileNames = Set(takes.map(\.fileName))
             if pendingOptions.keys.contains(where: { !fileNames.contains($0) }) {
@@ -1330,8 +1331,12 @@ final class RecorderModel {
             guard let current = takes.first(where: { $0.id == take.id }) else { return }
             for index in found.indices {
                 if let earlier = current.sounds?.first(where: { $0.kind == found[index].kind && abs($0.startSeconds - found[index].startSeconds) < 0.5 }) {
-                    found[index].id = earlier.id
                     found[index].remove = earlier.remove
+                    // One that moved is a change: the result is made again.
+                    if abs(earlier.startSeconds - found[index].startSeconds) < 0.02,
+                       abs(earlier.endSeconds - found[index].endSeconds) < 0.02 {
+                        found[index].id = earlier.id
+                    }
                 }
             }
             setSounds(found, for: current)
@@ -1339,6 +1344,17 @@ final class RecorderModel {
             guard takes.contains(where: { $0.id == take.id }) else { return }
             fail(error)
         }
+    }
+
+    /// Before build 11, a breath was often marked on the word after it, and
+    /// removing it damaged the word. Looks again, once, where any is marked.
+    private func correctBreaths() async {
+        let key = "breathsPlacedAgain"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        for take in takes where take.sounds?.contains(where: { $0.kind == "breath" }) == true {
+            await findSounds(take)
+        }
+        UserDefaults.standard.set(true, forKey: key)
     }
 
     func setSounds(_ sounds: [SoundEvent]?, for take: Take) {
