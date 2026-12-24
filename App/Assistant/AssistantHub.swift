@@ -209,8 +209,10 @@ final class AssistantHub {
         let alert = NSAlert()
         alert.messageText = "“\(name)” wants to record with your microphone"
         alert.informativeText = "Duvet will start a new recording. The app can then listen to it."
-        alert.addButton(withTitle: "Record")
+        // The first button answers to Return. It's the safe one: this can come
+        // to the front while the person is typing somewhere else.
         alert.addButton(withTitle: "Don’t Record")
+        alert.addButton(withTitle: "Record")
         alert.showsSuppressionButton = true
         alert.suppressionButton?.title = "Don’t ask again until Duvet quits"
         NSApp.activate()
@@ -220,7 +222,7 @@ final class AssistantHub {
         } else {
             answer = alert.runModal()
         }
-        guard answer == .alertFirstButtonReturn else { return false }
+        guard answer == .alertSecondButtonReturn else { return false }
         if alert.suppressionButton?.state == .on { mayRecord = true }
         return true
     }
