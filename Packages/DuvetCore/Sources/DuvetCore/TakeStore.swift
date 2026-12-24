@@ -36,27 +36,36 @@ public struct TakeStore: Sendable {
 
     // MARK: Listing
 
-    /// All takes, newest first. Brings the index up to date with the folder.
-    public func list() throws -> [Take] {
+    /// All takes, newest first. Brings the index up to date with the folder,
+    /// fills in lengths that aren't known, and puts right a recording cut
+    /// short by a crash. `recording` is the file being recorded now, if any:
+    /// it's left alone.
+    public func list(recording: URL? = nil) throws -> [Take] {
         try ensureFolderExists()
-        var index = try loadIndex()
+        var (index, changed) = try loadIndex()
         let fileNames = try audioFileNames()
-        var changed = false
 
         var takes: [Take] = []
         for fileName in fileNames {
-            if let take = index[fileName] {
-                takes.append(take)
+            var take: Take
+            if let known = index[fileName] {
+                take = known
             } else {
-                let take = Take(
+                let created = creationDate(of: fileName) ?? Date()
+                take = Take(
+                    id: TakeIndex.stableID(fileName: fileName, createdAt: created),
                     name: (fileName as NSString).deletingPathExtension,
                     fileName: fileName,
-                    createdAt: creationDate(of: fileName) ?? Date()
+                    createdAt: created
                 )
-                index[fileName] = take
-                takes.append(take)
                 changed = true
             }
+            if (take.duration ?? 0) <= 0, fileName != recording?.lastPathComponent, let duration = length(of: fileName) {
+                take.duration = duration
+                changed = true
+            }
+            index[fileName] = take
+            takes.append(take)
         }
 
         let present = Set(fileNames)
@@ -64,7 +73,8 @@ public struct TakeStore: Sendable {
             index.removeValue(forKey: key)
             changed = true
         }
-        if changed { try saveIndex(index) }
+        // A full disk must never hide recordings: it's saved next time.
+        if changed { try? saveIndex(index) }
 
         return takes.sorted { $0.createdAt > $1.createdAt }
     }
@@ -98,7 +108,7 @@ public struct TakeStore: Sendable {
         roomTone: RoomTone?,
         importedFrom: String? = nil
     ) throws -> Take {
-        var index = try loadIndex()
+        var index = try loadIndex().takes
         let take = Take(
             name: name,
             fileName: url.lastPathComponent,
@@ -117,7 +127,7 @@ public struct TakeStore: Sendable {
     /// Sets or clears (nil) a take's trim. The file is untouched.
     @discardableResult
     public func setTrim(_ take: Take, to trim: TakeTrim?) throws -> Take {
-        var index = try loadIndex()
+        var index = try loadIndex().takes
         guard var current = index[take.fileName] else { throw StoreError.takeNotFound }
         current.trim = trim
         index[current.fileName] = current
@@ -128,7 +138,7 @@ public struct TakeStore: Sendable {
     /// Sets a take's cuts (nil or empty for none). The file is untouched.
     @discardableResult
     public func setCuts(_ take: Take, to cuts: [TakeCut]?) throws -> Take {
-        var index = try loadIndex()
+        var index = try loadIndex().takes
         guard var current = index[take.fileName] else { throw StoreError.takeNotFound }
         current.cuts = (cuts?.isEmpty ?? true) ? nil : cuts?.sorted { $0.startFrame < $1.startFrame }
         index[current.fileName] = current
@@ -139,7 +149,7 @@ public struct TakeStore: Sendable {
     /// Saves which suggested cuts the person chose to keep.
     @discardableResult
     public func setKeptSuggestions(_ take: Take, to ids: [String]?) throws -> Take {
-        var index = try loadIndex()
+        var index = try loadIndex().takes
         guard var current = index[take.fileName] else { throw StoreError.takeNotFound }
         current.keptSuggestions = (ids?.isEmpty ?? true) ? nil : ids
         index[current.fileName] = current
@@ -150,7 +160,7 @@ public struct TakeStore: Sendable {
     /// Saves the sounds found in a take and their Keep/Remove choices.
     @discardableResult
     public func setSounds(_ take: Take, to sounds: [SoundEvent]?) throws -> Take {
-        var index = try loadIndex()
+        var index = try loadIndex().takes
         guard var current = index[take.fileName] else { throw StoreError.takeNotFound }
         current.sounds = sounds
         index[current.fileName] = current
@@ -161,7 +171,7 @@ public struct TakeStore: Sendable {
     /// Saves how a take compared with its script.
     @discardableResult
     public func setScriptCheck(_ take: Take, to check: ScriptCheck.Result?) throws -> Take {
-        var index = try loadIndex()
+        var index = try loadIndex().takes
         guard var current = index[take.fileName] else { throw StoreError.takeNotFound }
         current.scriptCheck = check
         index[current.fileName] = current
@@ -176,7 +186,7 @@ public struct TakeStore: Sendable {
     @discardableResult
     public func rename(_ take: Take, to rawName: String) throws -> Take {
         guard let name = TakeNaming.sanitize(rawName) else { throw StoreError.invalidName }
-        var index = try loadIndex()
+        var index = try loadIndex().takes
         guard var current = index[take.fileName] else { throw StoreError.takeNotFound }
         if current.name == name { return current }
 
@@ -202,7 +212,7 @@ public struct TakeStore: Sendable {
     /// Puts a deleted take back in the list, with everything known about it,
     /// once its file is back in the folder (Undo after Move to Trash).
     public func restore(_ take: Take) throws {
-        var index = try loadIndex()
+        var index = try loadIndex().takes
         index[take.fileName] = take
         try saveIndex(index)
     }
@@ -214,7 +224,7 @@ public struct TakeStore: Sendable {
         if FileManager.default.fileExists(atPath: fileURL.path) {
             try discard(fileURL)
         }
-        var index = try loadIndex()
+        var index = try loadIndex().takes
         index.removeValue(forKey: take.fileName)
         try saveIndex(index)
     }
@@ -250,18 +260,52 @@ public struct TakeStore: Sendable {
         return candidate
     }
 
-    private func loadIndex() throws -> [String: Take] {
-        guard FileManager.default.fileExists(atPath: indexURL.path) else { return [:] }
+    /// The saved details, and whether some couldn't be read. If so, the file
+    /// is copied aside first, as it's about to be saved over.
+    private func loadIndex() throws -> (takes: [String: Take], damaged: Bool) {
+        guard FileManager.default.fileExists(atPath: indexURL.path) else { return ([:], false) }
         let data = try Data(contentsOf: indexURL)
-        guard !data.isEmpty else { return [:] }
-        do {
-            let takes = try Self.decoder.decode([Take].self, from: data)
-            return Dictionary(takes.map { ($0.fileName, $0) }, uniquingKeysWith: { first, _ in first })
-        } catch {
-            // A damaged index must never hide recordings: start again from the files.
-            return [:]
+        guard !data.isEmpty else { return ([:], false) }
+        // A damaged index must never hide recordings: what can't be read is
+        // started again from the files.
+        let index = try? Self.decoder.decode(TakeIndex.self, from: data)
+        let damaged = index?.isDamaged ?? true
+        if damaged { keepDamaged(data) }
+        return (Dictionary((index?.takes ?? []).map { ($0.fileName, $0) }, uniquingKeysWith: { first, _ in first }), damaged)
+    }
+
+    /// Copies an index that can't all be read to `.voiceover-takes.damaged.json`
+    /// (or "… 2", "… 3"), never over an earlier one, unless it's there already.
+    private func keepDamaged(_ data: Data) {
+        let base = (Self.indexFileName as NSString).deletingPathExtension + ".damaged"
+        for number in 1...20 {
+            let url = folder.appendingPathComponent(number == 1 ? "\(base).json" : "\(base) \(number).json")
+            if FileManager.default.fileExists(atPath: url.path) {
+                if (try? Data(contentsOf: url)) == data { return }
+                continue
+            }
+            try? data.write(to: url, options: .atomic)
+            return
         }
     }
+
+    /// How long the file is, in seconds; first putting right a header left
+    /// unfinished by a crash, unless the file was written to just now (it
+    /// may be being recorded, by another copy of the app). Nil if unknown.
+    private func length(of fileName: String) -> Double? {
+        let url = folder.appendingPathComponent(fileName)
+        guard let header = WAVRepair.header(of: url) else { return nil }
+        let end = header.dataStart + header.dataSize
+        if header.dataSize > 0, end <= header.fileSize, header.riffSize + 8 >= end { return header.duration }
+        // Unfinished, or still being written or copied in.
+        let written = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+        guard let written, abs(written.timeIntervalSinceNow) > Self.settledSeconds else { return nil }
+        let repaired = WAVRepair.repair(url) ? WAVRepair.header(of: url) : header
+        return repaired.flatMap { $0.duration > 0 ? $0.duration : nil }
+    }
+
+    /// A file untouched for this long isn't being recorded.
+    static let settledSeconds = 10.0
 
     private func saveIndex(_ index: [String: Take]) throws {
         let takes = index.values.sorted { $0.createdAt < $1.createdAt }

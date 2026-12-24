@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 @testable import DuvetCore
@@ -141,5 +142,122 @@ struct TakeStoreTests {
         _ = try record(at: Date())
         try Data("not json".utf8).write(to: folder.appendingPathComponent(TakeStore.indexFileName))
         #expect(try store.list().count == 1)
+    }
+
+    // MARK: Damaged lists
+
+    private var indexURL: URL { folder.appendingPathComponent(TakeStore.indexFileName) }
+    private var damagedURL: URL { folder.appendingPathComponent(".voiceover-takes.damaged.json") }
+
+    @Test func oneUnreadableValueCostsOnlyItself() throws {
+        let a = try store.rename(try record(at: Date(timeIntervalSince1970: 1_000_000)), to: "Donor")
+        let b = try store.rename(try record(at: Date(timeIntervalSince1970: 2_000_000)), to: "Margaret")
+        for take in [a, b] {
+            try store.setCuts(take, to: [TakeCut(start: 1, end: 2, sampleRate: 48_000, kind: .pause), TakeCut(start: 3, end: 4, sampleRate: 48_000, kind: .filler)])
+        }
+        // A kind of cut only a newer Duvet knows.
+        let text = try String(contentsOf: indexURL, encoding: .utf8)
+        let at = try #require(text.range(of: "\"filler\""))
+        let newer = text.replacingCharacters(in: at, with: "\"hiccup\"")
+        try Data(newer.utf8).write(to: indexURL)
+
+        let listed = try store.list()
+        #expect(listed.map(\.name) == ["Margaret", "Donor"])
+        #expect(listed.map(\.id) == [b.id, a.id])
+        #expect(listed.map(\.duration) == [5, 5] && listed.allSatisfy { $0.roomTone?.frameCount == 144_000 })
+        #expect(listed.map { $0.cuts?.count ?? 0 }.sorted() == [1, 2])
+        // What it couldn't read is still there, aside.
+        #expect(try String(contentsOf: damagedURL, encoding: .utf8) == newer)
+        #expect(try store.list() == listed)
+    }
+
+    @Test func earlierDamagedCopiesAreKept() throws {
+        _ = try record(at: Date())
+        for text in ["not json", "not json either"] {
+            try Data(text.utf8).write(to: indexURL)
+            #expect(try store.list().count == 1)
+        }
+        #expect(try String(contentsOf: damagedURL, encoding: .utf8) == "not json")
+        #expect(try String(contentsOf: folder.appendingPathComponent(".voiceover-takes.damaged 2.json"), encoding: .utf8) == "not json either")
+    }
+
+    @Test func recordingsShowEvenWhenTheListCannotBeSaved() throws {
+        try Data([0]).write(to: folder.appendingPathComponent("New.wav"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+        let listed = try store.list()
+        #expect(listed.map(\.name) == ["New"])
+        #expect(!FileManager.default.fileExists(atPath: indexURL.path))
+        // And it stays the same recording from one listing to the next.
+        #expect(try store.list().map(\.id) == listed.map(\.id))
+    }
+
+    // MARK: Unfinished recordings
+
+    /// A recording as the app makes one, copied while still being written:
+    /// what a crash leaves.
+    private func unfinishedRecording(seconds: Double, named name: String) throws -> URL {
+        let live = folder.appendingPathComponent(".live.wav"), url = folder.appendingPathComponent(name)
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48_000.0, AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false,
+        ]
+        let file = try AVAudioFile(forWriting: live, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 4_800))
+        buffer.frameLength = 4_800
+        for i in 0..<4_800 { buffer.floatChannelData![0][i] = Float(i) / 4_800 }
+        for _ in 0..<Int(seconds * 10) { try file.write(from: buffer) }
+        try FileManager.default.copyItem(at: live, to: url)
+        try withExtendedLifetime(file) { try FileManager.default.removeItem(at: live) }
+        return url
+    }
+
+    private func age(_ url: URL, by seconds: Double) throws {
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -seconds)], ofItemAtPath: url.path)
+    }
+
+    @Test func aRecordingCutShortByACrashIsPutRight() throws {
+        let url = try unfinishedRecording(seconds: 2, named: "Crash.wav")
+        let before = try Data(contentsOf: url)
+        #expect(try AVAudioFile(forReading: url).length == 0)
+        // Just written: it may still be being recorded.
+        #expect(try store.list().first?.duration == nil)
+        #expect(try Data(contentsOf: url) == before)
+        try age(url, by: 60)
+        #expect(try store.list(recording: url).first?.duration == nil)
+        #expect(try Data(contentsOf: url) == before)
+
+        let take = try #require(try store.list().first)
+        #expect(abs((take.duration ?? 0) - 2) < 0.2)
+        let file = try AVAudioFile(forReading: url)
+        #expect(abs(Double(file.length) / 48_000 - 2) < 0.2)
+        // Only the two sizes changed.
+        let after = try Data(contentsOf: url)
+        #expect(after.count == before.count)
+        #expect(zip(before, after).filter { $0 != $1 }.count <= 8)
+        #expect(try store.list().first == take)
+    }
+
+    @Test func aFinishedFileIsNeverChanged() throws {
+        let samples = [Float](repeating: 0.25, count: 48_000)
+        let plain = folder.appendingPathComponent("Plain.wav"), noted = folder.appendingPathComponent("Noted.wav")
+        try WAVFile.write(samples, sampleRate: 48_000, to: plain)
+        // An empty file with a note after its audio: not a crash.
+        var data = WAVFile.encode([], sampleRate: 48_000)
+        data += Data("LIST".utf8) + Data([4, 0, 0, 0]) + Data("INFO".utf8)
+        try data.write(to: noted)
+        for url in [plain, noted] { try age(url, by: 60) }
+        let before = try Data(contentsOf: plain)
+        let listed = try store.list()
+        #expect(listed.first { $0.name == "Plain" }?.duration == 1)
+        #expect(listed.first { $0.name == "Noted" }?.duration == nil)
+        #expect(try Data(contentsOf: plain) == before && Data(contentsOf: noted) == data)
+    }
+
+    @Test func aLengthSavedAsNothingIsFilledIn() throws {
+        let url = folder.appendingPathComponent("Unplugged.wav")
+        try WAVFile.write([Float](repeating: 0.25, count: 24_000), sampleRate: 48_000, to: url)
+        _ = try store.add(name: "Unplugged", url: url, createdAt: .now, duration: 0, roomTone: nil)
+        #expect(try store.list().first?.duration == 0.5)
     }
 }

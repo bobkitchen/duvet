@@ -62,7 +62,7 @@ public enum SoundRemoval {
         let frames = d.frames
         // Voice share per bin.
         var share: [Float]
-        if let voiceMask, voiceMask.voice.count == d.re.count {
+        if let voiceMask, voiceMask.count == d.re.count {
             share = voiceMask.voice
         } else {
             let o = VoiceSplit.spectrum(original)
@@ -99,7 +99,10 @@ public enum SoundRemoval {
         var outcomes: [Outcome] = []
         let pad = Int(padSeconds * sampleRate)
 
-        for target in targets.sorted(by: { $0.range.lowerBound < $1.range.lowerBound }) {
+        let ordered = targets.sorted { $0.range.lowerBound < $1.range.lowerBound }
+        // Filled last, so nothing copied in over words nearby undoes it.
+        var fills: [(id: UUID, range: Range<Int>)] = []
+        for target in ordered {
             let range = max(voiceStart, target.range.lowerBound - pad)..<min(denoised.count, target.range.upperBound + pad)
             guard range.count > 0 else { continue }
             let span = frameSpan(range)
@@ -107,10 +110,7 @@ public enum SoundRemoval {
             // word is ever replaced.
             let voiced = span.filter { voiceEnergy[$0] > speechRef - 20 }.count
             if voiced == 0 {
-                let replaced = rms(out, range)
-                fillWithRoomTone(&out, range: range, voiceStart: voiceStart, sampleRate: sampleRate)
-                let after = rms(out, range)
-                outcomes.append(Outcome(id: target.id, method: .roomTone, reductionDB: db(replaced) - db(after)))
+                fills.append((target.id, range))
             } else {
                 // What the voice and room usually give in each bin: the
                 // louder of the half second before and after the sound
@@ -188,16 +188,19 @@ public enum SoundRemoval {
         if !changedFrames.isEmpty {
             // Unchanged frames give back the same samples, so only the
             // changed stretches are copied over.
-            let y = VoiceSplit.mix(
-                spectrum: spectrum,
-                masks: VoiceSplit.Masks(voice: [Float](repeating: 1, count: spectrum.re.count), echo: [Float](repeating: 0, count: spectrum.re.count)),
-                gains: .unity, count: denoised.count
-            )
+            let y = VoiceSplit.synthesis(spectrum, count: denoised.count)
             for t in changedFrames {
                 let lo = max(0, (t - 2) * hop), hi = min(out.count, (t + 2) * hop)
                 for i in lo..<hi { out[i] = y[i] }
             }
         }
+        for fill in fills {
+            let replaced = rms(out, fill.range)
+            fillWithRoomTone(&out, range: fill.range, voiceStart: voiceStart, sampleRate: sampleRate)
+            outcomes.append(Outcome(id: fill.id, method: .roomTone, reductionDB: db(replaced) - db(rms(out, fill.range))))
+        }
+        let place = Dictionary(ordered.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        outcomes.sort { place[$0.id, default: 0] < place[$1.id, default: 0] }
         return (out, outcomes)
     }
 
@@ -282,6 +285,12 @@ public enum Declick {
         ])
         filter.process(&high)
         let n = high.count
+        // What's taken out is filtered both ways: without that the filter's
+        // delay leaves it out of step with the click, which makes it louder.
+        let band = softens ? bothWays(x[start...], sampleRate: sampleRate) : []
+        // How much of it, 0…1: worked out for every click before any is
+        // taken out, as two may overlap.
+        var share = [Float](repeating: 0, count: band.count)
         var sums = [Double](repeating: 0, count: n + 1)
         for i in 0..<n { sums[i + 1] = sums[i] + Double(high[i]) * Double(high[i]) }
         let radius = Int(0.01 * sampleRate)
@@ -299,19 +308,60 @@ public enum Declick {
                 var lo = i, hi = i
                 while lo > 0, i - lo < maxSpan, abs(high[lo - 1]) > 2 * level { lo -= 1 }
                 while hi < n - 1, hi - i < maxSpan, abs(high[hi + 1]) > 2 * level { hi += 1 }
-                let a = max(0, lo - taper), b = min(n - 1, hi + taper)
-                if softens { for k in a...b {
-                    var w: Float = 1
-                    if k < lo { w = Float(k - a) / Float(taper) }
-                    if k > hi { w = Float(b - k) / Float(taper) }
-                    x[start + k] -= high[k] * w
-                } }
+                if softens { soften(&share, band: band, near: i, radius: radius, sampleRate: sampleRate) }
                 count += 1
-                i = b + 1
+                i = min(n - 1, hi + taper) + 1
             } else {
                 i += 1
             }
         }
+        for k in share.indices where share[k] > 0 { x[start + k] -= band[k] * share[k] }
         return count
+    }
+
+    /// Sets how much to turn down the high frequencies of the click at `hit`: to the level
+    /// either side of it, for as long as it stands out (at most 3 ms each
+    /// way), so what's under it, an "s" say, keeps its sound.
+    private static func soften(_ share: inout [Float], band: [Float], near hit: Int, radius: Int, sampleRate: Double) {
+        let n = band.count, reach = Int(0.003 * sampleRate), taper = max(1, Int(0.0005 * sampleRate))
+        // A few cycles either side, so the wave crossing zero doesn't end it.
+        let half = max(1, Int(0.00017 * sampleRate))
+        func height(_ i: Int) -> Float {
+            band[max(0, i - half)...min(n - 1, i + half)].reduce(Float(0)) { max($0, abs($1)) }
+        }
+        let near = max(0, hit - Int(0.001 * sampleRate))...min(n - 1, hit + Int(0.0005 * sampleRate))
+        guard let centre = near.max(by: { abs(band[$0]) < abs(band[$1]) }) else { return }
+        // The level around the click, leaving the click out.
+        var sum = 0.0, samples = 0
+        for i in max(0, centre - radius)..<min(n, centre + radius + 1) where abs(i - centre) > reach {
+            sum += Double(band[i]) * Double(band[i])
+            samples += 1
+        }
+        // A wave's peaks stand about 1.5 times over its level.
+        let around = samples > 0 ? Float((sum / Double(samples)).squareRoot()) * 1.5 : 0
+        var lo = centre, hi = centre
+        while lo > 0, centre - lo < reach, height(lo - 1) > 1.5 * around { lo -= 1 }
+        while hi < n - 1, hi - centre < reach, height(hi + 1) > 1.5 * around { hi += 1 }
+        let a = max(0, lo - taper), b = min(n - 1, hi + taper)
+        for k in a...b {
+            var w: Float = 1
+            if k < lo { w = Float(k - a) / Float(taper) }
+            if k > hi { w = Float(b - k) / Float(taper) }
+            let peak = height(k)
+            guard peak > around else { continue }
+            share[k] = max(share[k], w * (1 - around / peak))
+        }
+    }
+
+    /// Everything above 3 kHz, filtered forwards and then backwards, so
+    /// it's exactly in step with the sound it came from.
+    private static func bothWays(_ x: ArraySlice<Float>, sampleRate: Double) -> [Float] {
+        var band = Array(x)
+        for _ in 0..<2 {
+            var filter = FilterCascade([Biquad.highPass(frequency: 3_000, q: 0.707, sampleRate: sampleRate)])
+            filter.process(&band)
+            band.reverse()
+        }
+        return band
     }
 }

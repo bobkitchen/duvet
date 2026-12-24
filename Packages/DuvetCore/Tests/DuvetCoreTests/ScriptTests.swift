@@ -167,3 +167,18 @@ struct ScriptTests {
         #expect(try JSONDecoder().decode(Script.self, from: Data(#"{"text":"Hi","names":["Sam"],"takeName":"{name}"}"#.utf8)) == Script(text: "Hi"))
     }
 }
+
+@Suite("Long scripts")
+struct LongScriptTests {
+    @Test func numbersDoNotSlowTheCheckDown() {
+        let words = (0..<1_200).map { $0 % 50 == 0 ? "\(100 + $0)" : "word\($0 % 37)" }
+        let start = Date()
+        let result = ScriptCheck.compare(lines: Script(text: words.joined(separator: " ")).lines, heard: words)
+        #expect(result.issues.isEmpty)
+        #if DEBUG
+        #expect(Date().timeIntervalSince(start) < 20)
+        #else
+        #expect(Date().timeIntervalSince(start) < 1)
+        #endif
+    }
+}
