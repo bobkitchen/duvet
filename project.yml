@@ -105,6 +105,7 @@ targets:
         excludes:
           - "*.plist"
           - "*.entitlements"
+      - path: Packages/DuvetCore/Sources/DuvetCore/AssistantRelay.swift
     configFiles:
       Debug: Config/Signing.xcconfig
       Release: Config/Signing.xcconfig

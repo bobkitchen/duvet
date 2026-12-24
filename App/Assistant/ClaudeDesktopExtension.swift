@@ -55,7 +55,7 @@ enum ClaudeDesktopExtension {
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
 
         // Claude runs the connector inside the app itself (mcp_config's
-        // command), so it starts the app and shares its sandbox group,
+        // command), so it's always this version and shares its sandbox group,
         // wherever the app lives. The format still asks for an executable
         // entry point, so the bundle holds a two-line launcher that points
         // at the same place, not a copy of the connector: no code leaves
@@ -69,7 +69,7 @@ enum ClaudeDesktopExtension {
             "display_name": "Duvet",
             "version": version(at: Date()),
             "description": "See, hear and control Duvet: clean, trim and export your voice recordings.",
-            "long_description": "Lets Claude see what Duvet is doing, look at and listen to your recordings, measure them, and use the same controls you do: cleaning, trim, one-off sounds, playback and export. Duvet opens itself when Claude needs it.",
+            "long_description": "Lets Claude see what Duvet is doing, look at and listen to your recordings, measure them, and use the same controls you do: cleaning, trim, one-off sounds, playback and export. Claude uses it only when you ask about Duvet, and never opens it.",
             "author": ["name": "Bob Kitchen", "url": "https://github.com/bobkitchen/duvet"],
             "homepage": "https://github.com/bobkitchen/duvet",
             "license": "MIT",
