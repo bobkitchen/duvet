@@ -22,6 +22,7 @@ struct SoundChangeTests {
         #expect(Self.change { $0.loudness = .loud } == .loudness)
         #expect(Self.change { $0.strength = .strong } == .evenness)
         #expect(Self.change { $0.removeClicks = true } == .clicks)
+        #expect(Self.change { $0.softenBreaths = false } == .breaths)
         #expect(Self.change { $0.softenTone = false } == .harshness)
         #expect(Self.change { $0.style = .natural } == .quality)
         #expect(Self.change { $0.esses = 0.9 } == .esses)

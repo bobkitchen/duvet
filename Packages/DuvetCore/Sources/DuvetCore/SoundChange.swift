@@ -2,7 +2,7 @@ import Foundation
 
 /// The sound setting a person just changed, and what it did to the recording.
 public enum SoundChange: Sendable, Hashable, CaseIterable {
-    case background, echo, clicks, tone, esses, harshness, boom, evenness, loudness, quality
+    case background, echo, clicks, breaths, tone, esses, harshness, boom, evenness, loudness, quality
     /// More than one at once: Reset, a named sound, undoing either.
     case several
 
@@ -19,6 +19,7 @@ public enum SoundChange: Sendable, Hashable, CaseIterable {
             changes.append(.esses)
         }
         if old.removeClicks != new.removeClicks { changes.append(.clicks) }
+        if old.softenBreaths != new.softenBreaths { changes.append(.breaths) }
         if old.softenTone != new.softenTone { changes.append(.harshness) }
         if old.reduceBoom != new.reduceBoom { changes.append(.boom) }
         if old.strength != new.strength { changes.append(.evenness) }
@@ -33,6 +34,7 @@ public enum SoundChange: Sendable, Hashable, CaseIterable {
         case .background: "Background noise"
         case .echo: "Room echo"
         case .clicks: "Mouth clicks"
+        case .breaths: "Breaths"
         case .tone: "Voice"
         case .esses: "“S” sounds"
         case .harshness: "Harsh voices"
@@ -54,6 +56,7 @@ public enum SoundChange: Sendable, Hashable, CaseIterable {
             if options.roomEchoDB > -0.5 { return "left as it was recorded" }
             return options.roomEchoDB <= CleanOptions.Mix.offDB ? "all taken out" : "turned down by \(Self.db(-options.roomEchoDB))"
         case .clicks: return options.removeClicks ? "now softened" : "left as they were recorded"
+        case .breaths: return options.softenBreaths ? "now turned down" : "left as they were recorded"
         case .tone:
             return "now " + options.voiceText.lowercased()
         case .esses:

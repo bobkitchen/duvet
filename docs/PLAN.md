@@ -140,6 +140,7 @@ Ground rules that hold for all of them:
 - **Remove:**
   - between words (no voice in the M9 split): replace the stretch with room tone, matched in level and crossfaded, so there's neither a gap nor dead silence;
   - over words: keep only M9's Voice part for that stretch and turn the rest down hard, focused on the frequencies the sound occupies.
+- **Breaths between phrases:** turned down 14 dB during cleaning, after noise removal (`Breaths`, December 2026). They're found by their sound, not by the classifier, which heard 3 of about 100 in a nine-minute recording. Anything that could be part of a word is left. On unless an assistant turns it off (`soften_breaths`).
 - **Mouth clicks:** a small click filter (short, sharp, high-frequency spikes) with an on/off switch. The classifier doesn't find lip smacks.
 - **Re-check:** run the classifier on the cleaned copy. If a removed sound is still detected, the take is flagged ("The dog bark at 0:04 is over your words and is still audible. A retake may be best."), like the word check.
 - **Saved:** detected sounds and the Keep/Remove choices are saved with the take; removals are applied to the cleaned copy and exports only.
