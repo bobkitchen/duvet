@@ -123,6 +123,7 @@ final class AssistantTools {
              "tame_esses": ["type": "boolean", "description": "Turns softening of sharp s sounds off, or on at the usual amount."],
              "esses": ["type": "number", "minimum": 0, "maximum": 1, "description": "How much to soften sharp s sounds: 0 off, 0.5 usual, 1 most (up to 12 dB off the s band)."],
              "remove_clicks": ["type": "boolean", "description": "Soften mouth clicks."],
+             "soften_breaths": ["type": "boolean", "description": "Turns down breaths between phrases; words are left alone. On is usual."],
              "tone": ["type": "number", "minimum": -1, "maximum": 1, "description": "The Voice slider: -1 softest, 0 natural (the usual), 1 clearest. The s sounds move with it unless esses was set."],
              "soften_tone": ["type": "boolean", "description": "Softens a voice that measures harsher than usual (3-6 kHz), only as far as it needs, whatever tone is. On is usual."],
              "loudness": ["type": "string", "enum": ["broadcast", "standard", "loud"], "description": "-23, -16 or -14 LUFS."],
@@ -273,6 +274,7 @@ final class AssistantTools {
         var tame_esses: Bool?
         var esses: Double?
         var remove_clicks: Bool?
+        var soften_breaths: Bool?
         var soften_tone: Bool?
         var tone: Double?
         var loudness: CleanOptions.Loudness?
@@ -490,6 +492,7 @@ final class AssistantTools {
         var tameEsses: Bool
         var esses: Double
         var removeClicks: Bool
+        var softenBreaths: Bool
         var softenTone: Bool
         var tone: Double
         var loudness: String
@@ -511,6 +514,7 @@ final class AssistantTools {
             tameEsses = o.tameEsses
             esses = o.esses
             removeClicks = o.removeClicks
+            softenBreaths = o.softenBreaths
             softenTone = o.softenTone
             tone = o.tone
             loudness = o.loudness.rawValue
@@ -680,6 +684,7 @@ final class AssistantTools {
         if let v = args.tame_esses { o.tameEsses = v }
         if let v = args.esses { o.esses = v }
         if let v = args.remove_clicks { o.removeClicks = v }
+        if let v = args.soften_breaths { o.softenBreaths = v }
         if let v = args.soften_tone { o.softenTone = v }
         if let v = args.loudness { o.loudness = v }
         if let v = args.voice_db { o.mix.setLevel(v, for: .voice) }

@@ -14,7 +14,8 @@ public enum NaturalChain {
     /// made before are made again. 2: the boom cut follows the voice.
     /// 3: how far it goes does too. 4: short spikes no longer hold it down.
     /// 5: click removal, and cuts before loudness. 6: breaths go completely.
-    public static let version = 6
+    /// 7: breaths between phrases are turned down.
+    public static let version = 7
 
     public struct Settings: Sendable, Equatable, Codable {
         public var highPassHz: Double = 80
@@ -66,6 +67,10 @@ public enum NaturalChain {
         public var mastering = true
         /// Softens mouth clicks after noise removal (see `Declick`).
         public var declick = false
+        /// Most a breath between phrases is turned down, in dB (see
+        /// `Breaths`). Only after noise removal, which leaves breaths the
+        /// loudest thing between words. 0 turns it off.
+        public var breathCutDB: Double = Breaths.usualCutDB
 
         public init() {}
 
@@ -95,6 +100,8 @@ public enum NaturalChain {
             maxSpikeDB = try c.decodeIfPresent(Double.self, forKey: .maxSpikeDB) ?? d.maxSpikeDB
             mastering = try c.decodeIfPresent(Bool.self, forKey: .mastering) ?? d.mastering
             declick = try c.decodeIfPresent(Bool.self, forKey: .declick) ?? d.declick
+            // Settings saved before this existed were made without it.
+            breathCutDB = try c.decodeIfPresent(Double.self, forKey: .breathCutDB) ?? 0
         }
     }
 
@@ -121,6 +128,8 @@ public enum NaturalChain {
         public var harshCutDB: Double?
         /// Mouth clicks heard in the voice, softened or not.
         public var clicks: Int?
+        /// Breaths turned down. Nil if they weren't looked for.
+        public var breaths: Int?
         /// False if the target couldn't be reached within `maxGainDB` and
         /// `maxLimitingDB` (a very quiet or very peaky take).
         public var reachedTarget: Bool
@@ -303,6 +312,13 @@ public enum NaturalChain {
         x.removeFirst(start)
         if let keep { x = Array(x[keep.clamped(to: 0..<x.count)]) }
         let clicks = Declick.process(&x, softens: settings.declick, sampleRate: sampleRate)
+        // Before compression, which would bring them up.
+        var breathCount: Int?
+        if denoised, settings.mastering, settings.breathCutDB > 0 {
+            let breaths = Breaths.find(in: x, sampleRate: sampleRate).filter { breath in !cuts.contains { $0.overlaps(breath.range) } }
+            Breaths.soften(&x, breaths, by: settings.breathCutDB, sampleRate: sampleRate)
+            breathCount = breaths.count
+        }
 
         let speech = Loudness.measure(x, sampleRate: sampleRate)
 
@@ -404,6 +420,7 @@ public enum NaturalChain {
             boomCutDB: boomCutDB,
             harshCutDB: harshCutDB,
             clicks: clicks,
+            breaths: breathCount,
             reachedTarget: reachedTarget
         )
         return (x, report)
@@ -458,6 +475,7 @@ extension NaturalChain.Report {
             boomCutDB: try c.decodeIfPresent(Double.self, forKey: .boomCutDB),
             harshCutDB: try c.decodeIfPresent(Double.self, forKey: .harshCutDB),
             clicks: try c.decodeIfPresent(Int.self, forKey: .clicks),
+            breaths: try c.decodeIfPresent(Int.self, forKey: .breaths),
             reachedTarget: try c.decode(Bool.self, forKey: .reachedTarget)
         )
     }

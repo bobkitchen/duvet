@@ -114,11 +114,13 @@ public struct CleanOptions: Codable, Sendable, Equatable {
     public private(set) var echoIsSeparate = false
     /// Soften mouth clicks (lip smacks, tongue clicks).
     public var removeClicks = false
+    /// Whether breaths between phrases are turned down (see `Breaths`).
+    public var softenBreaths = true
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case style, strength, boom, reduceBoom, reduceNoise, esses, tameEsses, loudness, mix, removeClicks, softenTone, tone, harshness, clarity, essesAreSeparate, echoIsSeparate
+        case style, strength, boom, reduceBoom, reduceNoise, esses, tameEsses, loudness, mix, removeClicks, softenBreaths, softenTone, tone, harshness, clarity, essesAreSeparate, echoIsSeparate
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -134,6 +136,7 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         try c.encode(loudness, forKey: .loudness)
         try c.encode(mix, forKey: .mix)
         try c.encode(removeClicks, forKey: .removeClicks)
+        try c.encode(softenBreaths, forKey: .softenBreaths)
         try c.encode(softenTone, forKey: .softenTone)
         try c.encode(tone, forKey: .tone)
         try c.encode(harshness, forKey: .harshness)
@@ -170,6 +173,7 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         }
         loudness = (try? c.decode(Loudness.self, forKey: .loudness)) ?? d.loudness
         removeClicks = (try? c.decode(Bool.self, forKey: .removeClicks)) ?? d.removeClicks
+        softenBreaths = (try? c.decode(Bool.self, forKey: .softenBreaths)) ?? d.softenBreaths
         func amount(_ key: CodingKeys, in range: ClosedRange<Double>) -> Double? {
             (try? c.decode(Double.self, forKey: key)).map { min(max($0, range.lowerBound), range.upperBound) }
         }
@@ -223,6 +227,7 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         }
         if clarity > 0 { parts.append("clarity \(Int((clarity * 100).rounded()))%") }
         if removeClicks { parts.append("mouth clicks softened") }
+        if !softenBreaths { parts.append("breaths left") }
         parts.append("\(Int(loudness.lufs)) LUFS")
         return parts.joined(separator: ", ")
     }
@@ -260,6 +265,7 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         // Loud asks for a denser sound, so it may limit harder.
         if loudness == .loud { s.maxLimitingDB = 6 }
         s.declick = removeClicks
+        s.breathCutDB = softenBreaths ? Breaths.usualCutDB : 0
         s.harshMaxDB = softenTone ? min(1, harshness * 2) * NaturalChain.Settings().harshMaxDB : 0
         s.softerDB = max(0, harshness - 0.5) * 2 * Self.softestDB
         s.presenceDB = clarity * Self.clearestDB
@@ -340,6 +346,7 @@ extension CleanOptions {
         if toneIsAdjusted { parts.append("voice tone") }
         if essesAreSeparate { parts.append("\u{201C}s\u{201D} sounds") }
         if !softenTone { parts.append("harshness") }
+        if !softenBreaths { parts.append("breaths") }
         if strength != .medium { parts.append("evenness") }
         if mix.voice.levelDB != 0 { parts.append("voice level") }
         if loudness != .standard { parts.append("loudness") }
