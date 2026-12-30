@@ -4,6 +4,7 @@ import AVFoundation
 import Observation
 import UniformTypeIdentifiers
 import DuvetCore
+import DuvetSync
 
 /// State and actions for the one Duvet window.
 @MainActor
@@ -28,7 +29,11 @@ final class RecorderModel {
     /// Seconds written to the take in progress.
     private(set) var elapsed: Double = 0
     private(set) var devices: [AudioInputDevice] = []
-    private(set) var takes: [Take] = []
+    private(set) var takes: [Take] = [] {
+        didSet { if takes != oldValue { sync?.localChanged() } }
+    }
+    /// Nil if this copy of the app can't use iCloud.
+    var sync: CloudSync?
     /// What to tell the person, shown as a card floating over the window.
     var notice: Notice?
     /// The notice as one line, for the assistant tools and the self-test.
@@ -154,6 +159,7 @@ final class RecorderModel {
         refreshPermission()
         refreshDevices()
         reloadTakes()
+        sync?.becameActive()
     }
 
     func refreshDevices() {
@@ -581,7 +587,10 @@ final class RecorderModel {
     /// others, by file name, remembered on this Mac: until the next render
     /// lands, or while Best quality is still being worked out.
     private(set) var pendingOptions: [String: CleanOptions] = RecorderModel.load([String: CleanOptions].self, key: RecorderModel.pendingOptionsKey) ?? [:] {
-        didSet { Self.save(pendingOptions, key: Self.pendingOptionsKey) }
+        didSet {
+            Self.save(pendingOptions, key: Self.pendingOptionsKey)
+            if pendingOptions != oldValue { sync?.localChanged() }
+        }
     }
 
     private static let startingOptionsKey = "startingOptions"
@@ -650,6 +659,14 @@ final class RecorderModel {
         // render would otherwise bring back the settings it was started with.
         let isApplied = isCleaned(take) && options == appliedOptions(for: take) && resultTasks[take.id] == nil
         pendingOptions[take.fileName] = isApplied ? nil : options
+    }
+
+    /// Settings chosen on another device. Nothing to undo here, and where new
+    /// recordings start stays this Mac's own.
+    func useOptions(_ options: CleanOptions, for take: Take) {
+        guard soundOptions(for: take) != options else { return }
+        want(options, for: take)
+        if take.id == selectedTakeID { updateResult(for: take) }
     }
 
     /// Puts the take's sound settings back to how Duvet has them at first.
@@ -1939,17 +1956,7 @@ final class RecorderModel {
 
     func rename(_ take: Take, to name: String) {
         do {
-            if isPlaying(take) { player.stop() }
-            let cleaned = cleanedFiles(forFileName: take.fileName)
-            let renamed = try store.rename(take, to: name)
-            if let pending = pendingOptions.removeValue(forKey: take.fileName) {
-                pendingOptions[renamed.fileName] = pending
-            }
-            // Cleaned copies follow the take's new name.
-            for file in cleaned {
-                let target = Self.cleanedURL(forFileName: renamed.fileName, style: file.style, in: cleanedFolder, fileExtension: file.url.pathExtension)
-                try? FileManager.default.moveItem(at: file.url, to: target)
-            }
+            try renameFiles(of: take, to: name)
         } catch TakeStore.StoreError.invalidName {
             errorMessage = "A recording needs a name."
         } catch {
@@ -1958,7 +1965,33 @@ final class RecorderModel {
         reloadTakes()
     }
 
-    func moveToTrash(_ take: Take) {
+    @discardableResult
+    func renameFiles(of take: Take, to name: String) throws -> Take {
+        if isPlaying(take) { player.stop() }
+        let cleaned = cleanedFiles(forFileName: take.fileName)
+        let renamed = try store.rename(take, to: name)
+        if let pending = pendingOptions.removeValue(forKey: take.fileName) {
+            pendingOptions[renamed.fileName] = pending
+        }
+        // Cleaned copies follow the take's new name.
+        for file in cleaned {
+            let target = Self.cleanedURL(forFileName: renamed.fileName, style: file.style, in: cleanedFolder, fileExtension: file.url.pathExtension)
+            try? FileManager.default.moveItem(at: file.url, to: target)
+        }
+        return renamed
+    }
+
+    /// The person deleting a recording: with sync on, on every device.
+    func deleteTake(_ take: Take) {
+        do {
+            try trash(take, title: "Moved \u{201C}\(take.name)\u{201D} to the Trash", detail: nil)
+            sync?.deleted(take.id)
+        } catch {
+            fail(error)
+        }
+    }
+
+    func trash(_ take: Take, title: String, detail: String?) throws {
         if isPlaying(take) { player.stop() }
         // Where each file went, so Undo can put it back.
         var moved: [(from: URL, to: URL)] = []
@@ -1973,9 +2006,8 @@ final class RecorderModel {
             for url in cleaned { try? trash(url) }
             forgetUndo(for: take)
         } catch {
-            fail(error)
             reloadTakes()
-            return
+            throw error
         }
         // Nothing of what was said stays behind outside the Trash.
         preparedTakes.removeAll { $0.id == take.id }
@@ -1984,7 +2016,8 @@ final class RecorderModel {
         VoiceSplitter.forget(take.id)
         reloadTakes()
         notice = Notice(
-            title: "Moved \u{201C}\(take.name)\u{201D} to the Trash",
+            title: title,
+            detail: detail,
             kind: .info,
             actionTitle: "Undo",
             action: { [weak self] in self?.putBack(take, files: moved) }
@@ -2003,6 +2036,12 @@ final class RecorderModel {
         }
         reloadTakes()
         selectedTakeID = take.id
+    }
+
+    /// Every finished recording, straight from the folder.
+    func syncedTakes() throws -> [Take] {
+        let inProgress = pending?.url
+        return try store.list(recording: inProgress).filter { $0.fileName != inProgress?.lastPathComponent && ($0.duration ?? 0) > 0 }
     }
 
     func revealInFinder(_ take: Take) {

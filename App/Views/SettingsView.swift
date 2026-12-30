@@ -1,5 +1,6 @@
 import AppKit
 import DuvetCore
+import DuvetSync
 import SwiftUI
 
 /// Duvet ▸ Settings… (⌘,): General, Appearance and Assistants.
@@ -49,6 +50,10 @@ private struct GeneralSettings: View {
                     .font(.flatMeta).foregroundStyle(Color.flatInk2)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let sync = model.sync {
+                Hairline()
+                SyncSettings(sync: sync)
+            }
             Hairline()
             SettingsSection("Updates") {
                 if updater.isAvailable {
@@ -70,6 +75,52 @@ private struct GeneralSettings: View {
         }
         .padding(.vertical, 6)
     }
+}
+
+private struct SyncSettings: View {
+    @Environment(RecorderModel.self) private var model
+    @AppStorage(AppSync.defaultsKey) private var isOn = false
+    let sync: CloudSync
+
+    var body: some View {
+        SettingsSection("iCloud") {
+            Toggle("Sync recordings and the script", isOn: Binding(get: { isOn }, set: { model.setSync($0) }))
+                .toggleStyle(.flatSwitch)
+                .font(.flatLabel)
+                .foregroundStyle(Color.flatInk)
+            if let status {
+                HStack(spacing: 10) {
+                    Text(status)
+                        .font(.flatMeta).foregroundStyle(Color.flatInk2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    if isOn { Button("Sync Now") { sync.syncNow() }.buttonStyle(.flat) }
+                }
+            }
+            Text("Keeps the originals, your edits and the teleprompter's script the same on every device signed in to your iCloud account. Deleting a recording in Duvet deletes it on all of them.")
+                .font(.flatMeta).foregroundStyle(Color.flatInk2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var status: String? {
+        switch sync.status {
+        case .off: nil
+        case .starting: "Connecting to iCloud…"
+        case .working:
+            if sync.sendingCount > 0 {
+                "Sending \(count(sync.sendingCount))…"
+            } else if !sync.elsewhere.isEmpty {
+                "Downloading \(count(sync.elsewhere.count))…"
+            } else {
+                "Syncing…"
+            }
+        case .upToDate(let date): "Up to date. Checked at \(date.formatted(date: .omitted, time: .shortened))."
+        case .waiting(let reason), .stopped(let reason): reason
+        }
+    }
+
+    private func count(_ number: Int) -> String { number == 1 ? "1 recording" : "\(number) recordings" }
 }
 
 // MARK: - Appearance

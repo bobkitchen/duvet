@@ -25,5 +25,19 @@
 	<array>
 		<string>$(TeamIdentifierPrefix)duvet</string>
 	</array>
+	<!-- iCloud sync: the person's own private CloudKit database. Only here:
+	     the direct download would need a Developer ID profile for it, and
+	     anyone else building Duvet would need a container of their own. -->
+	<key>com.apple.developer.icloud-services</key>
+	<array>
+		<string>CloudKit</string>
+	</array>
+	<key>com.apple.developer.icloud-container-identifiers</key>
+	<array>
+		<string>iCloud.com.bobkitchen.duvet</string>
+	</array>
+	<!-- iCloud says when something has changed on another device -->
+	<key>com.apple.developer.aps-environment</key>
+	<string>development</string>
 </dict>
 </plist>

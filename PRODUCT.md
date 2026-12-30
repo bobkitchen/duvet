@@ -41,4 +41,4 @@ Record (3 s room tone first), clean it, compare before and after at matched loud
 2. **Say what it does, in plain words.** Every control explains its effect without audio jargon.
 3. **Faithful by default.** Rebuilding the voice is opt-in and always checked.
 4. **Never lose a recording.** Originals are kept and every change can be undone.
-5. **Offline and private.** Everything runs on the Mac.
+5. **Offline and private.** Everything runs on the Mac. Syncing through the person's own iCloud is off until they turn it on.

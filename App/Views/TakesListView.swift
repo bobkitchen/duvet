@@ -301,7 +301,7 @@ private struct TakeRow: View {
         }
         Button("Export…", systemImage: "square.and.arrow.down") { model.exporting = take }
         Divider()
-        Button("Move to Trash", systemImage: "trash", role: .destructive) { model.moveToTrash(take) }
+        Button("Move to Trash", systemImage: "trash", role: .destructive) { model.deleteTake(take) }
     }
 }
 
