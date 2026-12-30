@@ -7,7 +7,7 @@ import PackageDescription
 // runs on any platform with a Swift 6.2 toolchain.
 let package = Package(
     name: "DuvetCore",
-    platforms: [.macOS(.v26)],
+    platforms: [.macOS(.v26), .iOS(.v26)],
     products: [
         .library(name: "DuvetCore", targets: ["DuvetCore"]),
         .executable(name: "duvet-clean", targets: ["duvet-clean"])

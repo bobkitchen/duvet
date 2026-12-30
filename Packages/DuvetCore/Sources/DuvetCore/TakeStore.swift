@@ -229,6 +229,53 @@ public struct TakeStore: Sendable {
         try saveIndex(index)
     }
 
+    // MARK: From other devices
+
+    /// Saves changes made on another device. The name is `rename`'s to change,
+    /// as the file follows it.
+    @discardableResult
+    public func update(_ take: Take, from synced: SyncedRecording) throws -> Take {
+        var index = try loadIndex().takes
+        guard let current = index[take.fileName] else { throw StoreError.takeNotFound }
+        var updated = synced.applied(to: current)
+        updated.name = current.name
+        index[take.fileName] = updated
+        try saveIndex(index)
+        return updated
+    }
+
+    /// Adds a recording made on another device, moving its audio in. The
+    /// details are saved first, so the file is never listed as a new one.
+    @discardableResult
+    public func insert(_ synced: SyncedRecording, movingAudioFrom audio: URL) throws -> Take {
+        var index = try loadIndex().takes
+        if let known = index.values.first(where: { $0.id == synced.id }),
+           FileManager.default.fileExists(atPath: url(for: known).path) { return known }
+        // The name came from elsewhere, so make sure it can only be a name.
+        let name = TakeNaming.sanitize(synced.name) ?? "Recording"
+        let fileName = uniqueFileName(TakeNaming.fileName(name: name, createdAt: synced.createdAt, timeZone: timeZone))
+        var take = synced.applied(to: Take(id: synced.id, name: name, fileName: fileName, createdAt: synced.createdAt))
+        take.name = name
+        index = index.filter { $0.value.id != synced.id }
+        index[fileName] = take
+        try? FileManager.default.setAttributes([.creationDate: synced.createdAt], ofItemAtPath: audio.path)
+        try saveIndex(index)
+        // By way of a hidden name: across disks a move is a copy, and one cut
+        // short must not pass for the whole recording.
+        let arriving = folder.appendingPathComponent(".arriving-\(synced.id.uuidString)")
+        do {
+            try? FileManager.default.removeItem(at: arriving)
+            try FileManager.default.moveItem(at: audio, to: arriving)
+            try FileManager.default.moveItem(at: arriving, to: folder.appendingPathComponent(fileName))
+        } catch {
+            try? FileManager.default.removeItem(at: arriving)
+            index[fileName] = nil
+            try? saveIndex(index)
+            throw error
+        }
+        return take
+    }
+
     // MARK: Private
 
     private var indexURL: URL {

@@ -6,7 +6,29 @@ import DuvetCore
 @MainActor
 @Observable
 final class ScriptModel {
-    var script: Script { didSet { save() } }
+    var script: Script {
+        didSet {
+            if script.text != oldValue.text, !isReceiving {
+                modifiedAt = .now
+                onEdit?()
+            }
+            save()
+        }
+    }
+    /// When the script was last changed, here or on another device.
+    private(set) var modifiedAt = UserDefaults.standard.object(forKey: "scriptModifiedAt") as? Date ?? .distantPast {
+        didSet { UserDefaults.standard.set(modifiedAt, forKey: "scriptModifiedAt") }
+    }
+    @ObservationIgnored var onEdit: (() -> Void)?
+    @ObservationIgnored private var isReceiving = false
+
+    /// Shows a script changed on another device.
+    func use(_ text: String, modifiedAt: Date) {
+        isReceiving = true
+        if script.text != text { script.text = text }
+        isReceiving = false
+        self.modifiedAt = modifiedAt
+    }
     var fontSize: Double { didSet { UserDefaults.standard.set(fontSize, forKey: "scriptFontSize") } }
     var spacing: Spacing { didSet { UserDefaults.standard.set(spacing.rawValue, forKey: "scriptSpacing") } }
     var alignment: Alignment { didSet { UserDefaults.standard.set(alignment.rawValue, forKey: "scriptAlignment") } }

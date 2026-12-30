@@ -81,6 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppIconChoice.current.apply()
         if !CommandLine.arguments.contains(where: { $0.hasPrefix("--") && $0.hasSuffix("test") }) {
             assistants.start()
+            model.startSync()
         }
         if CommandLine.arguments.contains(SelfTest.signInArgument) {
             SelfTest.runSignIn()
@@ -99,6 +100,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if CommandLine.arguments.contains(SelfTest.argument) {
             Task { await SelfTest.run(model: model) }
         }
+    }
+
+    /// iCloud: something changed on another device.
+    func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
+        model.sync?.syncNow()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
