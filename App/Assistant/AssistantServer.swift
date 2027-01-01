@@ -27,9 +27,9 @@ enum AssistantServer {
     (voice_db, echo_db, noise_db from -60 = off to 0 = untouched; echo and noise default to \
     -24; play with what "removed" to hear only what they take out).
     - Loudness targets: broadcast -23 LUFS, standard -16 (podcasts, the default), loud -14.
-    - The app shows two sound controls, Background noise (echo_db and noise_db together) and Voice \
-    (tone). Loudness is automatic, and the voice otherwise keeps the tone it was recorded with: boom, \
-    harshness and evenness can be changed, but are off. Leave those alone unless there's a \
+    - The app shows four sound sliders: Noise and echo (echo_db and noise_db together), Bass (bass), \
+    Treble (tone) and Even out volume (evenness). Loudness is automatic, and the voice otherwise keeps \
+    the tone it was recorded with: boom and harshness can be changed, but are off. Leave those alone unless there's a \
     reason: what you set yourself is shown to the person as set by hand.
     - One-off sounds (a cough, a click, a door) can be found and marked for removal. The person does \
     the same with the Tidy Up button, which also lists ums, retakes, long pauses and mouth clicks.

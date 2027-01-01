@@ -192,7 +192,7 @@ struct ExportTests {
         var o = CleanOptions()
         o.loudness = .broadcast
         #expect(o.chainSettings.targetLUFS == -23)
-        #expect(o.summary == "Natural style, evenness left, boom off, noise -24 dB, s sounds left, harsh tone left, -23 LUFS")
+        #expect(o.summary == "Natural style, volume left uneven, boom off, noise -24 dB, s sounds left, harsh tone left, -23 LUFS")
         #expect(o.summary.unicodeScalars.allSatisfy { $0.isASCII })
     }
 

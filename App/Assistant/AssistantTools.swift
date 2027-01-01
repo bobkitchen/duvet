@@ -114,17 +114,19 @@ final class AssistantTools {
         }
 
         await server.addTool(tool("set_cleaning", "Set cleaning",
-            "Changes how a recording sounds. Only the values you pass change. The app itself shows two sliders, Background noise (noise_db and echo_db together) and Voice (tone), and works the rest out; anything else you set is listed there as set by hand, with a button back to automatic. The cleaned copy updates itself, and playback follows; call clean to wait until it's done.",
+            "Changes how a recording sounds. Only the values you pass change. The app itself shows four sliders, Noise and echo (noise_db and echo_db together), Bass (bass), Treble (tone) and Even out volume (evenness), and works the rest out; anything else you set is listed there as set by hand, with a button back to automatic. The cleaned copy updates itself, and playback follows; call clean to wait until it's done.",
             ["take": take,
              "style": ["type": "string", "enum": ["natural", "clean"], "description": "clean is what the app uses: it also takes out room echo, but needs a minute or two per minute of audio the first time, and a model the person downloads. natural is quicker."],
-             "strength": ["type": "string", "enum": ["off", "light", "medium", "strong"], "description": "Evens out loud and quiet words (compression). off is usual."],
-             "reduce_boom": ["type": "string", "enum": ["automatic", "off", "low", "medium", "high"], "description": "Low rumble and proximity boom. off is usual: a cut takes the body of the voice with it. For a room that booms badly, automatic cuts as much as levels it."],
+             "strength": ["type": "string", "enum": ["off", "light", "medium", "strong"], "description": "Even out volume in steps; evenness sets it exactly. off is usual."],
+             "evenness": ["type": "number", "minimum": 0, "maximum": 1, "description": "The Even out volume slider: how far loud and quiet words are brought together (compression), from 0 off (the usual) to 1 strong."],
+             "bass": ["type": "number", "minimum": -1, "maximum": 1, "description": "The Bass slider: -1 takes 10 dB off where this voice's lows stand out most, 0 as it was recorded (the usual), 1 adds 4 dB of low warmth."],
+             "reduce_boom": ["type": "string", "enum": ["automatic", "off", "low", "medium", "high"], "description": "Low rumble and proximity boom. off is usual: a cut takes the body of the voice with it. For a room that booms badly, automatic cuts as much as levels it. Separate from the Bass slider, and adds to it."],
              "reduce_noise": ["type": "string", "enum": ["off", "low", "medium", "high"], "description": "Background noise in steps; noise_db sets it exactly."],
              "tame_esses": ["type": "boolean", "description": "Turns softening of sharp s sounds off, or on at a medium amount."],
              "esses": ["type": "number", "minimum": 0, "maximum": 1, "description": "How much to soften sharp s sounds: 0 off (the usual), 0.5 medium, 1 most (up to 12 dB off the s band)."],
              "remove_clicks": ["type": "boolean", "description": "Soften mouth clicks."],
              "soften_breaths": ["type": "boolean", "description": "Turns down breaths between phrases; words are left alone. On is usual."],
-             "tone": ["type": "number", "minimum": -1, "maximum": 1, "description": "The Voice slider: -1 softest, 0 as it was recorded (the usual), 1 clearest. The s sounds move with it unless esses was set."],
+             "tone": ["type": "number", "minimum": -1, "maximum": 1, "description": "The Treble slider: -1 least (softer), 0 as it was recorded (the usual), 1 most (clearer). The s sounds move with it unless esses was set."],
              "soften_tone": ["type": "boolean", "description": "Softens a voice that measures harsher than usual (3-6 kHz), only as far as it needs, whatever tone is. Off is usual."],
              "loudness": ["type": "string", "enum": ["broadcast", "standard", "loud"], "description": "-23, -16 or -14 LUFS."],
              "voice_db": ["type": "number", "description": "Style clean only: the voice's level, -60 (off) to 0. The app has no slider for it; leave it at 0."],
@@ -269,6 +271,8 @@ final class AssistantTools {
         var take: String?
         var style: CleanOptions.Style?
         var strength: CleanOptions.Strength?
+        var evenness: Double?
+        var bass: Double?
         var reduce_boom: CleanOptions.BoomCut?
         var reduce_noise: CleanOptions.Amount?
         var tame_esses: Bool?
@@ -487,6 +491,8 @@ final class AssistantTools {
         var summary: String
         var style: String
         var strength: String
+        var evenness: Double
+        var bass: Double
         var reduceBoom: String
         var reduceNoise: String
         var tameEsses: Bool
@@ -509,6 +515,8 @@ final class AssistantTools {
             summary = o.summary
             style = o.style.rawValue
             strength = o.strength.rawValue
+            evenness = o.evenness
+            bass = o.bass
             reduceBoom = o.reduceBoom.rawValue
             reduceNoise = o.reduceNoise.rawValue
             tameEsses = o.tameEsses
@@ -679,6 +687,8 @@ final class AssistantTools {
         if let v = args.style { o.style = v }
         if let v = args.tone { o.setTone(v) }
         if let v = args.strength { o.strength = v }
+        if let v = args.evenness { o.evenness = v }
+        if let v = args.bass { o.bass = v }
         if let v = args.reduce_boom { o.reduceBoom = v }
         if let v = args.reduce_noise { o.reduceNoise = v }
         if let v = args.tame_esses { o.tameEsses = v }

@@ -446,10 +446,10 @@ struct TrimSection: View {
         case .removed:
             if !model.isCleaned(take) { "getting it ready…" }
             else if let heard {
-                heard.isSilent ? "nothing is taken out. Turn Background noise up to remove some."
-                    : heard.enlarged > 1.5 ? "only what Background noise takes out, drawn larger to show it."
-                    : "only what Background noise takes out."
-            } else { "working out what Background noise takes out…" }
+                heard.isSilent ? "nothing is taken out. Turn Noise and echo up to remove some."
+                    : heard.enlarged > 1.5 ? "only what Noise and echo takes out, drawn larger to show it."
+                    : "only what Noise and echo takes out."
+            } else { "working out what Noise and echo takes out…" }
         }
         return Text("\(Text(model.hears.title).fontWeight(.semibold).foregroundStyle(Color.flatInk)): \(detail)")
     }

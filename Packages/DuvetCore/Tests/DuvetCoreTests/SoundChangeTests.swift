@@ -21,6 +21,8 @@ struct SoundChangeTests {
         #expect(Self.change { $0.reduceBoom = .high } == .boom)
         #expect(Self.change { $0.loudness = .loud } == .loudness)
         #expect(Self.change { $0.strength = .strong } == .evenness)
+        #expect(Self.change { $0.evenness = 0.1 } == .evenness)
+        #expect(Self.change { $0.bass = -0.3 } == .bass)
         #expect(Self.change { $0.removeClicks = true } == .clicks)
         #expect(Self.change { $0.softenBreaths = false } == .breaths)
         #expect(Self.change { $0.softenTone = true } == .harshness)
@@ -49,14 +51,23 @@ struct SoundChangeTests {
         #expect(SoundChange.boom.outcome(options: options, report: Self.report()) == "left as it was recorded")
     }
 
-    @Test func theTwoSlidersAnswerInWords() {
+    @Test func theSlidersAnswerInWords() {
         var options = CleanOptions()
         #expect(SoundChange.background.outcome(options: options, report: Self.report()) == "now mostly gone")
-        #expect(SoundChange.tone.outcome(options: options, report: Self.report()) == "now natural")
+        #expect(SoundChange.tone.outcome(options: options, report: Self.report()) == "now as recorded")
         options.backgroundDB = 0
         options.setTone(0.4)
         #expect(SoundChange.background.outcome(options: options, report: Self.report()) == "left as it was recorded")
-        #expect(SoundChange.tone.outcome(options: options, report: Self.report()) == "now clearer")
+        #expect(SoundChange.tone.outcome(options: options, report: Self.report()) == "now more")
+    }
+
+    @Test func bassSaysHowMuchAndWhere() {
+        var options = CleanOptions()
+        #expect(SoundChange.bass.outcome(options: options, report: Self.report()) == "left as it was recorded")
+        options.bass = -0.4
+        #expect(SoundChange.bass.outcome(options: options, report: Self.report { $0.bassHz = 163.2 }) == "took 4 dB off at 163 Hz")
+        options.bass = 0.75
+        #expect(SoundChange.bass.outcome(options: options, report: Self.report { $0.bassHz = 160 }) == "added 3 dB around 160 Hz")
     }
 
     @Test func loudnessOwnsUpWhenItFallsShort() {

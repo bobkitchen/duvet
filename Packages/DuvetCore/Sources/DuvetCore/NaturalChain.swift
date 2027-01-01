@@ -21,8 +21,8 @@ public enum NaturalChain {
     /// 3: how far it goes does too. 4: short spikes no longer hold it down.
     /// 5: click removal, and cuts before loudness. 6: breaths go completely.
     /// 7: breaths between phrases are turned down. 8: the voice's own tone
-    /// is kept.
-    public static let version = 8
+    /// is kept. 9: more treble reaches higher, and evening out goes further.
+    public static let version = 9
 
     public struct Settings: Sendable, Equatable, Codable {
         public var highPassHz: Double = 80
@@ -38,8 +38,14 @@ public enum NaturalChain {
         /// Most a second cut in the same place may take off the boomiest
         /// moments, in dB. 0 turns it off.
         public var dynamicBoomMaxDB: Double = 0
+        /// The Bass slider, in dB: below 0 turns the voice's lows down where
+        /// they stand out most, above 0 lifts them. 0 leaves them alone.
+        public var bassDB: Double = 0
         /// 1 turns compression off.
         public var compressionRatio: Double = 1
+        /// How far below the voice's usual level compression starts, in dB.
+        /// 0 only catches the loudest words; more brings the rest together.
+        public var compressionReachDB: Double = 0
         /// Most the de-esser may cut, in dB. 0 turns it off.
         public var deEssMaxDB: Double = 0
         /// How far above the voice's usual "s" level the de-esser starts
@@ -52,6 +58,8 @@ public enum NaturalChain {
         public var softerDB: Double = 0
         /// Lift near 2.5 kHz, in dB. 0 turns it off.
         public var presenceDB: Double = 0
+        /// Lift near 7 kHz, in dB. 0 turns it off.
+        public var airDB: Double = 0
         public var targetLUFS: Double = -16
         public var truePeakCeilingDB: Double = -1
         /// Never raise the take by more than this, so a near-silent take
@@ -93,13 +101,16 @@ public enum NaturalChain {
             boomCutDB = try c.decodeIfPresent(Double.self, forKey: .boomCutDB) ?? d.boomCutDB
             boomFurtherDB = try c.decodeIfPresent(Double.self, forKey: .boomFurtherDB) ?? d.boomFurtherDB
             dynamicBoomMaxDB = try c.decodeIfPresent(Double.self, forKey: .dynamicBoomMaxDB) ?? d.dynamicBoomMaxDB
+            bassDB = try c.decodeIfPresent(Double.self, forKey: .bassDB) ?? d.bassDB
             compressionRatio = try c.decodeIfPresent(Double.self, forKey: .compressionRatio) ?? d.compressionRatio
+            compressionReachDB = try c.decodeIfPresent(Double.self, forKey: .compressionReachDB) ?? d.compressionReachDB
             deEssMaxDB = try c.decodeIfPresent(Double.self, forKey: .deEssMaxDB) ?? d.deEssMaxDB
             deEssOffsetDB = try c.decodeIfPresent(Double.self, forKey: .deEssOffsetDB) ?? d.deEssOffsetDB
             // Settings saved before this existed were made without it.
             harshMaxDB = try c.decodeIfPresent(Double.self, forKey: .harshMaxDB) ?? 0
             softerDB = try c.decodeIfPresent(Double.self, forKey: .softerDB) ?? d.softerDB
             presenceDB = try c.decodeIfPresent(Double.self, forKey: .presenceDB) ?? d.presenceDB
+            airDB = try c.decodeIfPresent(Double.self, forKey: .airDB) ?? d.airDB
             targetLUFS = try c.decodeIfPresent(Double.self, forKey: .targetLUFS) ?? d.targetLUFS
             truePeakCeilingDB = try c.decodeIfPresent(Double.self, forKey: .truePeakCeilingDB) ?? d.truePeakCeilingDB
             maxGainDB = try c.decodeIfPresent(Double.self, forKey: .maxGainDB) ?? d.maxGainDB
@@ -131,6 +142,9 @@ public enum NaturalChain {
         /// Where the voice boomed and how much was cut there. Nil if nothing was.
         public var boomHz: Double?
         public var boomCutDB: Double?
+        /// The middle of what the Bass slider turned up or down. Nil if it
+        /// was left alone.
+        public var bassHz: Double?
         /// How much a harsh voice was turned down, leaving out what Tone
         /// took. Nil if it wasn't harsh.
         public var harshCutDB: Double?
@@ -366,9 +380,22 @@ public enum NaturalChain {
             }
         }
 
+        var bassHz: Double?
+        if settings.bassDB != 0 {
+            // Less comes off where this voice's lows are; more goes on in one
+            // place, wide enough for any voice, so a boom isn't what's lifted.
+            var place = Boom.warmth
+            if settings.bassDB < 0, let hump = Boom.spectrum(x, at: speech).flatMap({ Boom.hump(in: $0, sampleRate: sampleRate) }) {
+                place = hump.frequency
+            }
+            var bass = Biquad.peaking(frequency: place, q: 0.7, gainDB: settings.bassDB, sampleRate: sampleRate)
+            bass.process(&x)
+            bassHz = place
+        }
+
         if settings.mastering, settings.compressionRatio > 1 {
             let level = Loudness.levelDB(x, blockStarts: speech.activeBlockStarts, blockLength: speech.blockLength)
-            Compressor(thresholdDB: level + 2, ratio: settings.compressionRatio)
+            Compressor(thresholdDB: level + 2 - settings.compressionReachDB, ratio: settings.compressionRatio)
                 .process(&x, sampleRate: sampleRate)
         }
 
@@ -387,6 +414,11 @@ public enum NaturalChain {
 
         if settings.presenceDB != 0 {
             var lift = Biquad.peaking(frequency: 2_500, q: 0.8, gainDB: settings.presenceDB, sampleRate: sampleRate)
+            lift.process(&x)
+        }
+
+        if settings.airDB != 0 {
+            var lift = Biquad.peaking(frequency: 7_000, q: 0.7, gainDB: settings.airDB, sampleRate: sampleRate)
             lift.process(&x)
         }
 
@@ -426,6 +458,7 @@ public enum NaturalChain {
             roomToneAfterDB: roomToneAfterDB.map { $0 + stepDB },
             boomHz: boomHz,
             boomCutDB: boomCutDB,
+            bassHz: bassHz,
             harshCutDB: harshCutDB,
             clicks: clicks,
             breaths: breathCount,
@@ -481,6 +514,7 @@ extension NaturalChain.Report {
             roomToneAfterDB: try c.decodeIfPresent(Double.self, forKey: .roomToneAfterDB),
             boomHz: try c.decodeIfPresent(Double.self, forKey: .boomHz),
             boomCutDB: try c.decodeIfPresent(Double.self, forKey: .boomCutDB),
+            bassHz: try c.decodeIfPresent(Double.self, forKey: .bassHz),
             harshCutDB: try c.decodeIfPresent(Double.self, forKey: .harshCutDB),
             clicks: try c.decodeIfPresent(Int.self, forKey: .clicks),
             breaths: try c.decodeIfPresent(Int.self, forKey: .breaths),

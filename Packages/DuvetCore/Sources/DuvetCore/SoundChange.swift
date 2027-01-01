@@ -2,7 +2,7 @@ import Foundation
 
 /// The sound setting a person just changed, and what it did to the recording.
 public enum SoundChange: Sendable, Hashable, CaseIterable {
-    case background, echo, clicks, breaths, tone, esses, harshness, boom, evenness, loudness, quality
+    case background, echo, clicks, breaths, bass, tone, esses, harshness, boom, evenness, loudness, quality
     /// More than one at once: Reset, a named sound, undoing either.
     case several
 
@@ -22,7 +22,8 @@ public enum SoundChange: Sendable, Hashable, CaseIterable {
         if old.softenBreaths != new.softenBreaths { changes.append(.breaths) }
         if old.softenTone != new.softenTone { changes.append(.harshness) }
         if old.reduceBoom != new.reduceBoom { changes.append(.boom) }
-        if old.strength != new.strength { changes.append(.evenness) }
+        if old.bass != new.bass { changes.append(.bass) }
+        if old.evenness != new.evenness { changes.append(.evenness) }
         if old.loudness != new.loudness { changes.append(.loudness) }
         guard let first = changes.first else { return nil }
         self = changes.count == 1 ? first : .several
@@ -31,15 +32,16 @@ public enum SoundChange: Sendable, Hashable, CaseIterable {
     /// As the setting is called in the Sound panel.
     public var title: String {
         switch self {
-        case .background: "Background noise"
+        case .background: "Noise and echo"
         case .echo: "Room echo"
         case .clicks: "Mouth clicks"
         case .breaths: "Breaths"
-        case .tone: "Voice"
+        case .bass: "Bass"
+        case .tone: "Treble"
         case .esses: "“S” sounds"
         case .harshness: "Harsh voices"
         case .boom: "Boom"
-        case .evenness: "Evenness"
+        case .evenness: "Even out volume"
         case .loudness: "Loudness"
         case .quality: "Quality"
         case .several: "Sound"
@@ -57,8 +59,12 @@ public enum SoundChange: Sendable, Hashable, CaseIterable {
             return options.roomEchoDB <= CleanOptions.Mix.offDB ? "all taken out" : "turned down by \(Self.db(-options.roomEchoDB))"
         case .clicks: return options.removeClicks ? "now softened" : "left as they were recorded"
         case .breaths: return options.softenBreaths ? "now turned down" : "left as they were recorded"
+        case .bass:
+            let amount = options.chainSettings.bassDB
+            guard abs(amount) >= 0.5, let place = report.bassHz else { return "left as it was recorded" }
+            return "\(amount < 0 ? "took" : "added") \(Self.db(abs(amount))) \(amount < 0 ? "off at" : "around") \(Int(place.rounded())) Hz"
         case .tone:
-            return "now " + options.voiceText.lowercased()
+            return "now " + options.trebleText.lowercased()
         case .esses:
             return options.esses <= 0 ? "left as they were recorded" : "softening set to \(Int((options.esses * 100).rounded()))%"
         case .harshness:
