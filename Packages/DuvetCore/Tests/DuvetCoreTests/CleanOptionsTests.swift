@@ -11,8 +11,9 @@ import Testing
         var o = CleanOptions()
         o.strength = .strong
         #expect(o.chainSettings.compressionRatio > NaturalChain.Settings().compressionRatio)
+        let strong = o.chainSettings.compressionRatio
         o.strength = .light
-        #expect(o.chainSettings.compressionRatio < NaturalChain.Settings().compressionRatio)
+        #expect(o.chainSettings.compressionRatio > 1 && o.chainSettings.compressionRatio < strong)
 
         o = CleanOptions(); o.tameEsses = false
         #expect(o.chainSettings.deEssMaxDB == 0)
@@ -57,17 +58,27 @@ import Testing
         #expect(o.esses == 0.5)
     }
 
-    @Test func oldSwitchSettingsKeepTheirSound() throws {
-        func read(_ json: String) throws -> CleanOptions {
-            try JSONDecoder().decode(CleanOptions.self, from: Data(json.utf8))
-        }
-        let light = try read(#"{"strength":"light","tameEsses":true}"#)
-        #expect(abs(light.chainSettings.deEssMaxDB - 4) < 0.001 && light.chainSettings.deEssOffsetDB == 5)
-        #expect(try read(#"{"strength":"medium","tameEsses":true}"#).chainSettings.deEssMaxDB == 6)
-        let strong = try read(#"{"strength":"strong","tameEsses":true}"#)
-        #expect(strong.chainSettings.deEssMaxDB == 9 && strong.chainSettings.deEssOffsetDB == 5)
-        #expect(try read(#"{"strength":"strong","tameEsses":false}"#).chainSettings.deEssMaxDB == 0)
-        #expect(try read(#"{"strength":"light","esses":0.8}"#).esses == 0.8)
+    /// What DaVinci Resolve's Voice Isolation does: nothing but the noise
+    /// removal, the rumble filter and the level touch the voice.
+    @Test func theVoiceKeepsItsOwnToneUnlessAsked() {
+        let s = CleanOptions().chainSettings
+        #expect(!s.automaticBoom && s.boomCutDB == 0 && s.dynamicBoomMaxDB == 0)
+        #expect(s.compressionRatio == 1 && s.deEssMaxDB == 0)
+        #expect(s.harshMaxDB == 0 && s.softerDB == 0 && s.presenceDB == 0)
+    }
+
+    /// The tone was set against a sound that took a lot out of the voice, so
+    /// it starts again; everything else was a choice that still holds.
+    @Test func settingsFromBeforeTheVoiceKeptItsToneStartItAgain() throws {
+        let json = #"{"style":"clean","strength":"strong","boom":"automatic","reduceBoom":"medium","esses":0.68,"tameEsses":true,"softenTone":true,"tone":-0.73,"harshness":0.87,"clarity":0,"essesAreSeparate":false,"echoIsSeparate":false,"loudness":"broadcast","removeClicks":true,"softenBreaths":false,"mix":{"noise":{"levelDB":-60,"muted":false,"solo":false},"echo":{"levelDB":-60,"muted":false,"solo":false},"voice":{"levelDB":0,"muted":false,"solo":false},"linked":false}}"#
+        let old = try JSONDecoder().decode(CleanOptions.self, from: Data(json.utf8))
+        var expected = CleanOptions().with(style: .clean)
+        expected.loudness = .broadcast; expected.removeClicks = true; expected.softenBreaths = false; expected.backgroundDB = -60
+        #expect(old == expected)
+        // Only once: what's chosen from now on is kept.
+        var new = old
+        new.setTone(-0.73); new.strength = .light; new.reduceBoom = .automatic; new.softenTone = true
+        #expect(try JSONDecoder().decode(CleanOptions.self, from: JSONEncoder().encode(new)) == new)
     }
 
     @Test func aHarderDeEsserTakesMoreOffTheEsses() throws {
@@ -93,16 +104,13 @@ import Testing
         #expect(most < half * 0.85)
     }
 
-    @Test func boomIsAutomaticUnlessLessWasAskedFor() throws {
-        func decode(_ json: String) throws -> CleanOptions { try JSONDecoder().decode(CleanOptions.self, from: Data(json.utf8)) }
-        #expect(CleanOptions().reduceBoom == .automatic && CleanOptions().chainSettings.automaticBoom)
-        #expect(try decode(#"{"reduceBoom":"medium"}"#).reduceBoom == .automatic)
-        #expect(try decode(#"{"reduceBoom":"high"}"#).reduceBoom == .automatic)
-        #expect(try decode(#"{"reduceBoom":"off"}"#).reduceBoom == .off)
-        // Set to High from now on, it stays High.
-        var o = CleanOptions(); o.reduceBoom = .high
-        #expect(!o.chainSettings.automaticBoom)
-        #expect(try JSONDecoder().decode(CleanOptions.self, from: JSONEncoder().encode(o)) == o)
+    @Test func boomIsLeftUnlessAskedFor() throws {
+        #expect(CleanOptions().reduceBoom == .off)
+        for choice in CleanOptions.BoomCut.allCases {
+            var o = CleanOptions(); o.reduceBoom = choice
+            #expect(o.chainSettings.automaticBoom == (choice == .automatic))
+            #expect(try JSONDecoder().decode(CleanOptions.self, from: JSONEncoder().encode(o)) == o)
+        }
     }
 
     @Test func whatIsSetByHandIsNamedAndCanGoBackToAutomatic() {
@@ -112,7 +120,7 @@ import Testing
         // Clicks belong to the recording, not to the next one.
         #expect(!o.startingPoint.removeClicks && o.startingPoint.tone == -0.4 && o.startingPoint.roomEchoDB == -40)
         let sliders = o
-        o.reduceBoom = .low; o.esses = 0.9; o.roomEchoDB = -10; o.softenTone = false; o.loudness = .loud
+        o.reduceBoom = .low; o.esses = 0.9; o.roomEchoDB = -10; o.softenTone = true; o.loudness = .loud
         #expect(o.setByHand == ["room echo", "boom", "\u{201C}s\u{201D} sounds", "harshness", "loudness"])
         #expect(o.automatic == sliders)
         #expect(CleanOptions().setByHand == ["fast cleaning"])
@@ -140,18 +148,16 @@ import Testing
         let json = #"{"style":"studio","strength":"strong","reduceNoise":"high","loudness":"loud"}"#
         let o = try JSONDecoder().decode(CleanOptions.self, from: Data(json.utf8))
         #expect(o.style == .clean)
-        #expect(o.strength == .strong)
         #expect(o.loudness == .loud)
         // No faders were saved with Studio: they follow its noise setting.
         #expect(o.mix == CleanOptions.Mix(reduction: .high))
     }
 
     @Test func oldOrDamagedSavesKeepWhatTheyCan() throws {
-        let json = Data(#"{"strength":"strong","reduceNoise":"extreme"}"#.utf8)
+        let json = Data(#"{"loudness":"loud","reduceNoise":"extreme"}"#.utf8)
         let o = try JSONDecoder().decode(CleanOptions.self, from: json)
-        #expect(o.strength == .strong)
         #expect(o.reduceNoise == .medium)
-        #expect(o.loudness == .standard)
+        #expect(o.loudness == .loud)
     }
 }
 

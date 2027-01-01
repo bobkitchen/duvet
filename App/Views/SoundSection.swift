@@ -1,9 +1,9 @@
 import SwiftUI
 import DuvetCore
 
-/// How the recording sounds: how much background noise is left, and how the
-/// voice sounds. Boom, harshness, loudness and the rest are worked out from
-/// the recording. Every change is heard as it's made.
+/// How the recording sounds, in four sliders named so they need no
+/// explaining. Left alone, the voice keeps the tone it was recorded with. The
+/// volume is worked out from the recording. Every change is heard as it's made.
 struct SoundSection: View {
     @Environment(RecorderModel.self) private var model
     let take: Take
@@ -12,9 +12,9 @@ struct SoundSection: View {
     var body: some View {
         SectionHeader("Sound") { EmptyView() }
         SoundSlider(
-            title: "Background noise", detail: noiseDetail,
-            help: "How much of everything that isn't your voice is taken out. All the way can sound processed.",
-            value: noise, range: 0...(-CleanOptions.Mix.offDB), ends: ("Leave", "Remove"),
+            title: "Noise and echo",
+            help: "How much of everything that isn't your voice is taken out: hiss, hum, traffic and room echo. All the way can sound processed.",
+            value: noise, range: 0...(-CleanOptions.Mix.offDB), ends: ("Keep", "Remove"),
             valueText: options.backgroundText
         )
         .environment(\.applying, model.progress(of: .background, for: take))
@@ -24,12 +24,29 @@ struct SoundSection: View {
         }
         Hairline()
         SoundSlider(
-            title: "Voice", detail: "How your voice sounds",
-            help: "The middle suits most voices, and already takes the edge off a harsh one. Go softer if it still sounds sharp, or clearer if it sounds dull.",
-            value: voice, range: -1...1, neutral: 0, ends: ("Softer", "Clearer"),
-            valueText: options.voiceText
+            title: "Bass",
+            help: "The low part of your voice. Less helps if it sounds boomy, more if it sounds thin.",
+            value: centred($options.bass), range: -1...1, neutral: 0, ends: ("Less", "More"),
+            valueText: options.bassText
+        )
+        .environment(\.applying, model.progress(of: .bass, for: take))
+        Hairline()
+        SoundSlider(
+            title: "Treble",
+            help: "The high part of your voice. Less helps if it sounds sharp, more if it sounds dull.",
+            value: centred(Binding(get: { options.tone }, set: { options.setTone($0) })),
+            range: -1...1, neutral: 0, ends: ("Less", "More"),
+            valueText: options.trebleText
         )
         .environment(\.applying, model.progress(of: .tone, for: take))
+        Hairline()
+        SoundSlider(
+            title: "Even out volume",
+            help: "Brings quiet and loud words closer together. Helps if you moved around or your voice rose and fell.",
+            value: evenness, ends: ("Off", "Strong"),
+            valueText: options.evennessText
+        )
+        .environment(\.applying, model.progress(of: .evenness, for: take))
         byHand
     }
 
@@ -39,14 +56,13 @@ struct SoundSection: View {
     }
 
     /// Settles on the middle when it's let go near it.
-    private var voice: Binding<Double> {
-        Binding(get: { options.tone }, set: { options.setTone(abs($0) < 0.06 ? 0 : $0) })
+    private func centred(_ value: Binding<Double>) -> Binding<Double> {
+        Binding(get: { value.wrappedValue }, set: { value.wrappedValue = abs($0) < 0.06 ? 0 : $0 })
     }
 
-    private var noiseDetail: String {
-        model.isWaitingForBest(take) && model.cleanModel.isReady
-            ? "Hiss, hum, traffic and room echo. You'll hear the echo go once the finishing touches are done."
-            : "Hiss, hum, traffic and room echo"
+    /// Settles on Off when it's let go near it.
+    private var evenness: Binding<Double> {
+        Binding(get: { options.evenness }, set: { options.evenness = $0 < 0.04 ? 0 : $0 })
     }
 
     /// Everything without a control is automatic, unless Claude or an older
@@ -63,7 +79,7 @@ struct SoundSection: View {
                 Button("Use Automatic") { options = options.automatic }
                     .buttonStyle(.flat)
                     .controlSize(.small)
-                    .help("Let Duvet work these out from the recording. The two sliders stay where they are.")
+                    .help("Let Duvet work these out from the recording. The sliders stay where they are.")
             }
             .font(.flatMeta)
             .foregroundStyle(Color.flatInk2)
@@ -75,7 +91,6 @@ struct SoundSection: View {
 /// A setting on a scale, with what each end means and where it is now.
 private struct SoundSlider: View {
     let title: String
-    let detail: String
     let help: String
     @Binding var value: Double
     var range: ClosedRange<Double> = 0...1
@@ -88,15 +103,9 @@ private struct SoundSlider: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title)
-                        .font(.flatLabel)
-                        .foregroundStyle(Color.flatInk)
-                    Text(detail)
-                        .font(.flatMeta)
-                        .foregroundStyle(Color.flatInk2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                Text(title)
+                    .font(.flatLabel)
+                    .foregroundStyle(Color.flatInk)
                 Spacer(minLength: 4)
                 ApplyLook(progress: applying) { look in
                     Text(valueText)

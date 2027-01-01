@@ -20,6 +20,8 @@ enum Boom {
     static let body: [(frequency: Double, level: Double)] = [
         (800, 56.8), (1_000, 53.7), (1_250, 53.0), (1_600, 52.0), (2_000, 48.7), (2_500, 48.1), (3_150, 46.8),
     ]
+    /// Where the Bass slider adds warmth, in Hz.
+    static let warmth = 160.0
     /// Where a hump may be, a sixth of an octave apart.
     static let places = (0..<11).map { 90 * pow(2, Double($0) / 6) }.filter { $0 <= 285 }
 

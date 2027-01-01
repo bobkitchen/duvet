@@ -167,15 +167,17 @@ Ground rules that hold for all of them:
 
 **Status (built):** `scripts/release.sh` archives with the version and a build number (the commit count), exports with Developer ID, notarises and staples the app and the DMG, makes the Sparkle appcast (signed with an EdDSA key kept in the login keychain; the existing appcast is downloaded first so older versions stay listed), updates `Casks/duvet.rb` and creates a draft GitHub release with the DMG and `appcast.xml`. The feed URL is the latest release's `appcast.xml`, so publishing a release is what makes the update live. Sparkle 2 runs from the sandbox through its installer launcher service and the `-spks`/`-spki` mach-lookup exceptions; it's off in builds without the public key (every Xcode build), so development copies never offer updates. The icon is an ink microphone on a paper tile with the red record dot (`Icon/` has the SVG source and the 1024 px master). About Duvet lists DeepFilterNet, Sidon, RE-USE and Sparkle with their full licence texts. Weights: DeepFilterNet stays bundled (2.2 MB); Sidon (≈430 MB) and RE-USE (39 MB) stay downloaded on first use, which keeps the DMG at about 4 MB. Checked: `release.sh build` gives a Developer ID-signed app and DMG that pass `codesign --verify --deep --strict` and are refused by Gatekeeper only for not being notarised. Not yet run: `setup` and `release`, which need the notary sign-in.
 
-### Five controls
-What a person sees is Background noise, Voice, Tidy Up, Original/Result and Export (with loudness in it). Everything else is automatic:
-- Boom: cut by as much as the recording booms. A clear hump (3 dB or more over a usual voice) gets what High gave it; a slight one is only levelled.
-- Room echo goes with Background noise. Harsh voices and evenness adapt to the recording as before.
+### Few controls
+What a person sees is four sliders, Tidy Up, Original/Result and Export (with loudness in it). Everything else is automatic:
+- The sliders (January 2027) are Noise and echo, Bass, Treble, and Even out volume. Their names have to say what they do by themselves, so there are no descriptions under them. Before, there were two, Background noise and Voice; once the tone stages were off by default, there was no way to ask for them. Bass and Treble are as recorded in the middle; Even out volume starts at Off. Bass takes up to 10 dB off where the voice's lows stand out most, or adds up to 4 dB around 160 Hz. Treble takes up to 5 dB off 3–6 kHz and softens "s" sounds, or lifts 2–8 kHz by about 3 dB. Even out volume at Strong brought the spread between words from 7.9 to 5.3 dB and from 9.7 to 5.8 dB on two recordings.
+- Boom: until January 2027, cut by as much as the recording booms. Off by default now (see the next point).
+- The voice's own tone: kept by default since January 2027. DaVinci Resolve's Voice Isolation (DeepFilterNet 2) was run on two recordings and compared with Duvet at matched loudness. Resolve changed the voice's tone by about 0.3 dB. Duvet's boom cut, compression, de-esser and harshness cut together took 5–7 dB of body (100–250 Hz against 500 Hz–2 kHz) out. With them off, Duvet is within 0.3 dB of Resolve at −20 LUFS or quieter, and within 1 dB at −16, where the limiter makes the difference. They can still be turned on by an assistant, and the sliders can bring them back. Settings saved before this start again in the middle.
+- Room echo goes with Noise and echo.
 - Loudness: brief spikes are taken off by up to 12 dB first, so a few of them don't keep a recording under podcast level. A voice that's peaky throughout still stays quieter rather than squashed.
 - Top bar: Teleprompter, with its name, sits beside the recorder; only Claude and Show/Hide Editor stay on the right.
 - One-off sounds and mouth clicks are in the Tidy Up list. Nothing is removed until asked.
 - Always the better quality; the quick one plays until it's ready.
-- Saved sounds, Advanced, listening to Noise and the Tidy Up strength are gone. New recordings start with the two sliders as last set.
+- Saved sounds, Advanced, listening to Noise and the Tidy Up strength are gone. New recordings start with the sliders as last set.
 - Claude can still set the finer values. The Sound panel then says what was set by hand, with a button back to automatic.
 
 ## Decided

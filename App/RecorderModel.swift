@@ -578,7 +578,7 @@ final class RecorderModel {
 
     var selectedTake: Take? { takes.first { $0.id == selectedTakeID } }
 
-    /// Where a new recording's two sliders start: as they were last set.
+    /// Where a new recording's sliders start: as they were last set.
     private(set) var startingOptions: CleanOptions = RecorderModel.savedStartingOptions() {
         didSet { if startingOptions != oldValue { Self.save(startingOptions, key: Self.startingOptionsKey) } }
     }
@@ -646,6 +646,8 @@ final class RecorderModel {
         // recording made somewhere else.
         var starting = startingOptions
         if options.tone != previous.tone { starting.setTone(options.tone) }
+        if options.bass != previous.bass { starting.bass = options.bass }
+        if options.evenness != previous.evenness { starting.evenness = options.evenness }
         if options.backgroundDB != previous.backgroundDB { starting.backgroundDB = options.backgroundDB }
         startingOptions = starting
         updateResult(for: take)

@@ -294,8 +294,8 @@ private struct ResultStatus: View {
         guard model.options(for: take).setByHand.isEmpty else { return ("Ready", "changes are saved as you make them", .flatGood) }
         // Sharp peaks can keep a recording below podcast level.
         return ("Ready", model.isAsLoudAsItGoes(take)
-                ? "boom and harshness fixed; volume as high as it goes"
-                : "boom, harshness and volume fixed automatically", .flatGood)
+                ? "volume as high as it goes"
+                : "volume set automatically", .flatGood)
     }
 
     static func wait(_ seconds: Double?) -> String {

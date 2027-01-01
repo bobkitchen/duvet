@@ -349,12 +349,7 @@ struct CleanedInfo: Codable, Sendable, Equatable {
     static func decode(_ data: Data) throws -> CleanedInfo {
         let d = JSONDecoder()
         d.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
-        var info = try d.decode(CleanedInfo.self, from: data)
-        // Copies made before the harsh tone was softened weren't, whatever
-        // new settings start with.
-        if let saved = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["options"] as? [String: Any],
-           saved["softenTone"] == nil { info.options.softenTone = false }
-        return info
+        return try d.decode(CleanedInfo.self, from: data)
     }
 }
 
