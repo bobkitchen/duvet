@@ -23,7 +23,7 @@ struct SoundChangeTests {
         #expect(Self.change { $0.strength = .strong } == .evenness)
         #expect(Self.change { $0.removeClicks = true } == .clicks)
         #expect(Self.change { $0.softenBreaths = false } == .breaths)
-        #expect(Self.change { $0.softenTone = false } == .harshness)
+        #expect(Self.change { $0.softenTone = true } == .harshness)
         #expect(Self.change { $0.style = .natural } == .quality)
         #expect(Self.change { $0.esses = 0.9 } == .esses)
         #expect(Self.change { $0.roomEchoDB = -50 } == .echo)
@@ -36,11 +36,12 @@ struct SoundChangeTests {
     }
 
     @Test func twoAtOnceAreSeveral() {
-        #expect(Self.change { $0.reduceBoom = .off; $0.loudness = .loud } == .several)
+        #expect(Self.change { $0.reduceBoom = .low; $0.loudness = .loud } == .several)
     }
 
     @Test func boomSaysWhereAndHowMuchOrThatThereWasNone() {
         var options = CleanOptions()
+        options.reduceBoom = .automatic
         let found = Self.report { $0.boomHz = 145.2; $0.boomCutDB = 5.9 }
         #expect(SoundChange.boom.outcome(options: options, report: found) == "took 6 dB off at 145 Hz")
         #expect(SoundChange.boom.outcome(options: options, report: Self.report()) == "no boom found, so nothing was cut")
@@ -65,10 +66,12 @@ struct SoundChangeTests {
     }
 
     @Test func theReportSaysWhatWasCut() throws {
-        let report = try NaturalChain.render(BoomTests.voice(extra: 6), sampleRate: rate).report
+        var settings = NaturalChain.Settings()
+        settings.automaticBoom = true
+        let report = try NaturalChain.render(BoomTests.voice(extra: 6), sampleRate: rate, settings: settings).report
         let place = try #require(report.boomHz), cut = try #require(report.boomCutDB)
         #expect(abs(place - 125) < 15 && cut > 7 && cut <= 10.05, "\(place) Hz, \(cut) dB")
-        #expect(try NaturalChain.render(BoomTests.voice(), sampleRate: rate).report.boomHz == nil)
+        #expect(try NaturalChain.render(BoomTests.voice(), sampleRate: rate, settings: settings).report.boomHz == nil)
         // It's saved beside the cleaned copy, so the message survives a restart.
         let saved = try JSONDecoder().decode(NaturalChain.Report.self, from: JSONEncoder().encode(report))
         #expect(abs((saved.boomHz ?? 0) - place) < 0.001 && abs((saved.boomCutDB ?? 0) - cut) < 0.001, "\(report) → \(saved)")

@@ -192,7 +192,7 @@ struct ExportTests {
         var o = CleanOptions()
         o.loudness = .broadcast
         #expect(o.chainSettings.targetLUFS == -23)
-        #expect(o.summary == "Natural style, medium strength, boom automatic, noise -24 dB, s sounds softened 50%, harsh tone softened if needed, -23 LUFS")
+        #expect(o.summary == "Natural style, evenness left, boom off, noise -24 dB, s sounds left, harsh tone left, -23 LUFS")
         #expect(o.summary.unicodeScalars.allSatisfy { $0.isASCII })
     }
 
@@ -201,10 +201,12 @@ struct ExportTests {
     @Test func unmasteredSkipsDynamicsAndLoudness() throws {
         let take = fixtureTake()
         let start = Int(3 * rate)
-        var settings = NaturalChain.Settings()
+        var evened = NaturalChain.Settings()
+        evened.compressionRatio = 2.5
+        var settings = evened
         settings.mastering = false
         let (raw, report) = try NaturalChain.render(take, sampleRate: rate, startFrame: start, settings: settings)
-        let (mastered, _) = try NaturalChain.render(take, sampleRate: rate, startFrame: start)
+        let (mastered, _) = try NaturalChain.render(take, sampleRate: rate, startFrame: start, settings: evened)
         #expect(raw.count == mastered.count)
         #expect(report.limitedDB == 0)
         #expect(Loudness.truePeakDB(raw) <= -1 + 0.05)
@@ -214,7 +216,7 @@ struct ExportTests {
         // Quiet and loud passages stay further apart without compression.
         let uneven = fixtureTake(level: 0.04) + fixtureTake(level: 0.2, roomToneSeconds: 0)
         let (rawUneven, _) = try NaturalChain.render(uneven, sampleRate: rate, startFrame: start, settings: settings)
-        let (masteredUneven, _) = try NaturalChain.render(uneven, sampleRate: rate, startFrame: start)
+        let (masteredUneven, _) = try NaturalChain.render(uneven, sampleRate: rate, startFrame: start, settings: evened)
         let gap = { (x: [Float]) in
             Loudness.integratedLUFS(Array(x.suffix(x.count / 2)), sampleRate: rate)
                 - Loudness.integratedLUFS(Array(x.prefix(x.count / 2)), sampleRate: rate)

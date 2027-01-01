@@ -28,9 +28,9 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         }
     }
 
-    /// How hard compression and de-essing work.
+    /// How far loud and quiet words are evened out.
     public enum Strength: String, Codable, Sendable, CaseIterable {
-        case light, medium, strong
+        case off, light, medium, strong
     }
 
     public enum Amount: String, Codable, Sendable, CaseIterable {
@@ -38,7 +38,7 @@ public struct CleanOptions: Codable, Sendable, Equatable {
     }
 
     public enum BoomCut: String, Codable, Sendable, CaseIterable {
-        /// As much as the recording needs (see `Boom.automatic`).
+        /// As much as it takes to level the boom (see `Boom.automatic`).
         case automatic
         case off, low, medium, high
     }
@@ -62,8 +62,10 @@ public struct CleanOptions: Codable, Sendable, Equatable {
     }
 
     public var style: Style = .natural
-    public var strength: Strength = .medium
-    public var reduceBoom: BoomCut = .automatic
+    public var strength: Strength = .off
+    /// Off, because a cut big enough to hear takes the body of the voice
+    /// with it. For rooms that boom badly.
+    public var reduceBoom: BoomCut = .off
     /// The background noise level in steps, as it was before the slider.
     /// Both styles use `mix.noise` now; this reads and sets it.
     public var reduceNoise: Amount {
@@ -77,10 +79,9 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         }
         set { mix.noise.levelDB = Mix(reduction: newValue).noise.levelDB }
     }
-    /// How much to soften "s" sounds: 0 is off, 1 the most. 0.5 is what
-    /// the old on switch gave at Medium strength. It follows Tone until it's
-    /// set by itself.
-    public var esses: Double = 0.5 {
+    /// How much to soften "s" sounds: 0 is off, 1 the most. It follows Tone
+    /// until it's set by itself.
+    public var esses: Double = 0 {
         didSet {
             if !(0...1).contains(esses) { esses = min(max(esses, 0), 1) }
             essesAreSeparate = abs(esses - Self.details(forTone: tone).esses) > 0.005
@@ -101,15 +102,13 @@ public struct CleanOptions: Codable, Sendable, Equatable {
     /// The Tone slider: softer below 0, crisper above, from -1 to 1. It sets
     /// `harshness`, `esses` and `clarity` (see `setTone`).
     public private(set) var tone = 0.0
-    /// The softer half of Tone, from 0.5 (none) to 1. Under 0.5 only in
-    /// settings from when it had its own slider, where it softened a harsh
-    /// voice less than usual.
+    /// The softer half of Tone, from 0.5 (none) to 1.
     public private(set) var harshness = 0.5
     /// The crisper half of Tone, from 0 (none) to 1.
     public private(set) var clarity = 0.0
     /// Whether a voice that's measured to be harsh is softened, whatever
     /// Tone is set to.
-    public var softenTone = true
+    public var softenTone = false
     /// True once room echo was set by itself, so Background leaves it be.
     public private(set) var echoIsSeparate = false
     /// Soften mouth clicks (lip smacks, tongue clicks).
@@ -120,7 +119,7 @@ public struct CleanOptions: Codable, Sendable, Equatable {
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case style, strength, boom, reduceBoom, reduceNoise, esses, tameEsses, loudness, mix, removeClicks, softenBreaths, softenTone, tone, harshness, clarity, essesAreSeparate, echoIsSeparate
+        case style, strength, boom, reduceBoom, reduceNoise, esses, tameEsses, loudness, mix, removeClicks, softenBreaths, softenTone, tone, harshness, clarity, essesAreSeparate, echoIsSeparate, toneVersion
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -143,6 +142,7 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         try c.encode(clarity, forKey: .clarity)
         try c.encode(essesAreSeparate, forKey: .essesAreSeparate)
         try c.encode(echoIsSeparate, forKey: .echoIsSeparate)
+        try c.encode(2, forKey: .toneVersion)
     }
 
     public init(from decoder: any Decoder) throws {
@@ -151,43 +151,25 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = CleanOptions()
         style = Style.decode(c) ?? d.style
-        strength = (try? c.decode(Strength.self, forKey: .strength)) ?? d.strength
-        if let saved = try? c.decode(BoomCut.self, forKey: .boom) {
-            reduceBoom = saved
-        } else if let old = try? c.decode(BoomCut.self, forKey: .reduceBoom), old == .off || old == .low {
-            // Medium was the usual and High was for a boomy room: automatic
-            // does both. Asking for less was a choice, so it stays.
-            reduceBoom = old
-        }
-        if let saved = try? c.decode(Double.self, forKey: .esses) {
-            esses = saved
-        } else if (try? c.decode(Bool.self, forKey: .tameEsses)) == false {
-            esses = 0
-        } else {
-            // Saved with the old switch: keep the amount Strength gave it.
-            esses = switch strength {
-            case .light: 1.0 / 3
-            case .medium: 0.5
-            case .strong: 0.75
-            }
-        }
         loudness = (try? c.decode(Loudness.self, forKey: .loudness)) ?? d.loudness
         removeClicks = (try? c.decode(Bool.self, forKey: .removeClicks)) ?? d.removeClicks
         softenBreaths = (try? c.decode(Bool.self, forKey: .softenBreaths)) ?? d.softenBreaths
         func amount(_ key: CodingKeys, in range: ClosedRange<Double>) -> Double? {
             (try? c.decode(Double.self, forKey: key)).map { min(max($0, range.lowerBound), range.upperBound) }
         }
-        tone = amount(.tone, in: -1...1) ?? d.tone
-        clarity = amount(.clarity, in: 0...1) ?? d.clarity
-        let own = Self.details(forTone: tone)
-        harshness = amount(.harshness, in: 0...1) ?? own.harshness
-        softenTone = (try? c.decode(Bool.self, forKey: .softenTone)) ?? d.softenTone
-        if harshness == 0 {
-            // From when harshness had its own slider and that was off.
-            softenTone = false
-            harshness = 0.5
+        // Until the voice kept its own tone, these were set against a sound
+        // that took a lot out of it, so they start again.
+        if (try? c.decode(Int.self, forKey: .toneVersion)) != nil {
+            strength = (try? c.decode(Strength.self, forKey: .strength)) ?? d.strength
+            reduceBoom = (try? c.decode(BoomCut.self, forKey: .boom)) ?? d.reduceBoom
+            tone = amount(.tone, in: -1...1) ?? d.tone
+            let own = Self.details(forTone: tone)
+            harshness = amount(.harshness, in: 0.5...1) ?? own.harshness
+            clarity = amount(.clarity, in: 0...1) ?? own.clarity
+            softenTone = (try? c.decode(Bool.self, forKey: .softenTone)) ?? d.softenTone
+            esses = amount(.esses, in: 0...1) ?? own.esses
+            essesAreSeparate = (try? c.decode(Bool.self, forKey: .essesAreSeparate)) ?? (abs(esses - own.esses) > 0.005)
         }
-        essesAreSeparate = (try? c.decode(Bool.self, forKey: .essesAreSeparate)) ?? (abs(esses - own.esses) > 0.005)
         // Written until both styles shared the noise slider. Natural went by
         // it; Deep only did before it had faders.
         let steps = try? c.decode(Amount.self, forKey: .reduceNoise)
@@ -211,7 +193,7 @@ public struct CleanOptions: Codable, Sendable, Equatable {
     /// One plain-ASCII line describing these choices, for file metadata
     /// such as a Broadcast WAV's coding history.
     public var summary: String {
-        var parts = ["\(style.fileLabel) style", "\(strength.rawValue) strength", "boom \(reduceBoom.rawValue)"]
+        var parts = ["\(style.fileLabel) style", strength == .off ? "evenness left" : "\(strength.rawValue) evening out", "boom \(reduceBoom.rawValue)"]
         if style == .clean {
             parts.append(contentsOf: VoiceSplit.Part.allCases.map { "\($0.rawValue) \(mix.summary(for: $0))" })
         } else {
@@ -237,6 +219,7 @@ public struct CleanOptions: Codable, Sendable, Equatable {
     public var chainSettings: NaturalChain.Settings {
         var s = NaturalChain.Settings()
         switch strength {
+        case .off: s.compressionRatio = 1
         case .light: s.compressionRatio = 1.8
         case .medium: s.compressionRatio = 2.5
         case .strong: s.compressionRatio = 3.5
@@ -266,7 +249,7 @@ public struct CleanOptions: Codable, Sendable, Equatable {
         if loudness == .loud { s.maxLimitingDB = 6 }
         s.declick = removeClicks
         s.breathCutDB = softenBreaths ? Breaths.usualCutDB : 0
-        s.harshMaxDB = softenTone ? min(1, harshness * 2) * NaturalChain.Settings().harshMaxDB : 0
+        s.harshMaxDB = softenTone ? Self.harshestDB : 0
         s.softerDB = max(0, harshness - 0.5) * 2 * Self.softestDB
         s.presenceDB = clarity * Self.clearestDB
         return s
@@ -276,15 +259,18 @@ public struct CleanOptions: Codable, Sendable, Equatable {
 // MARK: - The two everyday sliders
 
 extension CleanOptions {
+    /// Most a voice measured to be harsh is softened with `softenTone` on.
+    static let harshestDB = 8.0
     /// Off every voice's 3–6 kHz with `harshness` all the way up.
     static let softestDB = 5.0
     /// The lift near 2.5 kHz with `clarity` all the way up.
     static let clearestDB = 4.0
 
-    /// The detailed settings a place on the Tone slider stands for.
+    /// The detailed settings a place on the Tone slider stands for. The
+    /// middle leaves the voice as it was recorded.
     static func details(forTone tone: Double) -> (harshness: Double, esses: Double, clarity: Double) {
         let softer = max(0, -tone), crisper = max(0, tone)
-        return (0.5 + 0.5 * softer, 0.5 + 0.25 * softer - 0.15 * crisper, crisper)
+        return (0.5 + 0.5 * softer, 0.75 * softer, crisper)
     }
 
     /// Moves the Tone slider. "S" sounds move with it, unless they were set
@@ -342,12 +328,12 @@ extension CleanOptions {
         var parts: [String] = []
         if style == .natural { parts.append("fast cleaning") }
         if echoIsSeparate { parts.append("room echo") }
-        if reduceBoom != .automatic { parts.append("boom") }
+        if reduceBoom != .off { parts.append("boom") }
         if toneIsAdjusted { parts.append("voice tone") }
         if essesAreSeparate { parts.append("\u{201C}s\u{201D} sounds") }
-        if !softenTone { parts.append("harshness") }
+        if softenTone { parts.append("harshness") }
         if !softenBreaths { parts.append("breaths") }
-        if strength != .medium { parts.append("evenness") }
+        if strength != .off { parts.append("evenness") }
         if mix.voice.levelDB != 0 { parts.append("voice level") }
         if loudness != .standard { parts.append("loudness") }
         return parts

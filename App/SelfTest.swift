@@ -440,8 +440,7 @@ enum SelfTest {
                 TakeCut(start: $0.start, end: $0.end, sampleRate: CleanRenderer.sampleRate, kind: $0.kind)
             }
             for cut in edited.cuts ?? [] { report("CUT \(cut.kind.rawValue) \(cut.startSeconds) \(cut.endSeconds)") }
-            var fresh = now
-            fresh.softenTone = true
+            let fresh = now
             var versions = [("now", take, now), ("fresh", edited, fresh)]
             for (name, tone) in [("softest", -1.0), ("softer", -0.5), ("crisper", 0.5), ("crispest", 1)] {
                 var options = fresh

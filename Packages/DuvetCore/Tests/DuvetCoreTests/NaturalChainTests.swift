@@ -77,12 +77,12 @@ struct NaturalChainTests {
         let (out, report) = try NaturalChain.render(NaturalChain.prepare(x, sampleRate: rate, startFrame: start, settings: Self.withoutBoom),
                                                     settings: Self.withoutBoom, cuts: [cut])
         #expect(out.count == x.count - start - cut.count)
-        // As loud as if the slam had never been there.
+        // About as loud as if the slam had never been there.
         var clean = take
         for i in clean.indices where !loud.contains(i) { clean[i] *= 0.2 }
         clean.removeSubrange((cut.lowerBound + start)..<(cut.upperBound + start))
         let (_, without) = try NaturalChain.render(clean, sampleRate: rate, startFrame: start, settings: Self.withoutBoom)
-        #expect(abs(report.outputLUFS - without.outputLUFS) < 0.6 && report.outputLUFS > -17, "\(report.outputLUFS) \(without.outputLUFS)")
+        #expect(abs(report.outputLUFS - without.outputLUFS) < 1 && report.outputLUFS > -17, "\(report.outputLUFS) \(without.outputLUFS)")
         #expect(abs(Loudness.integratedLUFS(out, sampleRate: rate) - report.outputLUFS) < 0.01)
     }
 
@@ -130,13 +130,17 @@ struct NaturalChainTests {
         #expect(out.count == take.count - start)
     }
 
-    @Test func removesRumbleAndTamesBoom() throws {
+    @Test func removesRumbleAndTamesBoomOnlyWhenAsked() throws {
         let speech = Array(take[start...])
-        let (out, _) = try NaturalChain.render(take, sampleRate: rate, startFrame: start)
+        let (plain, _) = try NaturalChain.render(take, sampleRate: rate, startFrame: start)
+        var settings = NaturalChain.Settings()
+        settings.automaticBoom = true
+        let (out, _) = try NaturalChain.render(take, sampleRate: rate, startFrame: start, settings: settings)
         // Compare each band with the voice at 1.2 kHz, before and after.
         // Narrow filters, so the 120 Hz voice doesn't leak into the 40 Hz reading.
         func relative(_ x: [Float], _ f: Double) -> Double { bandDB(x, at: f, q: 20) - bandDB(x, at: 1_200, q: 20) }
-        #expect(relative(out, 40) - relative(speech, 40) < -20)
+        for x in [plain, out] { #expect(relative(x, 40) - relative(speech, 40) < -20) }
+        #expect(abs(relative(plain, 120) - relative(speech, 120)) < 1)
         // Its 120 Hz tone stands out most, so that's where the cut goes.
         #expect(relative(out, 120) - relative(speech, 120) < -4)
     }

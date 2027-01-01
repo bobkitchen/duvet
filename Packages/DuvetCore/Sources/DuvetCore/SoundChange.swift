@@ -70,6 +70,7 @@ public enum SoundChange: Sendable, Hashable, CaseIterable {
             return "took \(Self.db(cut)) off at \(Int(place.rounded())) Hz"
         case .evenness:
             return switch options.strength {
+            case .off: "quiet and loud words left as they were"
             case .light: "quiet and loud words evened out a little"
             case .medium: "quiet and loud words evened out"
             case .strong: "quiet and loud words evened out strongly"

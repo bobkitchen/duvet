@@ -2,8 +2,7 @@ import SwiftUI
 import DuvetCore
 
 /// How the recording sounds: how much background noise is left, and how the
-/// voice sounds. Boom, harshness, loudness and the rest are worked out from
-/// the recording. Every change is heard as it's made.
+/// voice sounds. The volume is worked out from the recording. Every change is heard as it's made.
 struct SoundSection: View {
     @Environment(RecorderModel.self) private var model
     let take: Take
@@ -25,7 +24,7 @@ struct SoundSection: View {
         Hairline()
         SoundSlider(
             title: "Voice", detail: "How your voice sounds",
-            help: "The middle suits most voices, and already takes the edge off a harsh one. Go softer if it still sounds sharp, or clearer if it sounds dull.",
+            help: "The middle keeps your voice as it was recorded. Go softer if it sounds sharp, or clearer if it sounds dull.",
             value: voice, range: -1...1, neutral: 0, ends: ("Softer", "Clearer"),
             valueText: options.voiceText
         )

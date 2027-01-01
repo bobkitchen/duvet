@@ -18,9 +18,7 @@ struct ToneTests {
         softer.setTone(-1)
         crisper.setTone(1)
         #expect(softer.harshness == 1 && softer.esses > 0.5 && softer.clarity == 0)
-        #expect(crisper.clarity == 1 && crisper.esses < 0.5)
-        // Crisper still softens a voice that's harsh.
-        #expect(crisper.chainSettings.harshMaxDB == CleanOptions().chainSettings.harshMaxDB)
+        #expect(crisper.clarity == 1 && crisper.esses == 0)
         #expect(softer.chainSettings.softerDB > 0 && crisper.chainSettings.presenceDB > 0)
     }
 
@@ -41,25 +39,17 @@ struct ToneTests {
         for tone in [-1.0, 0, 1] {
             var options = CleanOptions()
             options.setTone(tone)
-            let on = options.chainSettings
-            options.softenTone = false
-            #expect(on.harshMaxDB > 0 && options.chainSettings.harshMaxDB == 0)
-            #expect(options.chainSettings.softerDB == on.softerDB && options.chainSettings.presenceDB == on.presenceDB)
+            let off = options.chainSettings
+            options.softenTone = true
+            #expect(off.harshMaxDB == 0 && options.chainSettings.harshMaxDB == 8)
+            #expect(options.chainSettings.softerDB == off.softerDB && options.chainSettings.presenceDB == off.presenceDB)
             options.setTone(0.2)
-            #expect(!options.softenTone)
+            #expect(options.softenTone)
         }
     }
 
-    @Test func settingsFromTheOldSlidersKeepTheirSound() throws {
-        // Harshness off, less than usual, and clarity by itself.
+    @Test func fastNeverHeardEcho() throws {
         func read(_ json: String) throws -> CleanOptions { try JSONDecoder().decode(CleanOptions.self, from: Data(json.utf8)) }
-        let off = try read(#"{"tone":0,"harshness":0,"softenTone":false,"clarity":0,"esses":0.5}"#).chainSettings
-        #expect(off.harshMaxDB == 0 && off.softerDB == 0)
-        var less = try read(#"{"tone":0,"harshness":0.25,"softenTone":true,"clarity":0.6,"esses":0.5}"#)
-        #expect(less.chainSettings.harshMaxDB == CleanOptions().chainSettings.harshMaxDB / 2 && less.chainSettings.presenceDB > 0)
-        #expect(less.toneIsAdjusted)
-        less.setTone(0)
-        #expect(less == CleanOptions())
         // Fast never heard echo, so it isn't left behind when Best comes in.
         let fast = try read(#"{"style":"natural","mix":{"noise":{"levelDB":-40,"muted":false,"solo":false},"echo":{"levelDB":-24,"muted":false,"solo":false},"voice":{"levelDB":0,"muted":false,"solo":false},"linked":false}}"#)
         #expect(fast.backgroundDB == -40 && fast.roomEchoDB == -40 && !fast.echoIsSeparate)
@@ -78,11 +68,7 @@ struct ToneTests {
         #expect(options.roomEchoDB == -20 && !options.echoIsSeparate)
     }
 
-    @Test func settingsFromBeforeKeepTheirSound() throws {
-        let off = try JSONDecoder().decode(CleanOptions.self, from: Data(#"{"softenTone":false,"esses":0.3}"#.utf8))
-        #expect(off.chainSettings.harshMaxDB == 0 && off.esses == 0.3 && off.essesAreSeparate && !off.toneIsAdjusted)
-        let on = try JSONDecoder().decode(CleanOptions.self, from: Data(#"{"softenTone":true}"#.utf8))
-        #expect(on == CleanOptions())
+    @Test func thePlaceOnTheSliderIsSaved() throws {
         var new = CleanOptions()
         new.setTone(-0.35)
         #expect(try JSONDecoder().decode(CleanOptions.self, from: JSONEncoder().encode(new)) == new)

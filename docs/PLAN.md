@@ -169,7 +169,8 @@ Ground rules that hold for all of them:
 
 ### Five controls
 What a person sees is Background noise, Voice, Tidy Up, Original/Result and Export (with loudness in it). Everything else is automatic:
-- Boom: cut by as much as the recording booms. A clear hump (3 dB or more over a usual voice) gets what High gave it; a slight one is only levelled.
+- Boom: until January 2027, cut by as much as the recording booms. Off by default now (see the next point).
+- The voice's own tone: kept by default since January 2027. DaVinci Resolve's Voice Isolation (DeepFilterNet 2) was run on two recordings and compared with Duvet at matched loudness. Resolve changed the voice's tone by about 0.3 dB. Duvet's boom cut, compression, de-esser and harshness cut together took 5–7 dB of body (100–250 Hz against 500 Hz–2 kHz) out. With them off, Duvet is within 0.3 dB of Resolve at −20 LUFS or quieter, and within 1 dB at −16, where the limiter makes the difference. They can still be turned on by an assistant, and Voice still softens or clears. Settings saved before this start again at the middle of Voice.
 - Room echo goes with Background noise. Harsh voices and evenness adapt to the recording as before.
 - Loudness: brief spikes are taken off by up to 12 dB first, so a few of them don't keep a recording under podcast level. A voice that's peaky throughout still stays quieter rather than squashed.
 - Top bar: Teleprompter, with its name, sits beside the recorder; only Claude and Show/Hide Editor stay on the right.

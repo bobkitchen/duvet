@@ -3,8 +3,14 @@ import Foundation
 /// The "Natural" style: filters only, nothing that can change a word.
 ///
 /// In order: high-pass, de-plosive, de-boom (static cut plus a dynamic
-/// low-mid band), gentle compression, split-band de-ess, optional presence
-/// lift, then loudness to the target with a true-peak limit.
+/// low-mid band), compression, split-band de-ess, harshness, presence lift,
+/// then loudness to the target with a true-peak limit.
+///
+/// By default everything between the de-plosive and the loudness is off, so
+/// the voice keeps the tone it was recorded with. That's what DaVinci
+/// Resolve's Voice Isolation does, and what the defaults were matched to:
+/// the boom cut, compression, de-esser and harshness cut together took the
+/// body out of a voice (January 2027, docs/PLAN.md).
 ///
 /// Thresholds are set relative to the speech itself: the take is first
 /// brought to a working level of −23 LUFS, and each dynamic stage measures
@@ -14,32 +20,34 @@ public enum NaturalChain {
     /// made before are made again. 2: the boom cut follows the voice.
     /// 3: how far it goes does too. 4: short spikes no longer hold it down.
     /// 5: click removal, and cuts before loudness. 6: breaths go completely.
-    /// 7: breaths between phrases are turned down.
-    public static let version = 7
+    /// 7: breaths between phrases are turned down. 8: the voice's own tone
+    /// is kept.
+    public static let version = 8
 
     public struct Settings: Sendable, Equatable, Codable {
         public var highPassHz: Double = 80
         public var deplosive = true
         /// Works out how far to cut a boom from the recording, in place of
         /// the three amounts below (see `Boom.automatic`).
-        public var automaticBoom = true
+        public var automaticBoom = false
         /// Most the cut where the voice booms may take, in dB; how much
         /// depends on the recording (see `Boom`). 0 turns it off.
-        public var boomCutDB: Double = 6
+        public var boomCutDB: Double = 0
         /// Taken off past the level of a typical voice; negative leaves some.
         public var boomFurtherDB: Double = 0
         /// Most a second cut in the same place may take off the boomiest
         /// moments, in dB. 0 turns it off.
-        public var dynamicBoomMaxDB: Double = 4
-        public var compressionRatio: Double = 2.5
+        public var dynamicBoomMaxDB: Double = 0
+        /// 1 turns compression off.
+        public var compressionRatio: Double = 1
         /// Most the de-esser may cut, in dB. 0 turns it off.
-        public var deEssMaxDB: Double = 6
+        public var deEssMaxDB: Double = 0
         /// How far above the voice's usual "s" level the de-esser starts
         /// working; lower catches more.
         public var deEssOffsetDB: Double = 5
         /// Most a sharp, harsh tone (3–6 kHz) may be turned down, in dB; how
         /// much depends on the recording. 0 turns it off.
-        public var harshMaxDB: Double = 8
+        public var harshMaxDB: Double = 0
         /// Taken off 3–6 kHz on top of that, whatever the voice is like.
         public var softerDB: Double = 0
         /// Lift near 2.5 kHz, in dB. 0 turns it off.

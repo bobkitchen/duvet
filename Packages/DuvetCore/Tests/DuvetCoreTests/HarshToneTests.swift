@@ -22,9 +22,7 @@ struct HarshToneTests {
 
     static func render(_ x: [Float], softened: Bool) throws -> [Float] {
         var settings = NaturalChain.Settings()
-        // Without the de-esser, which works on the same part of the voice.
-        settings.deEssMaxDB = 0
-        if !softened { settings.harshMaxDB = 0 }
+        if softened { settings.harshMaxDB = 8 }
         return try NaturalChain.render(x, sampleRate: rate, startFrame: Int(3 * rate), settings: settings).samples
     }
 
@@ -48,11 +46,11 @@ struct HarshToneTests {
         #expect(try Self.render(x, softened: true) == Self.render(x, softened: false))
     }
 
-    @Test func theSwitchTurnsItOff() throws {
+    @Test func theSwitchTurnsItOn() throws {
         var options = CleanOptions()
-        #expect(options.softenTone && options.chainSettings.harshMaxDB > 0)
-        options.softenTone = false
-        #expect(options.chainSettings.harshMaxDB == 0)
+        #expect(!options.softenTone && options.chainSettings.harshMaxDB == 0)
+        options.softenTone = true
+        #expect(options.chainSettings.harshMaxDB > 0)
         let saved = try JSONDecoder().decode(CleanOptions.self, from: JSONEncoder().encode(options))
         #expect(saved == options)
     }
